@@ -13,8 +13,9 @@
  *      holds someone (ADR-0010).
  *   7. Link notice              -> the admin channel, when a first approval
  *      links a Pre-existing employee (ADR-0009), or their first sync does by
- *      an External ID copied into Connecteam (ADR-0011); or a Can't-link
- *      alert when a confirmed link can't be made (#227, ADR-0016).
+ *      an External ID copied into Connecteam (ADR-0011).
+ *   8. Can't-link alert         -> the admin channel, when a confirmed link
+ *      can't be made (#227, ADR-0016).
  *
  * Messages to a person (1 and 4) end with a short "this is automated" note
  * (per-client `messages.automatedNote`), kept whole however long the rest runs.
