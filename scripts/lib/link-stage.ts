@@ -178,11 +178,9 @@ export async function runLinkStage(deps: LinkStageDeps): Promise<LinkStageOutcom
   const released = `let Can't-link alerts for ${pairUserIds.length} pair${pairUserIds.length === 1 ? "" : "s"} post again`;
   if (!sql) {
     deps.print("No changes to the Link list.");
-    const outcome = release
-      ? await writeOrRehearse(deps, release, released)
-      : "unchanged";
+    const rehearsed = release !== null && (await writeOrRehearse(deps, release, released)) === "rehearsed";
     whenTheySync(deps.print);
-    return outcome === "rehearsed" ? "rehearsed" : "unchanged";
+    return rehearsed ? "rehearsed" : "unchanged";
   }
   const changed = changes.upsert.length - reconfirmed;
   const parts = [

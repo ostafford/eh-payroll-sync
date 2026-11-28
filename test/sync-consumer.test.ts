@@ -643,11 +643,11 @@ describe("runSyncJob - link on first approval (#150, ADR-0009)", () => {
 
     expect(await run(store, eh, ct)).toEqual({
       status: "collision",
-      reason: "can't link: EH employee 40213 rejected the External ID",
+      reason: "can't link: EH employee 40213 rejected the EH External ID",
     });
     expect(store.rows.has(ME)).toBe(false);
     expect(store.pending.has(ME)).toBe(true);
-    expect(ct.channels[0]!.text).toContain("Employment Hero rejected their **Connecteam User ID** as EH employee 40213's **EH External ID**");
+    expect(ct.channels[0]!.text).toContain("EH rejected their **Connecteam User ID** as EH employee 40213's **EH External ID**");
   });
 
   it("writes nothing and alerts the admin when the EH employee has a different EH External ID", async () => {
@@ -773,7 +773,7 @@ describe("runSyncJob - link on first approval (#150, ADR-0009)", () => {
 
     expect(await run(store, eh, ct)).toMatchObject({ status: "collision" });
     expect(eh.puts).toEqual([]);
-    expect(store.log[0]!.detail).toBe("can't link: EH employee 40213 isn't theirs: the External ID is on EH employee 40500");
+    expect(store.log[0]!.detail).toBe("can't link: EH employee 40213 isn't theirs: the EH External ID is on EH employee 40500");
   });
 
   it("writes nothing when the EH employee is already linked to someone else in the sync", async () => {
@@ -852,7 +852,7 @@ describe("runSyncJob - link on first approval (#150, ADR-0009)", () => {
       await at(store, eh, ct, 1_000_000 + HOUR, 2000);
       expect(ct.channels.map((c) => c.text)).toEqual([
         expect.stringContaining("already has a different **EH External ID**"),
-        expect.stringContaining("is gone from Employment Hero"),
+        expect.stringContaining("is gone from EH"),
       ]);
     });
 

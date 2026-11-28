@@ -518,17 +518,17 @@ function linkBlockReason(ehEmployeeId: string, b: LinkBlock, ctx: LinkBlockConte
     case "different_external_id":
       return `That EH employee already has a different **EH External ID** from ${ourMatchKey}. Re-run the link stage to replace it, or pick a different EH employee.`;
     case "external_id_elsewhere":
-      return `${capitalise(ourMatchKey)} is already the **EH External ID** of a different EH employee, ${b.ehEmployeeId}. Re-run the link stage to link them to EH employee ${b.ehEmployeeId} instead, or fix that record's External ID in Employment Hero if it's wrong.`;
+      return `${capitalise(ourMatchKey)} is already the **EH External ID** of a different EH employee, ${b.ehEmployeeId}. Re-run the link stage to link them to EH employee ${b.ehEmployeeId} instead, or fix that record's EH External ID if it's wrong.`;
     case "linked_in_sync":
       return `That EH employee is already linked to Connecteam user ${b.otherCtUserId}. Re-run the link stage and pick a different EH employee.`;
     case "not_found":
-      return `That EH employee is gone from Employment Hero. Re-run the link stage to pick their current EH employee, or mark them **New hire, not this person**.`;
+      return `That EH employee is gone from EH. Re-run the link stage to pick their current EH employee, or mark them **New hire, not this person**.`;
     case "external_id_rejected":
-      return `Employment Hero rejected ${ourMatchKey} as EH employee ${ehEmployeeId}'s **EH External ID**. Check that record in Employment Hero, then re-run the link stage.`;
+      return `EH rejected ${ourMatchKey} as EH employee ${ehEmployeeId}'s **EH External ID**. Check that record in EH, then re-run the link stage.`;
     case "replace_changed":
       return `You chose to replace EH employee ${ehEmployeeId}'s **EH External ID**, but it changed after you confirmed, so it wasn't replaced. Re-run the link stage to check it and confirm again, or pick a different EH employee.`;
     case "replace_unconfirmed":
-      return `You chose to replace EH employee ${ehEmployeeId}'s **EH External ID**, but none of email, TFN, or name and date of birth agrees with that record, so it wasn't replaced. Check it's the same person in Employment Hero, then re-run the link stage, or pick a different EH employee.`;
+      return `You chose to replace EH employee ${ehEmployeeId}'s **EH External ID**, but none of email, TFN, or name and date of birth agrees with that record, so it wasn't replaced. Check it's the same person in EH, then re-run the link stage, or pick a different EH employee.`;
   }
 }
 

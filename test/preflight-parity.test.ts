@@ -455,7 +455,7 @@ const BLOCK_WORDING: Record<LinkBlock, string> = {
   "replace-changed": "changed its EH External ID after the replace was confirmed",
   "replace-unconfirmed": "no check agrees to replace it",
   "linked-in-sync": "is already linked to Connecteam user",
-  "payroll-id-elsewhere": "isn't theirs: the External ID is on",
+  "payroll-id-elsewhere": "isn't theirs: the EH External ID is on",
   "not-found": "is gone from EH",
   "different-payroll-id": "has a different EH External ID",
 };

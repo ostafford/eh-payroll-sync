@@ -428,6 +428,9 @@ describe("linkBlockedMessage (Can't-link alert, #227)", () => {
       expect(text.split("\n")[0]).not.toContain("**");
       expect(text).toMatch(/Re-run the link stage|re-run the link stage/);
       expect(text).not.toMatch(/payroll id/i);
+      // EH Payroll, not "Employment Hero" unqualified (CONTEXT.md); one External ID name throughout.
+      expect(text).not.toContain("Employment Hero");
+      expect(text).not.toMatch(/(?<!EH )External ID(?! copied)/);
       expect(text.length).toBeLessThanOrEqual(500);
     }
   });
@@ -438,8 +441,8 @@ describe("linkBlockedMessage (Can't-link alert, #227)", () => {
     expect(say({ kind: "external_id_elsewhere", ehEmployeeId: "40500" })).toContain(
       "Their **Connecteam User ID** is already the **EH External ID** of a different EH employee, 40500.",
     );
-    expect(say({ kind: "not_found" })).toContain("That EH employee is gone from Employment Hero.");
-    expect(say({ kind: "external_id_rejected" })).toContain("Employment Hero rejected their **Connecteam User ID** as EH employee 40213's **EH External ID**.");
+    expect(say({ kind: "not_found" })).toContain("That EH employee is gone from EH.");
+    expect(say({ kind: "external_id_rejected" })).toContain("EH rejected their **Connecteam User ID** as EH employee 40213's **EH External ID**. Check that record in EH, then re-run the link stage.");
     expect(say({ kind: "replace_changed" })).toContain("but it changed after you confirmed, so it wasn't replaced.");
     expect(say({ kind: "replace_unconfirmed" })).toContain("none of email, TFN, or name and date of birth agrees with that record, so it wasn't replaced.");
   });

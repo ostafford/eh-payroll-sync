@@ -1193,13 +1193,13 @@ function linkBlockedWhy(b: LinkBlock): string {
     case "different_external_id":
       return "has a different EH External ID";
     case "external_id_elsewhere":
-      return `isn't theirs: the External ID is on EH employee ${b.ehEmployeeId}`;
+      return `isn't theirs: the EH External ID is on EH employee ${b.ehEmployeeId}`;
     case "linked_in_sync":
       return `is already linked to Connecteam user ${b.otherCtUserId}`;
     case "not_found":
       return "is gone from EH";
     case "external_id_rejected":
-      return "rejected the External ID";
+      return "rejected the EH External ID";
     case "replace_changed":
       return "changed its EH External ID after the replace was confirmed";
     case "replace_unconfirmed":
