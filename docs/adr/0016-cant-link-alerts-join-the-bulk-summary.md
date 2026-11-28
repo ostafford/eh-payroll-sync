@@ -6,7 +6,7 @@ accepted. Amends ADR-0013.
 
 ## Context
 
-A Can't-link alert says that a link the admin confirmed in the link stage can't be made: nothing was written, and the person stays unlinked. Every Connecteam edit re-runs the link, and the daily recheck re-queues the person too, so it comes back for as long as they stay blocked. It was de-duplicated for 12 hours, like a Manual-follow-up notice, and a client saw it repeat (#214). ADR-0013 left it out of the Bulk summary, so a go-live where many confirmed pairs block (one wrong Payroll ID setting can block all of them) would flood the channel one by one, the problem ADR-0013 was written to fix.
+A Can't-link alert says that a link the admin confirmed in the link stage can't be made: nothing was written, and the person stays unlinked. Every Connecteam edit re-runs the link, and the daily recheck re-queues the person too, so it comes back for as long as they stay blocked. It was de-duplicated for 12 hours, like a Manual-follow-up notice, and a client saw it repeat (#214). ADR-0013 left it out of the Bulk summary, so a go-live where many confirmed pairs block (one wrong match-key setting, ADR-0011's copied-field mode, can block all of them) would flood the channel one by one, the problem ADR-0013 was written to fix.
 
 A blocked person already shows as `broken` in `GET /status` and in the weekly status digest, with the reason. That's the standing reminder.
 
@@ -15,7 +15,7 @@ A blocked person already shows as `broken` in `GET /status` and in the weekly st
 Decided in #218, built in #227.
 
 - **Once a week.** The alert is claimed per person + EH employee + reason, then held for 7 days (`HELD_NOTICE_DEDUPE_MS`, the same as the Existing-match notice). The digest's Broken list is the reminder in between.
-- **Re-saving the pair clears it.** The claim is also keyed by the pending link's `confirmed_at`, which the link stage renews when the pair is saved, so a re-run that still blocks alerts straight away. A link by a copied External ID (no pending link) is keyed without it.
+- **Re-saving the pair clears it.** Every link-stage save releases the Can't-link claims of each pair on the Link list, changed or not (`clearLinkBlockedSql`, by the claim's key prefix), so a re-run that still blocks alerts straight away, even when the admin fixed the other record in EH and changed nothing on the list. `confirmed_at` isn't renewed for an unchanged pair: the link screen shows it as when the pair's Baseline was taken. The claim is also keyed by `confirmed_at`, so a changed pair gets a fresh claim either way. A link by a copied External ID (no pending link) is keyed without it.
 - **A fourth Bulk summary kind, `link_blocked`.** It follows ADR-0013's rules unchanged: the first 3 within 10 minutes are sent, and the rest are claimed and counted in one summary: "N more links blocked: re-run the link stage (`GET /status` lists each)". It's a count only, never names.
 - **Wording.** Each reason says what's wrong, then what to do, in #217's words (EH External ID, Connecteam User ID, EH employee), never "Payroll ID". The last sentence depends on the pending link: with a Baseline (#230) their Connecteam edits will be sent once they link; without one, a re-run of the link stage takes one. EH and Connecteam ids only, never an External ID's value.
 
@@ -25,5 +25,6 @@ ADR-0013's "not rolled up" list no longer includes the Can't-link alert.
 
 - **An admin who ignores the first alert hears again only weekly** (or from the digest), not on every edit.
 - **In a burst, per-person reasons leave the channel** after the first 3: they're in `GET /status` and the link stage, as for Held employees.
+- **A save writes to `sync_meta` even when the Link list doesn't change**, to release those claims; the stage still says "No changes to the Link list". The link stage now depends on the claim's key format, shared through `noticeKeyPrefix` and pinned by a test.
 - **The status detail changes wording** (`has a different EH External ID` and so on), and the detail is part of the claim's key, so a person blocked before the deploy may get one more alert after it.
 - **Retry-safe (ADR-0007), as for the other kinds.** The burst is counted before the claim; a failed send releases the claim and fails the job, so its retry posts it; a failed roll-up record releases the claim, so the retry rolls it up. The `collision` audit row is written after the claim, and a duplicate one on a retry is harmless.

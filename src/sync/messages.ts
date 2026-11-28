@@ -285,8 +285,13 @@ export interface PersonRef {
   lastName?: string | null | undefined;
 }
 
+/** "First Last", from whichever parts are present; "" when neither is. */
+function personName(ref: PersonRef): string {
+  return [ref.firstName, ref.lastName].map((s) => (s ?? "").trim()).filter(Boolean).join(" ");
+}
+
 export function personLabel(ref: PersonRef): string {
-  const name = [ref.firstName, ref.lastName].map((s) => (s ?? "").trim()).filter(Boolean).join(" ");
+  const name = personName(ref);
   return name ? `${name} (${ref.ctUserId})` : `Connecteam user ${ref.ctUserId}`;
 }
 
@@ -506,22 +511,22 @@ export interface LinkBlockContext {
 
 /** What's wrong, then what to do, in #217's words: never "Payroll ID", never a value. */
 function linkBlockReason(ehEmployeeId: string, b: LinkBlock, ctx: LinkBlockContext): string {
-  const ours = ctx.withUserId ? "their **Connecteam User ID**" : "the **External ID copied in Connecteam**";
+  const ourMatchKey = ctx.withUserId ? "their **Connecteam User ID**" : "the **External ID copied in Connecteam**";
   switch (b.kind) {
     case "different_payroll_id":
-      return `EH employee ${ehEmployeeId} already has a different **EH External ID** from ${ours}. Re-run the link stage to replace it, or pick a different EH employee.`;
+      return `EH employee ${ehEmployeeId} already has a different **EH External ID** from ${ourMatchKey}. Re-run the link stage to replace it, or pick a different EH employee.`;
     case "payroll_id_elsewhere":
-      return `${capitalise(ours)} is already the **EH External ID** of a different EH employee, ${b.ehEmployeeId}. Re-run the link stage to link them to EH employee ${b.ehEmployeeId} instead, or fix that record's External ID in Employment Hero if it's wrong.`;
+      return `${capitalise(ourMatchKey)} is already the **EH External ID** of a different EH employee, ${b.ehEmployeeId}. Re-run the link stage to link them to EH employee ${b.ehEmployeeId} instead, or fix that record's External ID in Employment Hero if it's wrong.`;
     case "linked_in_sync":
       return `EH employee ${ehEmployeeId} is already linked to Connecteam user ${b.otherCtUserId}. Re-run the link stage and pick a different EH employee.`;
     case "not_found":
       return `EH employee ${ehEmployeeId} is gone from Employment Hero. Re-run the link stage to pick their current EH employee, or mark them **New hire, not this person**.`;
     case "payroll_id_rejected":
-      return `Employment Hero rejected ${ours} as EH employee ${ehEmployeeId}'s **EH External ID**. Check that record in Employment Hero, then re-run the link stage.`;
+      return `Employment Hero rejected ${ourMatchKey} as EH employee ${ehEmployeeId}'s **EH External ID**. Check that record in Employment Hero, then re-run the link stage.`;
     case "replace_changed":
-      return `you chose to replace EH employee ${ehEmployeeId}'s **EH External ID**, but it changed after you confirmed, so it wasn't replaced. Re-run the link stage to check it and confirm again, or pick a different EH employee.`;
+      return `You chose to replace EH employee ${ehEmployeeId}'s **EH External ID**, but it changed after you confirmed, so it wasn't replaced. Re-run the link stage to check it and confirm again, or pick a different EH employee.`;
     case "replace_unconfirmed":
-      return `you chose to replace EH employee ${ehEmployeeId}'s **EH External ID**, but none of email, TFN, or name and date of birth agrees with that record, so it wasn't replaced. Check it's the same person in Employment Hero, then re-run the link stage, or pick a different EH employee.`;
+      return `You chose to replace EH employee ${ehEmployeeId}'s **EH External ID**, but none of email, TFN, or name and date of birth agrees with that record, so it wasn't replaced. Check it's the same person in Employment Hero, then re-run the link stage, or pick a different EH employee.`;
   }
 }
 
@@ -535,7 +540,7 @@ function capitalise(s: string): string {
  * Connecteam ids only, never a value.
  */
 export function linkBlockedMessage(ref: PersonRef, ehEmployeeId: string, block: LinkBlock, ctx: LinkBlockContext): string {
-  const name = [ref.firstName, ref.lastName].map((s) => (s ?? "").trim()).filter(Boolean).join(" ");
+  const name = personName(ref);
   const who = name ? `**${name}** (Connecteam user ${ref.ctUserId})` : `**Connecteam user ${ref.ctUserId}**`;
   const edits = ctx.hasBaseline
     ? "Their Connecteam edits will be sent once they link."

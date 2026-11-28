@@ -87,7 +87,12 @@ export async function noticeKey(
     .filter(Boolean)
     .sort();
   const hash = (await sha256Hex(normalised.join("\n"))).slice(0, 16);
-  return `notice:${kind}:${ctUserId}:${hash}`;
+  return `${noticeKeyPrefix(kind, ctUserId)}${hash}`;
+}
+
+/** What every {@link noticeKey} of one kind for one user starts with: the link stage releases a saved pair's Can't-link claims by it (#227). */
+export function noticeKeyPrefix(kind: NoticeKind, ctUserId: number): string {
+  return `notice:${kind}:${ctUserId}:`;
 }
 
 /**

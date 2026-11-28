@@ -4,6 +4,7 @@
  * SQL through the built config.
  */
 import type { Baseline } from "../../src/sync/gateway.js";
+import { noticeKeyPrefix } from "../../src/sync/notices.js";
 import type { LinkPendingRow } from "./link-list.js";
 
 /** A row to add or change, with the Baseline taken at confirmation (#230) once the stage takes one. */
@@ -98,4 +99,17 @@ export function pendingLinkSql(changes: LinkChanges, confirmedAt: number): strin
   }
   if (changes.remove.length) statements.push(`DELETE FROM pending_link WHERE ct_user_id IN (${changes.remove.join(", ")});`);
   return statements.length ? statements.join("\n") : null;
+}
+
+/**
+ * The SQL that releases the Can't-link alert claims of the pairs just saved
+ * (#227), or null for none. A claim is held for a week, so without this a
+ * re-run that still blocks (say, after the admin fixed the other record in
+ * EH and changed nothing on the list) would stay silent. GLOB, not LIKE: the
+ * `_` in `link_blocked` is a LIKE wildcard. A 0 claim reads as never sent.
+ */
+export function clearLinkBlockedSql(ctUserIds: readonly number[], at: number): string | null {
+  if (!ctUserIds.length) return null;
+  const keys = ctUserIds.map((id) => `key GLOB '${noticeKeyPrefix("link_blocked", id)}*'`).join(" OR ");
+  return `UPDATE sync_meta SET num = 0, updated_at = ${at} WHERE num > 0 AND (${keys});`;
 }

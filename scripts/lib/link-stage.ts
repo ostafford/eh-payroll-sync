@@ -11,7 +11,7 @@ import type { FieldMap } from "../../src/mapping/schema.js";
 import { baselineAtConfirm } from "../../src/sync/baseline.js";
 import type { EhEmployeePayload } from "../../src/eh/types.js";
 import { compareKeys, type MatchKey } from "../../src/sync/precheck.js";
-import { linkChanges, pendingLinkSql, type LinkChanges, type LinkUpsert } from "./link-changes.js";
+import { clearLinkBlockedSql, linkChanges, pendingLinkSql, type LinkChanges, type LinkUpsert } from "./link-changes.js";
 import { differingDetails, type DifferingDetail } from "./link-details.js";
 import { linkListInput, type LinkStageData } from "./link-input.js";
 import { buildLinkList, type LinkPendingRow } from "./link-list.js";
@@ -150,7 +150,8 @@ export async function runLinkStage(deps: LinkStageDeps): Promise<LinkStageOutcom
     deps.print("Nothing saved: the Link list is as it was.");
     return "cancelled";
   }
-  const decided = linkChanges(input.pendingLinks, screen.decisions());
+  const decisions = screen.decisions();
+  const decided = linkChanges(input.pendingLinks, decisions);
   // Asked before anything is written, so a no leaves the list as it was.
   if (deps.beforeDeploy && listSizeAfter(input.pendingLinks, decided) === 0 && !(await deps.beforeDeploy.confirm(EMPTY_LIST_QUESTION))) {
     deps.print("Nothing saved, and nothing is live yet. Run the link stage again to add anyone already in EH.");
@@ -158,8 +159,13 @@ export async function runLinkStage(deps: LinkStageDeps): Promise<LinkStageOutcom
   }
   const { changes, reconfirmed } =
     deps.baseline && lookup ? await withBaselines(data, decided, lookup, deps.baseline) : { changes: decided, reconfirmed: 0 };
-  const sql = pendingLinkSql(changes, deps.now());
+  const at = deps.now();
+  const sql = pendingLinkSql(changes, at);
+  // Saving a pair, changed or not, lets its Can't-link alert post again if it still blocks (#227).
+  const pairs = decisions.flatMap((d) => (d.onList && d.ehEmployeeId !== null ? [d.ctUserId] : []));
+  const release = clearLinkBlockedSql(pairs, at);
   if (!sql) {
+    if (release && !deps.rehearsal) await deps.execute(release);
     deps.print("No changes to the Link list.");
     whenTheySync(deps.print);
     return "unchanged";
@@ -171,12 +177,13 @@ export async function runLinkStage(deps: LinkStageDeps): Promise<LinkStageOutcom
     ...(changes.remove.length ? [`${changes.remove.length} taken off the Link list`] : []),
   ];
   const what = parts.join(", ");
+  const all = release ? `${sql}\n${release}` : sql;
   if (deps.rehearsal) {
     deps.print(`Rehearsal: nothing written. It would save ${what}.`);
-    deps.print(sql);
+    deps.print(all);
     return "rehearsed";
   }
-  await deps.execute(sql);
+  await deps.execute(all);
   deps.print(`Saved: ${what}.`);
   whenTheySync(deps.print);
   return "saved";

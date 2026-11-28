@@ -792,7 +792,7 @@ describe("runSyncJob - link on first approval (#150, ADR-0009)", () => {
     const eh = linkEh({});
     expect(await run(store, eh, fakeCt(cloneUser()))).toMatchObject({
       status: "collision",
-      reason: "can't link: EH employee 40213 no longer exists",
+      reason: "can't link: EH employee 40213 is gone from EH",
     });
     expect(eh.puts).toEqual([]);
   });

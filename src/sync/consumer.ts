@@ -744,6 +744,35 @@ async function holdExisting(
   return { status: "held", reason: detail };
 }
 
+/** What a confirmed link (or a link by a copied External ID) is made from. */
+interface Linking {
+  person: PersonRef;
+  link: EmployeeLink | null;
+  ehEmployeeId: string;
+  externalId: string;
+  payload: Record<string, unknown>;
+  /** EH fields with a mapping issue: baselined as unmapped, so a later fix is sent. */
+  unmapped: readonly string[];
+  /** Keys that disagree with the EH record, named in the Link notice (a link by a copied Payroll ID). */
+  differs?: readonly MatchKey[];
+  /**
+   * The Baseline taken when the pair was confirmed in the link stage
+   * (#230), or null for a pair confirmed before it was stored: then the
+   * Baseline is taken now, as before.
+   */
+  confirmed?: Baseline | null;
+  /** When the pair was confirmed in the link stage: a re-confirmed pair gets its own Link notice. Absent for a link by a copied Payroll ID. */
+  confirmedAt?: number;
+  /**
+   * **Link and replace External ID** (#226): the EH External ID the admin
+   * saw when they chose it. Null or absent: a different one blocks.
+   */
+  externalIdToReplace?: string | null;
+  hash: string;
+  eventTimestamp: number;
+  now: number;
+}
+
 /**
  * Make a confirmed link on the first approval (ADR-0009, #150): set the
  * Payroll ID on the chosen EH employee and nothing else, then record them as
@@ -760,39 +789,13 @@ async function holdExisting(
  *     delete are one D1 batch, so no re-run can find the person synced but
  *     not linked (which would send them a full sync).
  *
- * A link that can't be made writes nothing to EH and posts a System alert
- * (claimed the same way). The pending link stays, for the admin to fix in
- * the link stage.
+ * A link that can't be made writes nothing to EH and posts a Can't-link
+ * alert (claimed the same way, and rolled up in a burst). The pending link
+ * stays, for the admin to fix in the link stage.
  */
 async function linkOnApproval(
   deps: SyncDeps,
-  linking: {
-    person: PersonRef;
-    link: EmployeeLink | null;
-    ehEmployeeId: string;
-    externalId: string;
-    payload: Record<string, unknown>;
-    /** EH fields with a mapping issue: baselined as unmapped, so a later fix is sent. */
-    unmapped: readonly string[];
-    /** Keys that disagree with the EH record, named in the Link notice (a link by a copied Payroll ID). */
-    differs?: readonly MatchKey[];
-    /**
-     * The Baseline taken when the pair was confirmed in the link stage
-     * (#230), or null for a pair confirmed before it was stored: then the
-     * Baseline is taken now, as before.
-     */
-    confirmed?: Baseline | null;
-    /** When the pair was confirmed in the link stage: a re-confirmed pair gets its own Link notice. Absent for a link by a copied Payroll ID. */
-    confirmedAt?: number;
-    /**
-     * **Link and replace External ID** (#226): the EH External ID the admin
-     * saw when they chose it. Null or absent: a different one blocks.
-     */
-    externalIdToReplace?: string | null;
-    hash: string;
-    eventTimestamp: number;
-    now: number;
-  },
+  linking: Linking,
 ): Promise<SyncJobOutcome> {
   const { person, ehEmployeeId, externalId } = linking;
   const { ctUserId } = person;
@@ -876,7 +879,7 @@ async function linkOnApproval(
             weSetIt,
             linking.differs,
             toSend.map(unitLabel),
-            replaced ? { withUserId: externalId === String(ctUserId) } : undefined,
+            replaced ? { withUserId: matchesByUserId(externalId, ctUserId) } : undefined,
           ),
         ),
       );
@@ -1119,20 +1122,13 @@ export const LINKED_REPLACED_DETAIL = "linked: External ID replaced with the Pay
 
 /**
  * A confirmed link that can't be made: nothing written to EH, one claimed
- * System alert, and a `collision` audit row (EH and Connecteam ids only).
+ * Can't-link alert (#227) a week, or a place in the Bulk summary in a burst
+ * (ADR-0016), and a `collision` audit row (EH and Connecteam ids only).
  * Like a collision, no `employee_map` row is saved.
  */
 async function linkBlocked(
   deps: SyncDeps,
-  blocked: {
-    person: PersonRef;
-    ehEmployeeId: string;
-    externalId: string;
-    confirmed?: Baseline | null;
-    /** When the pair was confirmed in the link stage; absent for a link by a copied External ID. */
-    confirmedAt?: number;
-    now: number;
-  },
+  blocked: Pick<Linking, "person" | "ehEmployeeId" | "externalId" | "confirmed" | "confirmedAt" | "now">,
   block: LinkBlock,
 ): Promise<SyncJobOutcome> {
   const { ctUserId } = blocked.person;
@@ -1155,7 +1151,7 @@ async function linkBlocked(
           deps.adminChannelId,
           linkBlockedMessage(blocked.person, blocked.ehEmployeeId, block, {
             hasBaseline: blocked.confirmed != null,
-            withUserId: blocked.externalId === String(ctUserId),
+            withUserId: matchesByUserId(blocked.externalId, ctUserId),
           }),
         ),
       );
@@ -1165,6 +1161,11 @@ async function linkBlocked(
   }
   await deps.store.appendSyncLog({ ctUserId, at: blocked.now, outcome: "collision", detail });
   return { status: "collision", reason: detail };
+}
+
+/** True when the sync matches them by their Connecteam User ID, not an External ID copied in Connecteam (ADR-0011). */
+function matchesByUserId(externalId: string, ctUserId: number): boolean {
+  return externalId === String(ctUserId);
 }
 
 /** e.g. `can't link: EH employee 40213 has a different EH External ID`. Ids only, never a value. */
@@ -1181,7 +1182,7 @@ function linkBlockedWhy(b: LinkBlock): string {
     case "linked_in_sync":
       return `is already linked to Connecteam user ${b.otherCtUserId}`;
     case "not_found":
-      return "no longer exists";
+      return "is gone from EH";
     case "payroll_id_rejected":
       return "rejected the External ID";
     case "replace_changed":
