@@ -377,7 +377,8 @@ describe("linkBlockedMessage (Can't-link alert, #227)", () => {
 
   it("says what's wrong, then what to do, then that their edits wait for the link", () => {
     expect(linkBlockedMessage(sam, "40213", { kind: "different_external_id" }, userId)).toBe(
-      "Can't link **Sam Rivera** (Connecteam user 17760356): EH employee 40213 already has a different **EH External ID** from their **Connecteam User ID**. " +
+      "Can't link Sam Rivera (Connecteam user 17760356) to EH employee 40213.\n\n" +
+        "EH employee 40213 already has a different **EH External ID** from their **Connecteam User ID**. " +
         "Re-run the link stage to replace it, or pick a different EH employee. Their Connecteam edits will be sent once they link.",
     );
   });
@@ -399,7 +400,7 @@ describe("linkBlockedMessage (Can't-link alert, #227)", () => {
   it("says nothing about edits for a link by a copied External ID: there's no pair in the link stage to re-run (#218)", () => {
     const text = linkBlockedMessage(sam, "40213", { kind: "linked_in_sync", otherCtUserId: 555 }, { pair: "none", withUserId: false });
     expect(text).toBe(
-      "Can't link **Sam Rivera** (Connecteam user 17760356): EH employee 40213 is already linked to Connecteam user 555. Re-run the link stage and pick a different EH employee.",
+      "Can't link Sam Rivera (Connecteam user 17760356) to EH employee 40213.\n\nEH employee 40213 is already linked to Connecteam user 555. Re-run the link stage and pick a different EH employee.",
     );
   });
 
@@ -422,7 +423,9 @@ describe("linkBlockedMessage (Can't-link alert, #227)", () => {
   it.each(blocks)("$kind: names the person and EH employee, says what to do, and never says 'Payroll ID'", (block) => {
     for (const ctx of [userId, { pair: "before_baseline", withUserId: false } as const, { pair: "none", withUserId: false } as const]) {
       const text = linkBlockedMessage(sam, "40213", block, ctx);
-      expect(text).toMatch(/^Can't link \*\*Sam Rivera\*\* \(Connecteam user 17760356\): /);
+      expect(text).toMatch(/^Can't link Sam Rivera \(Connecteam user 17760356\) to EH employee 40213\.\n\n/);
+      // A phone's notification preview shows the first line as typed.
+      expect(text.split("\n")[0]).not.toContain("**");
       expect(text).toMatch(/Re-run the link stage|re-run the link stage/);
       expect(text).not.toMatch(/payroll id/i);
       expect(text.length).toBeLessThanOrEqual(500);
@@ -442,6 +445,6 @@ describe("linkBlockedMessage (Can't-link alert, #227)", () => {
   });
 
   it("names a person with no name by their Connecteam user id", () => {
-    expect(linkBlockedMessage({ ctUserId: 9 }, "40213", { kind: "not_found" }, userId)).toMatch(/^Can't link \*\*Connecteam user 9\*\*: /);
+    expect(linkBlockedMessage({ ctUserId: 9 }, "40213", { kind: "not_found" }, userId)).toMatch(/^Can't link Connecteam user 9 to EH employee 40213\.\n/);
   });
 });

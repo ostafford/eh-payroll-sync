@@ -13,8 +13,8 @@
  *      holds someone (ADR-0010).
  *   7. Link notice              -> the admin channel, when a first approval
  *      links a Pre-existing employee (ADR-0009), or their first sync does by
- *      a Payroll ID copied into Connecteam (ADR-0011), or a System alert when
- *      a confirmed link can't be made.
+ *      an External ID copied into Connecteam (ADR-0011); or a Can't-link
+ *      alert when a confirmed link can't be made (#227, ADR-0016).
  *
  * Messages to a person (1 and 4) end with a short "this is automated" note
  * (per-client `messages.automatedNote`), kept whole however long the rest runs.
@@ -542,13 +542,19 @@ function capitalise(s: string): string {
  */
 export function linkBlockedMessage(ref: PersonRef, ehEmployeeId: string, block: LinkBlock, ctx: LinkBlockContext): string {
   const edits = linkBlockEdits(block, ctx.pair);
-  return clamp(`Can't link ${boldPersonLabel(ref)}: ${linkBlockReason(ehEmployeeId, block, ctx)}${edits ? ` ${edits}` : ""}`);
+  // A plain first line: a phone's notification preview shows `**` as typed.
+  return clamp(
+    sections(
+      `Can't link ${alertPersonLabel(ref)} to EH employee ${ehEmployeeId}.`,
+      `${linkBlockReason(ehEmployeeId, block, ctx)}${edits ? ` ${edits}` : ""}`,
+    ),
+  );
 }
 
-/** "**First Last** (Connecteam user N)", as a Can't-link alert names them. */
-function boldPersonLabel(ref: PersonRef): string {
+/** "First Last (Connecteam user N)", as a Can't-link alert names them (#227). */
+function alertPersonLabel(ref: PersonRef): string {
   const name = personName(ref);
-  return name ? `**${name}** (Connecteam user ${ref.ctUserId})` : `**Connecteam user ${ref.ctUserId}**`;
+  return name ? `${name} (Connecteam user ${ref.ctUserId})` : `Connecteam user ${ref.ctUserId}`;
 }
 
 /**

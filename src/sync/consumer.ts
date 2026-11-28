@@ -756,7 +756,7 @@ interface Linking {
   payload: Record<string, unknown>;
   /** EH fields with a mapping issue: baselined as unmapped, so a later fix is sent. */
   unmapped: readonly string[];
-  /** Keys that disagree with the EH record, named in the Link notice (a link by a copied Payroll ID). */
+  /** Keys that disagree with the EH record, named in the Link notice (a link by a copied External ID). */
   differs?: readonly MatchKey[];
   /**
    * The Baseline taken when the pair was confirmed in the link stage
@@ -764,7 +764,7 @@ interface Linking {
    * Baseline is taken now, as before.
    */
   confirmed?: Baseline | null;
-  /** When the pair was confirmed in the link stage: a re-confirmed pair gets its own Link notice. Absent for a link by a copied Payroll ID. */
+  /** When the pair was confirmed in the link stage: a re-confirmed pair gets its own Link notice. Absent for a link by a copied External ID. */
   confirmedAt?: number;
   /**
    * **Link and replace External ID** (#226): the EH External ID the admin
@@ -1140,7 +1140,8 @@ async function linkBlocked(
   const detail = linkBlockedDetail(blocked.ehEmployeeId, block);
   // Once per person, EH employee and reason a week (#227): every edit re-runs
   // the link, and the weekly digest's Broken list is the reminder. Keyed by
-  // the confirmation too, so re-saving the pair in the link stage clears it.
+  // the confirmation too, so a changed pair gets a fresh claim; the link
+  // stage releases an unchanged one's on every save (clearLinkBlockedSql).
   const key = await noticeKey(
     "link_blocked",
     ctUserId,
