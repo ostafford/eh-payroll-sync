@@ -599,15 +599,17 @@ async function settle(
       const firstSync = success.kind === "first";
       const rollUp = firstSync && (await inBurst(deps.store, "admin_success", at));
       const key = await noticeKey("admin_success", ctUserId, [hash]);
-      if (await shouldPostNotice(deps.store, key, CORRECTION_NOTICE_DEDUPE_MS, at)) {
-        if (!rollUp) {
-          const sent = await sendClaimed(deps.store, key, ctUserId, "admin_success", () =>
-            deps.ct.sendChannelMessage(deps.adminChannelId, adminSuccessText(success, person)),
-          );
-          if (!sent) return sendFailed("admin_success");
-        }
-        if (firstSync) await recordRollup(deps.store, "admin_success", ctUserId, at, rollUp, [key]);
-      }
+      const posted = await postOrRollUp(deps.store, {
+        kind: "admin_success",
+        ctUserId,
+        key,
+        windowMs: CORRECTION_NOTICE_DEDUPE_MS,
+        now: at,
+        rollUp,
+        counted: firstSync,
+        send: () => deps.ct.sendChannelMessage(deps.adminChannelId, adminSuccessText(success, person)),
+      });
+      if (!posted) return sendFailed("admin_success");
     }
     await advanceCycle(deps.store, ctUserId, decision);
     if (decision.kind === "follow_up") {
@@ -868,25 +870,27 @@ async function linkOnApproval(
   // Keyed by the confirmation too, so a pair undone and confirmed again
   // inside the de-dup window still gets its notice.
   const key = await noticeKey("link", ctUserId, linking.confirmedAt === undefined ? [ehEmployeeId] : [ehEmployeeId, String(linking.confirmedAt)]);
-  if (await shouldPostNotice(deps.store, key, CORRECTION_NOTICE_DEDUPE_MS, linking.now)) {
-    if (!rollUp) {
-      const sent = await sendClaimed(deps.store, key, ctUserId, "link", () =>
-        deps.ct.sendChannelMessage(
-          deps.adminChannelId,
-          linkNoticeMessage(
-            person,
-            ehEmployeeId,
-            weSetIt,
-            linking.differs,
-            toSend.map(unitLabel),
-            replaced ? { withUserId: matchesByUserId(externalId, ctUserId) } : undefined,
-          ),
+  const posted = await postOrRollUp(deps.store, {
+    kind: "link",
+    ctUserId,
+    key,
+    windowMs: CORRECTION_NOTICE_DEDUPE_MS,
+    now: linking.now,
+    rollUp,
+    send: () =>
+      deps.ct.sendChannelMessage(
+        deps.adminChannelId,
+        linkNoticeMessage(
+          person,
+          ehEmployeeId,
+          weSetIt,
+          linking.differs,
+          toSend.map(unitLabel),
+          replaced ? { withUserId: matchesByUserId(externalId, ctUserId) } : undefined,
         ),
-      );
-      if (!sent) return sendFailed("link");
-    }
-    await recordRollup(deps.store, "link", ctUserId, linking.now, rollUp, [key]);
-  }
+      ),
+  });
+  if (!posted) return sendFailed("link");
 
   await deps.store.completeLink(
     {
@@ -1144,26 +1148,28 @@ async function linkBlocked(
   // In a burst it rolls up into the Bulk summary (ADR-0016). Counted before
   // the claim, so a failed count leaves nothing claimed.
   const rollUp = await inBurst(deps.store, "link_blocked", blocked.now);
-  if (await shouldPostNotice(deps.store, key, HELD_NOTICE_DEDUPE_MS, blocked.now)) {
-    if (!rollUp) {
-      const sent = await sendClaimed(deps.store, key, ctUserId, "link_blocked", () =>
-        deps.ct.sendChannelMessage(
-          deps.adminChannelId,
-          linkBlockedMessage(blocked.person, blocked.ehEmployeeId, block, {
-            hasBaseline: blocked.confirmed != null,
-            withUserId: matchesByUserId(blocked.externalId, ctUserId),
-          }),
-        ),
-      );
-      if (!sent) return sendFailed("link_blocked");
-    }
-    await recordRollup(deps.store, "link_blocked", ctUserId, blocked.now, rollUp, [key]);
-  }
+  const posted = await postOrRollUp(deps.store, {
+    kind: "link_blocked",
+    ctUserId,
+    key,
+    windowMs: HELD_NOTICE_DEDUPE_MS,
+    now: blocked.now,
+    rollUp,
+    send: () =>
+      deps.ct.sendChannelMessage(
+        deps.adminChannelId,
+        linkBlockedMessage(blocked.person, blocked.ehEmployeeId, block, {
+          pair: blocked.confirmedAt === undefined ? "none" : blocked.confirmed ? "with_baseline" : "before_baseline",
+          withUserId: matchesByUserId(blocked.externalId, ctUserId),
+        }),
+      ),
+  });
+  if (!posted) return sendFailed("link_blocked");
   await deps.store.appendSyncLog({ ctUserId, at: blocked.now, outcome: "collision", detail });
   return { status: "collision", reason: detail };
 }
 
-/** True when the sync matches them by their Connecteam User ID, not an External ID copied in Connecteam (ADR-0011). */
+/** True when the sync matches them by their CT User ID, not an External ID copied in Connecteam (ADR-0011). */
 function matchesByUserId(externalId: string, ctUserId: number): boolean {
   return externalId === String(ctUserId);
 }
@@ -1349,6 +1355,33 @@ async function recordRollup(
     if (rollUp) for (const key of claims) await releaseNotice(store, key);
     throw err;
   }
+}
+
+/**
+ * One claimed notice that a burst can roll up (ADR-0013), in ADR-0007's
+ * order: the caller counts the burst before this, then it's claimed, sent
+ * unless rolled up, and recorded in `notice_rollup` (unless `counted` is
+ * false). Already claimed in the window: nothing happens. False only when the
+ * send failed: its claim is released, and the caller fails the job.
+ */
+async function postOrRollUp(
+  store: SyncDeps["store"],
+  n: {
+    kind: RollupKind;
+    ctUserId: number;
+    key: string;
+    windowMs: number;
+    now: number;
+    rollUp: boolean;
+    /** Recorded toward a burst. False for a notice that never rolls up (a fixed Correction's ✅). */
+    counted?: boolean;
+    send: () => Promise<CtResult<null>>;
+  },
+): Promise<boolean> {
+  if (!(await shouldPostNotice(store, n.key, n.windowMs, n.now))) return true;
+  if (!n.rollUp && !(await sendClaimed(store, n.key, n.ctUserId, n.kind, n.send))) return false;
+  if (n.counted ?? true) await recordRollup(store, n.kind, n.ctUserId, n.now, n.rollUp, [n.key]);
+  return true;
 }
 
 /** Outcomes that mean the person has synced successfully before. */

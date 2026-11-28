@@ -174,7 +174,22 @@ describe("runLinkStage", () => {
     const out = s.out.join("\n");
     expect(out).toContain("Rehearsal: nothing written. It would save 2 links added or changed.");
     expect(out).toContain("INSERT INTO pending_link");
+    expect(out).toContain(RELEASE_100_101);
     expect(out).not.toContain("Saved");
+  });
+
+  it("in a rehearsal with nothing changed, shows the Can't-link claims it would release and runs nothing (#227)", async () => {
+    const saved = [
+      { ctUserId: 100, ehEmployeeId: "40213" },
+      { ctUserId: 101, ehEmployeeId: "40377" },
+    ];
+    const s = stage([], { rehearsal: true, load: async () => data({ pendingLinks: saved }) });
+    await expect(s.run()).resolves.toBe("unchanged");
+    expect(s.execute).not.toHaveBeenCalled();
+    const out = s.out.join("\n");
+    expect(out).toContain("No changes to the Link list.");
+    expect(out).toContain("Rehearsal: nothing written. It would let Can't-link alerts for 2 pairs post again.");
+    expect(out).toContain(RELEASE_100_101);
   });
 });
 

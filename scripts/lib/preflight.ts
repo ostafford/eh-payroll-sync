@@ -19,7 +19,7 @@
  *     `userId`.
  *   - A link (from the Link list, or by a copied Payroll ID that agrees) goes
  *     through the link step, which refuses some (e.g. an EH record already
- *     someone else's) with a System alert: "Link will be blocked".
+ *     someone else's) with a Can't-link alert: "Link will be blocked".
  *   - A copied one that finds one EH employee links them with no EH write, but
  *     only when one of the Pre-create check's keys also agrees (email, TFN,
  *     name + DOB); otherwise they're held.
@@ -155,7 +155,7 @@ function byId(id: string | null, eh: readonly PreflightEhEmployee[]): PreflightM
  * The link step's refusals (consumer.ts `linkOnApproval`), in its order: the
  * EH record is already someone else's in employee_map; the Payroll ID is on a
  * different EH record; the EH employee doesn't exist; it carries another
- * Payroll ID. Each holds the link and posts a System alert.
+ * Payroll ID. Each holds the link and posts a Can't-link alert.
  */
 export type LinkBlock =
   | "linked-in-sync"
@@ -328,7 +328,7 @@ const GROUPS = {
   "link-blocked": {
     mark: "⛔",
     title: "Link will be blocked",
-    action: "Approval tries to link them, but the link step refuses (reason in brackets) and posts a System alert. Fix the Link list or the Payroll ID first.",
+    action: "Approval tries to link them, but the link step refuses (reason in brackets) and posts a Can't-link alert. Fix the Link list or the Payroll ID first.",
     attention: true,
   },
   "found-no-agreement": {

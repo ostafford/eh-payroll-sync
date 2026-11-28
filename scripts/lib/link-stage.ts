@@ -165,8 +165,11 @@ export async function runLinkStage(deps: LinkStageDeps): Promise<LinkStageOutcom
   const pairs = decisions.flatMap((d) => (d.onList && d.ehEmployeeId !== null ? [d.ctUserId] : []));
   const release = clearLinkBlockedSql(pairs, at);
   if (!sql) {
-    if (release && !deps.rehearsal) await deps.execute(release);
     deps.print("No changes to the Link list.");
+    if (release && deps.rehearsal) {
+      deps.print(`Rehearsal: nothing written. It would let Can't-link alerts for ${pairs.length} pair${pairs.length === 1 ? "" : "s"} post again.`);
+      deps.print(release);
+    } else if (release) await deps.execute(release);
     whenTheySync(deps.print);
     return "unchanged";
   }
@@ -177,13 +180,13 @@ export async function runLinkStage(deps: LinkStageDeps): Promise<LinkStageOutcom
     ...(changes.remove.length ? [`${changes.remove.length} taken off the Link list`] : []),
   ];
   const what = parts.join(", ");
-  const all = release ? `${sql}\n${release}` : sql;
+  const statements = release ? `${sql}\n${release}` : sql;
   if (deps.rehearsal) {
     deps.print(`Rehearsal: nothing written. It would save ${what}.`);
-    deps.print(all);
+    deps.print(statements);
     return "rehearsed";
   }
-  await deps.execute(all);
+  await deps.execute(statements);
   deps.print(`Saved: ${what}.`);
   whenTheySync(deps.print);
   return "saved";

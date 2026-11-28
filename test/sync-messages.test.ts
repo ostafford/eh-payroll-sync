@@ -373,7 +373,7 @@ describe("automated note", () => {
 
 describe("linkBlockedMessage (Can't-link alert, #227)", () => {
   const sam = { ctUserId: 17760356, firstName: "Sam", lastName: "Rivera" };
-  const userId = { hasBaseline: true, withUserId: true };
+  const userId = { pair: "with_baseline", withUserId: true } as const;
 
   it("says what's wrong, then what to do, then that their edits wait for the link", () => {
     expect(linkBlockedMessage(sam, "40213", { kind: "different_payroll_id" }, userId)).toBe(
@@ -383,9 +383,16 @@ describe("linkBlockedMessage (Can't-link alert, #227)", () => {
   });
 
   it("asks for a re-run of the link stage when the pending link has no Baseline, so their edits are sent", () => {
-    const text = linkBlockedMessage(sam, "40213", { kind: "not_found" }, { ...userId, hasBaseline: false });
+    const text = linkBlockedMessage(sam, "40213", { kind: "not_found" }, { ...userId, pair: "before_baseline" as const });
     expect(text).toMatch(/Re-run the link stage so their edits are sent when they link\.$/);
     expect(text).not.toContain("will be sent once they link");
+  });
+
+  it("says nothing about edits for a link by a copied External ID: there's no pair in the link stage to re-run (#218)", () => {
+    const text = linkBlockedMessage(sam, "40213", { kind: "linked_in_sync", otherCtUserId: 555 }, { pair: "none", withUserId: false });
+    expect(text).toBe(
+      "Can't link **Sam Rivera** (Connecteam user 17760356): EH employee 40213 is already linked to Connecteam user 555. Re-run the link stage and pick a different EH employee.",
+    );
   });
 
   it("names the External ID copied in Connecteam, not the Connecteam User ID, in copied-field mode (ADR-0011)", () => {
@@ -405,7 +412,7 @@ describe("linkBlockedMessage (Can't-link alert, #227)", () => {
   ];
 
   it.each(blocks)("$kind: names the person and EH employee, says what to do, and never says 'Payroll ID'", (block) => {
-    for (const ctx of [userId, { hasBaseline: false, withUserId: false }]) {
+    for (const ctx of [userId, { pair: "before_baseline", withUserId: false } as const, { pair: "none", withUserId: false } as const]) {
       const text = linkBlockedMessage(sam, "40213", block, ctx);
       expect(text).toMatch(/^Can't link \*\*Sam Rivera\*\* \(Connecteam user 17760356\): /);
       expect(text).toMatch(/Re-run the link stage|re-run the link stage/);

@@ -233,3 +233,23 @@ describe("Held employees the daily recheck re-queues (#155)", () => {
     expect(await store.listHeldLinks()).toEqual([3, 5, 1]);
   });
 });
+
+describe("releasing a saved pair's Can't-link alert claims (#227)", () => {
+  it("lets that person's alert post again, and leaves everyone else's claims and other kinds held", async () => {
+    const { clearLinkBlockedSql } = await import("../../scripts/lib/link-changes.js");
+    const { noticeKey, shouldPostNotice, HELD_NOTICE_DEDUPE_MS } = await import("../../src/sync/notices.js");
+    const week = HELD_NOTICE_DEDUPE_MS;
+    const blocked = await noticeKey("link_blocked", 100, ["can't link: EH employee 40213 is gone from EH", "1"]);
+    const copied = await noticeKey("link_blocked", 100, ["can't link: EH employee 40213 is already linked to Connecteam user 7"]);
+    const otherUser = await noticeKey("link_blocked", 10, ["can't link: EH employee 40213 is gone from EH", "1"]);
+    const otherKind = await noticeKey("link", 100, ["40213"]);
+    for (const key of [blocked, copied, otherUser, otherKind]) expect(await shouldPostNotice(store, key, week, 1_000)).toBe(true);
+
+    await env.DB.prepare(clearLinkBlockedSql([100], 2_000)!).run();
+
+    expect(await shouldPostNotice(store, blocked, week, 3_000)).toBe(true);
+    expect(await shouldPostNotice(store, copied, week, 3_000)).toBe(true);
+    expect(await shouldPostNotice(store, otherUser, week, 3_000)).toBe(false);
+    expect(await shouldPostNotice(store, otherKind, week, 3_000)).toBe(false);
+  });
+});

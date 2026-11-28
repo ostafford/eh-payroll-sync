@@ -500,12 +500,13 @@ export type LinkBlock =
 /** What a Can't-link alert's wording depends on, besides the reason (#227). */
 export interface LinkBlockContext {
   /**
-   * The pending link has a Baseline (it was confirmed after #230), so edits
-   * made while blocked are sent once they link. Without one, only a re-run
-   * of the link stage takes it.
+   * The pair confirmed in the link stage: with a Baseline (#230), so edits
+   * made while blocked are sent once they link; before Baselines were
+   * stored, so only a re-run of the link stage takes one; or none, for a
+   * link by a copied External ID (ADR-0011), which says nothing about edits.
    */
-  hasBaseline: boolean;
-  /** The sync matches by their Connecteam User ID, not an External ID copied in Connecteam (ADR-0011). */
+  pair: "with_baseline" | "before_baseline" | "none";
+  /** The sync matches by their CT User ID, not an External ID copied in Connecteam (ADR-0011). */
   withUserId: boolean;
 }
 
@@ -542,10 +543,8 @@ function capitalise(s: string): string {
 export function linkBlockedMessage(ref: PersonRef, ehEmployeeId: string, block: LinkBlock, ctx: LinkBlockContext): string {
   const name = personName(ref);
   const who = name ? `**${name}** (Connecteam user ${ref.ctUserId})` : `**Connecteam user ${ref.ctUserId}**`;
-  const edits = ctx.hasBaseline
-    ? "Their Connecteam edits will be sent once they link."
-    : "Re-run the link stage so their edits are sent when they link.";
-  return clamp(`Can't link ${who}: ${linkBlockReason(ehEmployeeId, block, ctx)} ${edits}`);
+  const edits = { with_baseline: " Their Connecteam edits will be sent once they link.", before_baseline: " Re-run the link stage so their edits are sent when they link.", none: "" }[ctx.pair];
+  return clamp(`Can't link ${who}: ${linkBlockReason(ehEmployeeId, block, ctx)}${edits}`);
 }
 
 /**

@@ -110,6 +110,6 @@ export function pendingLinkSql(changes: LinkChanges, confirmedAt: number): strin
  */
 export function clearLinkBlockedSql(ctUserIds: readonly number[], at: number): string | null {
   if (!ctUserIds.length) return null;
-  const keys = ctUserIds.map((id) => `key GLOB '${noticeKeyPrefix("link_blocked", id)}*'`).join(" OR ");
+  const keys = ctUserIds.map((id) => `key GLOB ${sqlText(`${noticeKeyPrefix("link_blocked", id)}*`)}`).join(" OR ");
   return `UPDATE sync_meta SET num = 0, updated_at = ${at} WHERE num > 0 AND (${keys});`;
 }

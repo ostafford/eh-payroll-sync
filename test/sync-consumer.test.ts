@@ -1880,6 +1880,17 @@ describe("runSyncJob - Payroll ID from a Connecteam field (#167, ADR-0011)", () 
     ]);
   });
 
+  it("blocks a copied ID whose EH employee is linked to someone else, with no word about re-running for their edits (#227)", async () => {
+    const store = fakeGateway();
+    store.rows.set(555, { ctUserId: 555, ehEmployeeId: "40213", lastSyncedTs: 1, failureCycleCount: 0, lastPayloadHash: null });
+    const ct = fakeCt(withCopiedId());
+
+    expect(await run(payrollEh(handEntered(40213)), ct, store)).toMatchObject({ status: "collision" });
+    expect(ct.channels).toHaveLength(1);
+    expect(ct.channels[0]!.text).toMatch(/already linked to Connecteam user 555\. Re-run the link stage and pick a different EH employee\.$/);
+    expect(ct.channels[0]!.text).not.toContain(COPIED);
+  });
+
   it("links when only some details agree, naming the ones that differ but never their values", async () => {
     const eh = payrollEh(handEntered(40213, { taxFileNumber: "876543217", emailAddress: "sam@old.example.com" }));
     const ct = fakeCt(withCopiedId());
