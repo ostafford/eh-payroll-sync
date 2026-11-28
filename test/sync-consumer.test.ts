@@ -1176,6 +1176,18 @@ describe("runSyncJob - link with the Baseline taken at confirmation (#230)", () 
     expect(ct.channels.map((c) => c.text).join("\n")).not.toContain("Sent from Connecteam");
   });
 
+  it("asks for a re-run when the pair's Baseline was made under another BASELINE_KEY: the link stage takes a new one (#227)", async () => {
+    const store = fakeGateway();
+    const mapped = applyFieldMap(cloneUser(), fieldMap);
+    store.pending.set(ME, { ctUserId: ME, ehEmployeeId: TARGET, confirmedAt: 1, baseline: await baselineAtConfirm(mapped.payload, fieldMap, "another-key") });
+    const eh = handEntered();
+    eh.getEmployee = async () => ({ outcome: "ok", data: { id: Number(TARGET), externalId: "99999", status: "Active" } });
+    const ct = fakeCt(editJobTitle("Team Lead"));
+
+    expect(await runSyncJob(job(), deps({ store, eh: eh as unknown as SyncDeps["eh"], ct }))).toMatchObject({ status: "collision" });
+    expect(ct.channels[0]!.text).toMatch(/Re-run the link stage so their edits are sent when they link\.$/);
+  });
+
   it("still sends the change on a retry after EH was down for it, with one Link notice", async () => {
     const store = await confirmedWhile(cloneUser());
     const eh = handEntered();

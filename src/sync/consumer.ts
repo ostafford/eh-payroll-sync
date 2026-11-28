@@ -59,6 +59,7 @@ import {
   clearedFieldsMessage,
   baselineKeyChangedMessage,
   type LinkBlock,
+  type LinkBlockContext,
   type PersonRef,
 } from "./messages.js";
 import { runPreCreateCheck, existingMatchDetail, compareKeys, isTerminated, type ExistingMatch, type MatchKey } from "./precheck.js";
@@ -817,7 +818,7 @@ async function linkOnApproval(
   const byPayrollId = await deps.eh.getByExternalId(externalId);
   if (byPayrollId.outcome !== "ok") return ehRetry(byPayrollId);
   if (byPayrollId.data && String(byPayrollId.data.id) !== ehEmployeeId) {
-    return linkBlocked(deps, linking, { kind: "payroll_id_elsewhere", ehEmployeeId: String(byPayrollId.data.id) });
+    return linkBlocked(deps, linking, { kind: "external_id_elsewhere", ehEmployeeId: String(byPayrollId.data.id) });
   }
 
   // When the EH employee already carries this Payroll ID (a retry after the
@@ -835,7 +836,7 @@ async function linkOnApproval(
     // Pre-create check key agrees, so it's the same person.
     const replacing = theirs !== "" && theirs !== externalId;
     if (replacing) {
-      if (linking.externalIdToReplace == null) return linkBlocked(deps, linking, { kind: "different_payroll_id" });
+      if (linking.externalIdToReplace == null) return linkBlocked(deps, linking, { kind: "different_external_id" });
       if (theirs !== linking.externalIdToReplace) return linkBlocked(deps, linking, { kind: "replace_changed" });
       if (compareKeys(linking.payload as EhEmployeePayload, target.data).agree.length === 0) {
         return linkBlocked(deps, linking, { kind: "replace_unconfirmed" });
@@ -854,7 +855,7 @@ async function linkOnApproval(
       // fix by hand) doesn't claim a write it never made.
       if (put.outcome === "validation") {
         for (const key of marks) await deps.store.setMarker(key, 0);
-        return linkBlocked(deps, linking, { kind: "payroll_id_rejected" });
+        return linkBlocked(deps, linking, { kind: "external_id_rejected" });
       }
       if (put.outcome !== "ok") return ehRetry(put);
     }
@@ -1159,7 +1160,7 @@ async function linkBlocked(
       deps.ct.sendChannelMessage(
         deps.adminChannelId,
         linkBlockedMessage(blocked.person, blocked.ehEmployeeId, block, {
-          pair: blocked.confirmedAt === undefined ? "none" : blocked.confirmed ? "with_baseline" : "before_baseline",
+          pair: pairOf(blocked),
           withUserId: matchesByUserId(blocked.externalId, ctUserId),
         }),
       ),
@@ -1167,6 +1168,12 @@ async function linkBlocked(
   if (!posted) return sendFailed("link_blocked");
   await deps.store.appendSyncLog({ ctUserId, at: blocked.now, outcome: "collision", detail });
   return { status: "collision", reason: detail };
+}
+
+/** The pair a Can't-link alert is about (#227): none for a link by a copied External ID, which has no pending link. */
+function pairOf(linking: Pick<Linking, "confirmed" | "confirmedAt">): LinkBlockContext["pair"] {
+  if (linking.confirmedAt === undefined) return "none";
+  return linking.confirmed ? "with_baseline" : "before_baseline";
 }
 
 /** True when the sync matches them by their CT User ID, not an External ID copied in Connecteam (ADR-0011). */
@@ -1181,15 +1188,15 @@ export function linkBlockedDetail(ehEmployeeId: string, b: LinkBlock): string {
 
 function linkBlockedWhy(b: LinkBlock): string {
   switch (b.kind) {
-    case "different_payroll_id":
+    case "different_external_id":
       return "has a different EH External ID";
-    case "payroll_id_elsewhere":
+    case "external_id_elsewhere":
       return `isn't theirs: the External ID is on EH employee ${b.ehEmployeeId}`;
     case "linked_in_sync":
       return `is already linked to Connecteam user ${b.otherCtUserId}`;
     case "not_found":
       return "is gone from EH";
-    case "payroll_id_rejected":
+    case "external_id_rejected":
       return "rejected the External ID";
     case "replace_changed":
       return "changed its EH External ID after the replace was confirmed";

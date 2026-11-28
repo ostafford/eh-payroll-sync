@@ -487,11 +487,11 @@ export function bulkSummaryMessage(kind: RollupKind, count: number): string {
 
 /** Why a confirmed link couldn't be made. EH ids and Connecteam ids only, never a value. */
 export type LinkBlock =
-  | { kind: "different_payroll_id" }
-  | { kind: "payroll_id_elsewhere"; ehEmployeeId: string }
+  | { kind: "different_external_id" }
+  | { kind: "external_id_elsewhere"; ehEmployeeId: string }
   | { kind: "linked_in_sync"; otherCtUserId: number }
   | { kind: "not_found" }
-  | { kind: "payroll_id_rejected" }
+  | { kind: "external_id_rejected" }
   /** The admin chose to replace the External ID, but EH's changed after they confirmed (#226). */
   | { kind: "replace_changed" }
   /** The admin chose to replace the External ID, but no Pre-create check key agrees with the record (#226). */
@@ -514,15 +514,15 @@ export interface LinkBlockContext {
 function linkBlockReason(ehEmployeeId: string, b: LinkBlock, ctx: LinkBlockContext): string {
   const ourMatchKey = ctx.withUserId ? "their **Connecteam User ID**" : "the **External ID copied in Connecteam**";
   switch (b.kind) {
-    case "different_payroll_id":
+    case "different_external_id":
       return `EH employee ${ehEmployeeId} already has a different **EH External ID** from ${ourMatchKey}. Re-run the link stage to replace it, or pick a different EH employee.`;
-    case "payroll_id_elsewhere":
+    case "external_id_elsewhere":
       return `${capitalise(ourMatchKey)} is already the **EH External ID** of a different EH employee, ${b.ehEmployeeId}. Re-run the link stage to link them to EH employee ${b.ehEmployeeId} instead, or fix that record's External ID in Employment Hero if it's wrong.`;
     case "linked_in_sync":
       return `EH employee ${ehEmployeeId} is already linked to Connecteam user ${b.otherCtUserId}. Re-run the link stage and pick a different EH employee.`;
     case "not_found":
       return `EH employee ${ehEmployeeId} is gone from Employment Hero. Re-run the link stage to pick their current EH employee, or mark them **New hire, not this person**.`;
-    case "payroll_id_rejected":
+    case "external_id_rejected":
       return `Employment Hero rejected ${ourMatchKey} as EH employee ${ehEmployeeId}'s **EH External ID**. Check that record in Employment Hero, then re-run the link stage.`;
     case "replace_changed":
       return `You chose to replace EH employee ${ehEmployeeId}'s **EH External ID**, but it changed after you confirmed, so it wasn't replaced. Re-run the link stage to check it and confirm again, or pick a different EH employee.`;
@@ -541,10 +541,31 @@ function capitalise(s: string): string {
  * Connecteam ids only, never a value.
  */
 export function linkBlockedMessage(ref: PersonRef, ehEmployeeId: string, block: LinkBlock, ctx: LinkBlockContext): string {
+  const edits = linkBlockEdits(block, ctx.pair);
+  return clamp(`Can't link ${boldPersonLabel(ref)}: ${linkBlockReason(ehEmployeeId, block, ctx)}${edits ? ` ${edits}` : ""}`);
+}
+
+/** "**First Last** (Connecteam user N)", as a Can't-link alert names them. */
+function boldPersonLabel(ref: PersonRef): string {
   const name = personName(ref);
-  const who = name ? `**${name}** (Connecteam user ${ref.ctUserId})` : `**Connecteam user ${ref.ctUserId}**`;
-  const edits = { with_baseline: " Their Connecteam edits will be sent once they link.", before_baseline: " Re-run the link stage so their edits are sent when they link.", none: "" }[ctx.pair];
-  return clamp(`Can't link ${who}: ${linkBlockReason(ehEmployeeId, block, ctx)}${edits}`);
+  return name ? `**${name}** (Connecteam user ${ref.ctUserId})` : `**Connecteam user ${ref.ctUserId}**`;
+}
+
+/**
+ * What happens to their edits (#218), or "" when nothing true can be said:
+ * a link by a copied External ID has no pair to re-run, and once their EH
+ * employee is gone the fix is a new pair, whose own confirmation decides.
+ */
+function linkBlockEdits(block: LinkBlock, pair: LinkBlockContext["pair"]): string {
+  if (block.kind === "not_found") return "";
+  switch (pair) {
+    case "with_baseline":
+      return "Their Connecteam edits will be sent once they link.";
+    case "before_baseline":
+      return "Re-run the link stage so their edits are sent when they link.";
+    case "none":
+      return "";
+  }
 }
 
 /**
