@@ -1124,24 +1124,50 @@ export const LINKED_REPLACED_DETAIL = "linked: External ID replaced with the Pay
  */
 async function linkBlocked(
   deps: SyncDeps,
-  blocked: { person: PersonRef; ehEmployeeId: string; now: number },
+  blocked: {
+    person: PersonRef;
+    ehEmployeeId: string;
+    externalId: string;
+    confirmed?: Baseline | null;
+    /** When the pair was confirmed in the link stage; absent for a link by a copied External ID. */
+    confirmedAt?: number;
+    now: number;
+  },
   block: LinkBlock,
 ): Promise<SyncJobOutcome> {
   const { ctUserId } = blocked.person;
   const detail = linkBlockedDetail(blocked.ehEmployeeId, block);
-  // Keyed by what it says, so a later edit doesn't repost it within the window.
-  const key = await noticeKey("link_blocked", ctUserId, [detail]);
-  if (await shouldPostNotice(deps.store, key, FOLLOW_UP_NOTICE_DEDUPE_MS, blocked.now)) {
-    const sent = await sendClaimed(deps.store, key, ctUserId, "link_blocked", () =>
-      deps.ct.sendChannelMessage(deps.adminChannelId, linkBlockedMessage(blocked.person, blocked.ehEmployeeId, block)),
-    );
-    if (!sent) return sendFailed("link_blocked");
+  // Once per person, EH employee and reason a week (#227): every edit re-runs
+  // the link, and the weekly digest's Broken list is the reminder. Keyed by
+  // the confirmation too, so re-saving the pair in the link stage clears it.
+  const key = await noticeKey(
+    "link_blocked",
+    ctUserId,
+    blocked.confirmedAt === undefined ? [detail] : [detail, String(blocked.confirmedAt)],
+  );
+  // In a burst it rolls up into the Bulk summary (ADR-0016). Counted before
+  // the claim, so a failed count leaves nothing claimed.
+  const rollUp = await inBurst(deps.store, "link_blocked", blocked.now);
+  if (await shouldPostNotice(deps.store, key, HELD_NOTICE_DEDUPE_MS, blocked.now)) {
+    if (!rollUp) {
+      const sent = await sendClaimed(deps.store, key, ctUserId, "link_blocked", () =>
+        deps.ct.sendChannelMessage(
+          deps.adminChannelId,
+          linkBlockedMessage(blocked.person, blocked.ehEmployeeId, block, {
+            hasBaseline: blocked.confirmed != null,
+            withUserId: blocked.externalId === String(ctUserId),
+          }),
+        ),
+      );
+      if (!sent) return sendFailed("link_blocked");
+    }
+    await recordRollup(deps.store, "link_blocked", ctUserId, blocked.now, rollUp, [key]);
   }
   await deps.store.appendSyncLog({ ctUserId, at: blocked.now, outcome: "collision", detail });
   return { status: "collision", reason: detail };
 }
 
-/** e.g. `can't link: EH employee 40213 has a different Payroll ID`. Ids only. */
+/** e.g. `can't link: EH employee 40213 has a different EH External ID`. Ids only, never a value. */
 export function linkBlockedDetail(ehEmployeeId: string, b: LinkBlock): string {
   return `can't link: EH employee ${ehEmployeeId} ${linkBlockedWhy(b)}`;
 }
@@ -1149,19 +1175,19 @@ export function linkBlockedDetail(ehEmployeeId: string, b: LinkBlock): string {
 function linkBlockedWhy(b: LinkBlock): string {
   switch (b.kind) {
     case "different_payroll_id":
-      return "has a different Payroll ID";
+      return "has a different EH External ID";
     case "payroll_id_elsewhere":
-      return `isn't theirs: the Payroll ID is on EH employee ${b.ehEmployeeId}`;
+      return `isn't theirs: the External ID is on EH employee ${b.ehEmployeeId}`;
     case "linked_in_sync":
       return `is already linked to Connecteam user ${b.otherCtUserId}`;
     case "not_found":
       return "no longer exists";
     case "payroll_id_rejected":
-      return "rejected the Payroll ID";
+      return "rejected the External ID";
     case "replace_changed":
-      return "changed its Payroll ID after the replace was confirmed";
+      return "changed its EH External ID after the replace was confirmed";
     case "replace_unconfirmed":
-      return "has a different Payroll ID, and no check agrees to replace it";
+      return "has a different EH External ID, and no check agrees to replace it";
   }
 }
 
@@ -1303,7 +1329,7 @@ export async function handleDeadLetter(
 }
 
 /**
- * Record an Existing-match, Link or Admin success notice in `notice_rollup` (#193, #199). A rolled-up notice's
+ * Record an Existing-match, Link, Admin success or Can't-link notice in `notice_rollup` (#193, #199, #227). A rolled-up notice's
  * record stands in for its send, so a failed write releases its claims and the
  * job's retry rolls it up. A sent notice keeps its claim, so the retry doesn't
  * post it again; it just goes uncounted toward a burst.

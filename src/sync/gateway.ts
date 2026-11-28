@@ -200,7 +200,7 @@ export interface StatusGateway extends Pick<SyncGateway, "readMeta" | "setMarker
  * one list the type, the `notice_rollup.kind` column and the cron's summaries
  * all come from.
  */
-export const ROLLUP_KINDS = ["existing_match", "link", "admin_success"] as const;
+export const ROLLUP_KINDS = ["existing_match", "link", "admin_success", "link_blocked"] as const;
 export type RollupKind = (typeof ROLLUP_KINDS)[number];
 
 /** One person a Bulk summary is waiting to count. */

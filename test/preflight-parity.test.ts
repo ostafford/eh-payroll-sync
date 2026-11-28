@@ -450,14 +450,14 @@ function fakeEhRecords(employees: readonly PreflightEhEmployee[]) {
 
 // --- the two runs ------------------------------------------------------------
 
-// The replace refusals first: "has a different Payroll ID" is inside one of them.
+// The replace refusals first: "has a different EH External ID" is inside one of them.
 const BLOCK_WORDING: Record<LinkBlock, string> = {
-  "replace-changed": "changed its Payroll ID after the replace was confirmed",
+  "replace-changed": "changed its EH External ID after the replace was confirmed",
   "replace-unconfirmed": "no check agrees to replace it",
   "linked-in-sync": "is already linked to Connecteam user",
-  "payroll-id-elsewhere": "isn't theirs: the Payroll ID is on",
+  "payroll-id-elsewhere": "isn't theirs: the External ID is on",
   "not-found": "no longer exists",
-  "different-payroll-id": "has a different Payroll ID",
+  "different-payroll-id": "has a different EH External ID",
 };
 
 /** The sync's answer, from the job outcome, the EH writes and the notices posted. */

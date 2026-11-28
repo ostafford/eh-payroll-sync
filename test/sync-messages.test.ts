@@ -14,6 +14,8 @@ import {
   correctionFixedMessage,
   adminFirstSyncMessage,
   adminCorrectionFixedMessage,
+  linkBlockedMessage,
+  type LinkBlock,
 } from "../src/sync/messages.js";
 import { DEFAULT_AUTOMATED_NOTE, DEFAULT_PROFILE_PATH } from "../src/mapping/schema.js";
 import type { EhFieldError } from "../src/eh/errors.js";
@@ -366,5 +368,65 @@ describe("automated note", () => {
     ]) {
       expect(text).not.toContain("automated message");
     }
+  });
+});
+
+describe("linkBlockedMessage (Can't-link alert, #227)", () => {
+  const sam = { ctUserId: 17760356, firstName: "Sam", lastName: "Rivera" };
+  const userId = { hasBaseline: true, withUserId: true };
+
+  it("says what's wrong, then what to do, then that their edits wait for the link", () => {
+    expect(linkBlockedMessage(sam, "40213", { kind: "different_payroll_id" }, userId)).toBe(
+      "Can't link **Sam Rivera** (Connecteam user 17760356): EH employee 40213 already has a different **EH External ID** from their **Connecteam User ID**. " +
+        "Re-run the link stage to replace it, or pick a different EH employee. Their Connecteam edits will be sent once they link.",
+    );
+  });
+
+  it("asks for a re-run of the link stage when the pending link has no Baseline, so their edits are sent", () => {
+    const text = linkBlockedMessage(sam, "40213", { kind: "not_found" }, { ...userId, hasBaseline: false });
+    expect(text).toMatch(/Re-run the link stage so their edits are sent when they link\.$/);
+    expect(text).not.toContain("will be sent once they link");
+  });
+
+  it("names the External ID copied in Connecteam, not the Connecteam User ID, in copied-field mode (ADR-0011)", () => {
+    const text = linkBlockedMessage(sam, "40213", { kind: "different_payroll_id" }, { ...userId, withUserId: false });
+    expect(text).toContain("a different **EH External ID** from the **External ID copied in Connecteam**");
+    expect(text).not.toContain("Connecteam User ID");
+  });
+
+  const blocks: LinkBlock[] = [
+    { kind: "different_payroll_id" },
+    { kind: "payroll_id_elsewhere", ehEmployeeId: "40500" },
+    { kind: "linked_in_sync", otherCtUserId: 555 },
+    { kind: "not_found" },
+    { kind: "payroll_id_rejected" },
+    { kind: "replace_changed" },
+    { kind: "replace_unconfirmed" },
+  ];
+
+  it.each(blocks)("$kind: names the person and EH employee, says what to do, and never says 'Payroll ID'", (block) => {
+    for (const ctx of [userId, { hasBaseline: false, withUserId: false }]) {
+      const text = linkBlockedMessage(sam, "40213", block, ctx);
+      expect(text).toMatch(/^Can't link \*\*Sam Rivera\*\* \(Connecteam user 17760356\): /);
+      expect(text).toMatch(/Re-run the link stage|re-run the link stage/);
+      expect(text).not.toMatch(/payroll id/i);
+      expect(text.length).toBeLessThanOrEqual(500);
+    }
+  });
+
+  it("says each reason in its own words", () => {
+    const say = (block: LinkBlock) => linkBlockedMessage(sam, "40213", block, userId);
+    expect(say({ kind: "linked_in_sync", otherCtUserId: 555 })).toContain("EH employee 40213 is already linked to Connecteam user 555.");
+    expect(say({ kind: "payroll_id_elsewhere", ehEmployeeId: "40500" })).toContain(
+      "Their **Connecteam User ID** is already the **EH External ID** of a different EH employee, 40500.",
+    );
+    expect(say({ kind: "not_found" })).toContain("EH employee 40213 is gone from Employment Hero.");
+    expect(say({ kind: "payroll_id_rejected" })).toContain("Employment Hero rejected their **Connecteam User ID** as EH employee 40213's **EH External ID**.");
+    expect(say({ kind: "replace_changed" })).toContain("but it changed after you confirmed, so it wasn't replaced.");
+    expect(say({ kind: "replace_unconfirmed" })).toContain("none of email, TFN, or name and date of birth agrees with that record, so it wasn't replaced.");
+  });
+
+  it("names a person with no name by their Connecteam user id", () => {
+    expect(linkBlockedMessage({ ctUserId: 9 }, "40213", { kind: "not_found" }, userId)).toMatch(/^Can't link \*\*Connecteam user 9\*\*: /);
   });
 });

@@ -643,31 +643,34 @@ describe("runSyncJob - link on first approval (#150, ADR-0009)", () => {
 
     expect(await run(store, eh, ct)).toEqual({
       status: "collision",
-      reason: "can't link: EH employee 40213 rejected the Payroll ID",
+      reason: "can't link: EH employee 40213 rejected the External ID",
     });
     expect(store.rows.has(ME)).toBe(false);
     expect(store.pending.has(ME)).toBe(true);
-    expect(ct.channels[0]!.text).toContain("Employment Hero wouldn't accept their Payroll ID on employee 40213");
+    expect(ct.channels[0]!.text).toContain("Employment Hero rejected their **Connecteam User ID** as EH employee 40213's **EH External ID**");
   });
 
-  it("writes nothing and alerts the admin when the EH employee has a different Payroll ID", async () => {
+  it("writes nothing and alerts the admin when the EH employee has a different EH External ID", async () => {
     const store = linking();
     const eh = linkEh({ [TARGET]: { externalId: "99999" } });
     const ct = fakeCt(cloneUser());
 
     const out = await run(store, eh, ct);
 
-    expect(out).toEqual({ status: "collision", reason: "can't link: EH employee 40213 has a different Payroll ID" });
+    expect(out).toEqual({ status: "collision", reason: "can't link: EH employee 40213 has a different EH External ID" });
     expect(eh.puts).toEqual([]);
     expect(store.rows.has(ME)).toBe(false);
     expect(store.pending.has(ME)).toBe(true);
     expect(store.log).toEqual([
-      { ctUserId: ME, at: 1_000_000, outcome: "collision", detail: "can't link: EH employee 40213 has a different Payroll ID" },
+      { ctUserId: ME, at: 1_000_000, outcome: "collision", detail: "can't link: EH employee 40213 has a different EH External ID" },
     ]);
     expect(ct.dms).toEqual([]);
     expect(ct.channels).toHaveLength(1);
-    expect(ct.channels[0]!.text).toContain("Can't link Sam Rivera (17760356) to Employment Hero employee 40213");
-    expect(ct.channels[0]!.text).toContain("already has a different Payroll ID, so it belongs to someone else");
+    expect(ct.channels[0]!.text).toContain(
+      "Can't link **Sam Rivera** (Connecteam user 17760356): EH employee 40213 already has a different **EH External ID** from their **Connecteam User ID**.",
+    );
+    // Confirmed before #230 stored a Baseline: only a re-run takes one.
+    expect(ct.channels[0]!.text).toContain("Re-run the link stage so their edits are sent when they link.");
     expect(ct.channels[0]!.text).not.toContain("99999");
   });
 
@@ -702,11 +705,11 @@ describe("runSyncJob - link on first approval (#150, ADR-0009)", () => {
 
       expect(await run(store, eh, ct)).toEqual({
         status: "collision",
-        reason: "can't link: EH employee 40213 changed its Payroll ID after the replace was confirmed",
+        reason: "can't link: EH employee 40213 changed its EH External ID after the replace was confirmed",
       });
       expect(eh.puts).toEqual([]);
       expect(store.pending.has(ME)).toBe(true);
-      expect(ct.channels[0]!.text).toContain("its External ID has changed since you confirmed, so it wasn't replaced");
+      expect(ct.channels[0]!.text).toContain("but it changed after you confirmed, so it wasn't replaced");
       expect(ct.channels[0]!.text).not.toMatch(/88888|99999/);
     });
 
@@ -717,7 +720,7 @@ describe("runSyncJob - link on first approval (#150, ADR-0009)", () => {
 
       expect(await run(store, eh, ct)).toEqual({
         status: "collision",
-        reason: "can't link: EH employee 40213 has a different Payroll ID, and no check agrees to replace it",
+        reason: "can't link: EH employee 40213 has a different EH External ID, and no check agrees to replace it",
       });
       expect(eh.puts).toEqual([]);
       expect(ct.channels[0]!.text).toContain("none of email, TFN, or name and date of birth agrees with that record, so it wasn't replaced");
@@ -770,7 +773,7 @@ describe("runSyncJob - link on first approval (#150, ADR-0009)", () => {
 
     expect(await run(store, eh, ct)).toMatchObject({ status: "collision" });
     expect(eh.puts).toEqual([]);
-    expect(store.log[0]!.detail).toBe("can't link: EH employee 40213 isn't theirs: the Payroll ID is on EH employee 40500");
+    expect(store.log[0]!.detail).toBe("can't link: EH employee 40213 isn't theirs: the External ID is on EH employee 40500");
   });
 
   it("writes nothing when the EH employee is already linked to someone else in the sync", async () => {
@@ -802,6 +805,88 @@ describe("runSyncJob - link on first approval (#150, ADR-0009)", () => {
     await run(store, eh, ct, job({ eventTimestamp: 2000 }));
     expect(ct.channels).toHaveLength(1);
     expect(store.log).toHaveLength(2);
+  });
+
+  describe("Can't-link alert de-dup (#227)", () => {
+    const HOUR = 60 * 60 * 1000;
+    const blockedEh = () => linkEh({ [TARGET]: { externalId: "99999" } });
+    const at = (store: ReturnType<typeof linking>, eh: ReturnType<typeof linkEh>, ct: CtFake, clock: number, ts: number) =>
+      runSyncJob(job({ eventTimestamp: ts }), deps({ store, eh: eh as unknown as SyncDeps["eh"], ct, fieldMap: loud, now: () => clock }));
+
+    it("doesn't post it again for the same person, EH employee and reason within 7 days", async () => {
+      const store = linking();
+      const eh = blockedEh();
+      const ct = fakeCt(cloneUser());
+      await at(store, eh, ct, 1_000_000, 1000);
+      await at(store, eh, ct, 1_000_000 + 13 * HOUR, 2000);
+      await at(store, eh, ct, 1_000_000 + 6 * 24 * HOUR, 3000);
+      expect(ct.channels).toHaveLength(1);
+      expect(store.log).toHaveLength(3);
+    });
+
+    it("posts it again once 7 days have passed: the weekly digest is the reminder in between", async () => {
+      const store = linking();
+      const eh = blockedEh();
+      const ct = fakeCt(cloneUser());
+      await at(store, eh, ct, 1_000_000, 1000);
+      await at(store, eh, ct, 1_000_000 + 7 * 24 * HOUR + 1, 2000);
+      expect(ct.channels).toHaveLength(2);
+    });
+
+    it("posts it again straight away when the pair is confirmed again in the link stage and still blocks", async () => {
+      const store = linking();
+      const eh = blockedEh();
+      const ct = fakeCt(cloneUser());
+      await at(store, eh, ct, 1_000_000, 1000);
+      store.pending.set(ME, { ...store.pending.get(ME)!, confirmedAt: 2 });
+      await at(store, eh, ct, 1_000_000 + HOUR, 2000);
+      expect(ct.channels).toHaveLength(2);
+    });
+
+    it("posts it again for a different reason", async () => {
+      const store = linking();
+      const eh = blockedEh();
+      const ct = fakeCt(cloneUser());
+      await at(store, eh, ct, 1_000_000, 1000);
+      eh.db.delete(TARGET);
+      await at(store, eh, ct, 1_000_000 + HOUR, 2000);
+      expect(ct.channels.map((c) => c.text)).toEqual([
+        expect.stringContaining("already has a different **EH External ID**"),
+        expect.stringContaining("is gone from Employment Hero"),
+      ]);
+    });
+
+    it("rolls up into the Bulk summary in a burst: nothing posted, nothing written, still blocked", async () => {
+      const store = linking();
+      recentNotices(store, "link_blocked", 1_000_000 - 60_000, 1_000_000 - 60_000, 1_000_000 - 60_000);
+      const eh = blockedEh();
+      const ct = fakeCt(cloneUser());
+
+      expect(await at(store, eh, ct, 1_000_000, 1000)).toMatchObject({ status: "collision" });
+      expect(ct.channels).toEqual([]);
+      expect(eh.puts).toEqual([]);
+      expect(store.rollups.get(`link_blocked:${ME}`)).toEqual({ kind: "link_blocked", ctUserId: ME, at: 1_000_000, rolledUp: true });
+      // Claimed, so a later edit within the week doesn't post it one by one.
+      await at(store, eh, ct, 1_000_000 + HOUR, 2000);
+      expect(ct.channels).toEqual([]);
+    });
+
+    it("records an alert it sent, so it counts toward a burst", async () => {
+      const store = linking();
+      await at(store, blockedEh(), fakeCt(cloneUser()), 1_000_000, 1000);
+      expect(store.rollups.get(`link_blocked:${ME}`)).toEqual({ kind: "link_blocked", ctUserId: ME, at: 1_000_000, rolledUp: false });
+    });
+
+    it("releases the claim when the send fails, so the job's retry posts it", async () => {
+      const store = linking();
+      const eh = blockedEh();
+      const ct = fakeCt(cloneUser());
+      ct.failSends.set("chan-1", 1);
+      expect(await at(store, eh, ct, 1_000_000, 1000)).toMatchObject({ status: "retry" });
+      expect(store.rollups.has(`link_blocked:${ME}`)).toBe(false);
+      await at(store, eh, ct, 1_000_000, 1000);
+      expect(ct.channels).toHaveLength(1);
+    });
   });
 
   describe("a retried job writes once and sends one Link notice (ADR-0007)", () => {
@@ -1042,6 +1127,18 @@ describe("runSyncJob - link with the Baseline taken at confirmation (#230)", () 
     await run(store, handEntered(), editJobTitle("Team Lead"));
 
     expect(store.log.map((l) => l.detail)).toEqual(["linked: Payroll ID, then sending jobTitle", "synced"]);
+  });
+
+  it("tells the admin a blocked person's edits will be sent once they link, when the pair has a Baseline (#227)", async () => {
+    const store = await confirmedWhile(cloneUser());
+    const eh = handEntered();
+    eh.getEmployee = async () => ({ outcome: "ok", data: { id: Number(TARGET), externalId: "99999", status: "Active" } });
+    const ct = fakeCt(editJobTitle("Team Lead"));
+
+    expect(await runSyncJob(job(), deps({ store, eh: eh as unknown as SyncDeps["eh"], ct }))).toMatchObject({ status: "collision" });
+    expect(ct.channels).toHaveLength(1);
+    expect(ct.channels[0]!.text).toMatch(/Their Connecteam edits will be sent once they link\.$/);
+    expect(ct.channels[0]!.text).not.toContain("99999");
   });
 
   it("posts the Link notice again for a pair re-confirmed after an undo, within the de-dup window", async () => {

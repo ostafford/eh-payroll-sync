@@ -449,7 +449,8 @@ export function linkNoticeMessage(
 
 /**
  * Bulk summary -> the admin channel (#193, ADR-0013): one message for everyone
- * whose Existing-match, Link or Admin success notice rolled up in a burst (#199). A count only, never names:
+ * whose Existing-match, Link, Admin success (#199) or Can't-link (#227, ADR-0016)
+ * notice rolled up in a burst. A count only, never names:
  * the link stage lists each Held person, and a list would be the flood again.
  */
 export function bulkSummaryMessage(kind: RollupKind, count: number): string {
@@ -473,6 +474,9 @@ export function bulkSummaryMessage(kind: RollupKind, count: number): string {
         `✅ ${count} more ${one ? "employee has" : "employees have"} synced to Employment Hero.`,
         `\`GET /status\` lists ${one ? "them" : "each of them"}, as ready.`,
       );
+    case "link_blocked":
+      // #227: GET /status lists each as Broken, with its reason.
+      return `🚫 ${count} more ${one ? "link" : "links"} blocked: re-run the link stage (\`GET /status\` lists ${one ? "it" : "each"}). Nothing was written for them.`;
   }
 }
 
@@ -488,34 +492,55 @@ export type LinkBlock =
   /** The admin chose to replace the External ID, but no Pre-create check key agrees with the record (#226). */
   | { kind: "replace_unconfirmed" };
 
-function linkBlockReason(ehEmployeeId: string, b: LinkBlock): string {
+/** What a Can't-link alert's wording depends on, besides the reason (#227). */
+export interface LinkBlockContext {
+  /**
+   * The pending link has a Baseline (it was confirmed after #230), so edits
+   * made while blocked are sent once they link. Without one, only a re-run
+   * of the link stage takes it.
+   */
+  hasBaseline: boolean;
+  /** The sync matches by their Connecteam User ID, not an External ID copied in Connecteam (ADR-0011). */
+  withUserId: boolean;
+}
+
+/** What's wrong, then what to do, in #217's words: never "Payroll ID", never a value. */
+function linkBlockReason(ehEmployeeId: string, b: LinkBlock, ctx: LinkBlockContext): string {
+  const ours = ctx.withUserId ? "their **Connecteam User ID**" : "the **External ID copied in Connecteam**";
   switch (b.kind) {
     case "different_payroll_id":
-      return `Employment Hero employee ${ehEmployeeId} already has a different Payroll ID, so it belongs to someone else.`;
+      return `EH employee ${ehEmployeeId} already has a different **EH External ID** from ${ours}. Re-run the link stage to replace it, or pick a different EH employee.`;
     case "payroll_id_elsewhere":
-      return `Their Payroll ID is already on a different Employment Hero employee, ${b.ehEmployeeId}.`;
+      return `${capitalise(ours)} is already the **EH External ID** of a different EH employee, ${b.ehEmployeeId}. Re-run the link stage to link them to EH employee ${b.ehEmployeeId} instead, or fix that record's External ID in Employment Hero if it's wrong.`;
     case "linked_in_sync":
-      return `Employment Hero employee ${ehEmployeeId} is already linked to Connecteam user ${b.otherCtUserId}.`;
+      return `EH employee ${ehEmployeeId} is already linked to Connecteam user ${b.otherCtUserId}. Re-run the link stage and pick a different EH employee.`;
     case "not_found":
-      return `Employment Hero has no employee ${ehEmployeeId} any more.`;
+      return `EH employee ${ehEmployeeId} is gone from Employment Hero. Re-run the link stage to pick their current EH employee, or mark them **New hire, not this person**.`;
     case "payroll_id_rejected":
-      return `Employment Hero wouldn't accept their Payroll ID on employee ${ehEmployeeId}.`;
+      return `Employment Hero rejected ${ours} as EH employee ${ehEmployeeId}'s **EH External ID**. Check that record in Employment Hero, then re-run the link stage.`;
     case "replace_changed":
-      return `You chose to replace Employment Hero employee ${ehEmployeeId}'s External ID, but its External ID has changed since you confirmed, so it wasn't replaced.`;
+      return `you chose to replace EH employee ${ehEmployeeId}'s **EH External ID**, but it changed after you confirmed, so it wasn't replaced. Re-run the link stage to check it and confirm again, or pick a different EH employee.`;
     case "replace_unconfirmed":
-      return `You chose to replace Employment Hero employee ${ehEmployeeId}'s External ID, but none of email, TFN, or name and date of birth agrees with that record, so it wasn't replaced.`;
+      return `you chose to replace EH employee ${ehEmployeeId}'s **EH External ID**, but none of email, TFN, or name and date of birth agrees with that record, so it wasn't replaced. Check it's the same person in Employment Hero, then re-run the link stage, or pick a different EH employee.`;
   }
 }
 
-/** System alert -> the admin channel, when a confirmed link can't be made: nothing was written. */
-export function linkBlockedMessage(ref: PersonRef, ehEmployeeId: string, block: LinkBlock): string {
-  return clamp(
-    sections(
-      `Can't link ${personLabel(ref)} to Employment Hero employee ${ehEmployeeId}, so nothing was written for them.`,
-      linkBlockReason(ehEmployeeId, block),
-      "➡️ To fix: check both records in Employment Hero, then re-run the setup wizard's link stage for them.",
-    ),
-  );
+function capitalise(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+/**
+ * Can't-link alert -> the admin channel (#227), when a confirmed link can't be
+ * made: nothing was written, and the person stays unlinked. EH and
+ * Connecteam ids only, never a value.
+ */
+export function linkBlockedMessage(ref: PersonRef, ehEmployeeId: string, block: LinkBlock, ctx: LinkBlockContext): string {
+  const name = [ref.firstName, ref.lastName].map((s) => (s ?? "").trim()).filter(Boolean).join(" ");
+  const who = name ? `**${name}** (Connecteam user ${ref.ctUserId})` : `**Connecteam user ${ref.ctUserId}**`;
+  const edits = ctx.hasBaseline
+    ? "Their Connecteam edits will be sent once they link."
+    : "Re-run the link stage so their edits are sent when they link.";
+  return clamp(`Can't link ${who}: ${linkBlockReason(ehEmployeeId, block, ctx)} ${edits}`);
 }
 
 /**
