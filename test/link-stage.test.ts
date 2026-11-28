@@ -172,7 +172,7 @@ describe("runLinkStage", () => {
     await expect(s.run()).resolves.toBe("rehearsed");
     expect(s.execute).not.toHaveBeenCalled();
     const out = s.out.join("\n");
-    expect(out).toContain("Rehearsal: nothing written. It would save 2 links added or changed.");
+    expect(out).toContain("Rehearsal: nothing written. It would save 2 links added or changed, and let Can't-link alerts for 2 pairs post again.");
     expect(out).toContain("INSERT INTO pending_link");
     expect(out).toContain(RELEASE_100_101);
     expect(out).not.toContain("Saved");

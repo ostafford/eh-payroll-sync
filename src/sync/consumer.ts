@@ -870,7 +870,7 @@ async function linkOnApproval(
   const rollUp = !linking.differs?.length && (await inBurst(deps.store, "link", linking.now));
   // Keyed by the confirmation too, so a pair undone and confirmed again
   // inside the de-dup window still gets its notice.
-  const key = await noticeKey("link", ctUserId, linking.confirmedAt === undefined ? [ehEmployeeId] : [ehEmployeeId, String(linking.confirmedAt)]);
+  const key = await noticeKey("link", ctUserId, withConfirmation([ehEmployeeId], linking.confirmedAt));
   const posted = await postOrRollUp(deps.store, {
     kind: "link",
     ctUserId,
@@ -1142,11 +1142,7 @@ async function linkBlocked(
   // the link, and the weekly digest's Broken list is the reminder. Keyed by
   // the confirmation too, so a changed pair gets a fresh claim; the link
   // stage releases an unchanged one's on every save (clearLinkBlockedSql).
-  const key = await noticeKey(
-    "link_blocked",
-    ctUserId,
-    blocked.confirmedAt === undefined ? [detail] : [detail, String(blocked.confirmedAt)],
-  );
+  const key = await noticeKey("link_blocked", ctUserId, withConfirmation([detail], blocked.confirmedAt));
   // In a burst it rolls up into the Bulk summary (ADR-0016). Counted before
   // the claim, so a failed count leaves nothing claimed.
   const rollUp = await inBurst(deps.store, "link_blocked", blocked.now);
@@ -1169,6 +1165,11 @@ async function linkBlocked(
   if (!posted) return sendFailed("link_blocked");
   await deps.store.appendSyncLog({ ctUserId, at: blocked.now, outcome: "collision", detail });
   return { status: "collision", reason: detail };
+}
+
+/** A notice key's parts plus when the pair was confirmed, if it was: a pair confirmed again gets a fresh claim. */
+function withConfirmation(parts: readonly string[], confirmedAt: number | undefined): string[] {
+  return confirmedAt === undefined ? [...parts] : [...parts, String(confirmedAt)];
 }
 
 /** The pair a Can't-link alert is about (#227): none for a link by a copied External ID, which has no pending link. */

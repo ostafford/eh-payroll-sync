@@ -173,12 +173,13 @@ export async function runLinkStage(deps: LinkStageDeps): Promise<LinkStageOutcom
   const at = deps.now();
   const sql = pendingLinkSql(changes, at);
   // Saving a pair, changed or not, lets its Can't-link alert post again if it still blocks (#227).
-  const pairs = decisions.flatMap((d) => (d.onList && d.ehEmployeeId !== null ? [d.ctUserId] : []));
-  const release = clearLinkBlockedSql(pairs, at);
+  const pairUserIds = decisions.flatMap((d) => (d.onList && d.ehEmployeeId !== null ? [d.ctUserId] : []));
+  const release = clearLinkBlockedSql(pairUserIds, at);
+  const released = `let Can't-link alerts for ${pairUserIds.length} pair${pairUserIds.length === 1 ? "" : "s"} post again`;
   if (!sql) {
     deps.print("No changes to the Link list.");
     const outcome = release
-      ? await writeOrRehearse(deps, release, `let Can't-link alerts for ${pairs.length} pair${pairs.length === 1 ? "" : "s"} post again`)
+      ? await writeOrRehearse(deps, release, released)
       : "unchanged";
     whenTheySync(deps.print);
     return outcome === "rehearsed" ? "rehearsed" : "unchanged";
@@ -190,7 +191,8 @@ export async function runLinkStage(deps: LinkStageDeps): Promise<LinkStageOutcom
     ...(changes.remove.length ? [`${changes.remove.length} taken off the Link list`] : []),
   ];
   const what = parts.join(", ");
-  if ((await writeOrRehearse(deps, release ? `${sql}\n${release}` : sql, `save ${what}`)) === "rehearsed") return "rehearsed";
+  const would = release ? `save ${what}, and ${released}` : `save ${what}`;
+  if ((await writeOrRehearse(deps, release ? `${sql}\n${release}` : sql, would)) === "rehearsed") return "rehearsed";
   deps.print(`Saved: ${what}.`);
   whenTheySync(deps.print);
   return "saved";

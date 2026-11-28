@@ -101,7 +101,7 @@ The admin-channel line saying a Pre-existing employee is now a Linked employee: 
 _Avoid_: link confirmation, welcome
 
 **Can't-link alert**:
-An admin-channel message saying a link the admin confirmed in the link stage can't be made, why, and what to do. The person stays unlinked, and their Connecteam edits wait until they link. Posted once per person, EH employee and reason, then not again for a week unless the link stage is saved again (with or without a change); the weekly status digest lists them as Broken meanwhile.
+An admin-channel message saying a link the admin confirmed in the link stage can't be made, why, and what to do. The person stays unlinked, and their Connecteam edits wait until they link. Posted once per person, EH employee and reason, then not again for a week unless the link stage is saved again with them on the Link list (with or without a change); the weekly status digest lists them as Broken meanwhile.
 _Avoid_: System alert (that's for failures nobody but the integrator can fix), Payroll ID alert
 
 **Bulk summary**:
