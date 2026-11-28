@@ -97,7 +97,7 @@ function need(name: string): string {
 const MAP_SQL = "SELECT ct_user_id AS ctUserId, eh_employee_id AS ehEmployeeId, last_outcome AS lastOutcome, external_id AS externalId FROM employee_map";
 /** A stored Baseline's key id only: a pair counts as having one only under this BASELINE_KEY (#230). */
 const PENDING_SQL =
-  "SELECT ct_user_id AS ctUserId, eh_employee_id AS ehEmployeeId, confirmed_at AS confirmedAt, replace_external_id AS replaceExternalId, " +
+  "SELECT ct_user_id AS ctUserId, eh_employee_id AS ehEmployeeId, confirmed_at AS confirmedAt, external_id_to_replace AS externalIdToReplace, " +
   "json_extract(baseline, '$.keyId') AS baselineKeyId FROM pending_link";
 /** Each person's latest existing_match row: the Pre-create check's candidates (not their latest row of any kind). */
 const HELD_SQL =
@@ -107,12 +107,12 @@ const HELD_SQL =
 /** The `pending_link` rows; one whose Baseline was made under another BASELINE_KEY counts as having none, so this run takes it again. */
 async function pendingLinks(): Promise<LinkPendingRow[]> {
   const keyId = process.env.BASELINE_KEY ? await baselineKeyId(process.env.BASELINE_KEY) : null;
-  type Row = { ctUserId: number; ehEmployeeId: string | null; confirmedAt: number | null; replaceExternalId: string | null; baselineKeyId: string | null };
-  return (d1(PENDING_SQL) as Row[]).map(({ baselineKeyId: stored, confirmedAt, replaceExternalId, ...p }) => ({
+  type Row = { ctUserId: number; ehEmployeeId: string | null; confirmedAt: number | null; externalIdToReplace: string | null; baselineKeyId: string | null };
+  return (d1(PENDING_SQL) as Row[]).map(({ baselineKeyId: stored, confirmedAt, externalIdToReplace, ...p }) => ({
     ...p,
     hasBaseline: stored !== null && stored === keyId,
     ...(confirmedAt === null ? {} : { confirmedAt }),
-    ...(replaceExternalId ? { replaceExternalId } : {}),
+    ...(externalIdToReplace ? { externalIdToReplace } : {}),
   }));
 }
 

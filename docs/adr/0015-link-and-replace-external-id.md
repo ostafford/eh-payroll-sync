@@ -15,7 +15,7 @@ Two needs came out of it:
 
 ## Decision
 
-**Link and replace External ID (#217 decision 3).** When a confirmed pair's EH record holds a different External ID, the link stage's Edit pop-up names both values. It offers **Keep EH's External ID** (held at approval, as before) or **Replace it with the Connecteam User ID**, confirmed in a prompt that names both. The choice is stored with the pending link as the External ID the admin saw (`pending_link.replace_external_id`). At approval the External ID is replaced only if all three hold:
+**Link and replace External ID (#217 decision 3).** When a confirmed pair's EH record holds a different External ID, the link stage's Edit pop-up names both values. It offers **Keep EH's External ID** (held at approval, as before) or **Replace it with the Connecteam User ID**, confirmed in a prompt that names both. The choice is stored with the pending link as the External ID the admin saw (`pending_link.external_id_to_replace`). At approval the External ID is replaced only if all three hold:
 
 1. the admin chose Replace;
 2. EH's External ID still equals the value they saw;
@@ -29,8 +29,8 @@ If any of these fails, the link is blocked with a Can't-link alert that says why
 
 **EH Employee ID hint (#219 decisions 6–8).** An optional field-map setting, `identity.ehEmployeeIdHint`, names a Connecteam field holding each person's EH Employee ID. Only the link stage reads it:
 
-- when it names an EH employee no email matched, that employee becomes a suggestion ranked just below an email match, for the admin to confirm;
-- when it names the EH employee already matched, the row shows "✓ EH Employee ID agrees".
+- when it names an EH employee no email matched, that employee becomes a suggestion ranked just below an email match, for the admin to confirm. For a Held employee, it comes after the EH employees the Pre-create check found;
+- when it names the EH employee already matched (by email, by Payroll ID, or saved on the Link list), the row shows "✓ EH Employee ID agrees".
 
 It never becomes the Payroll ID, isn't a Pre-create check key (so it can't be the check that allows a replace), can't hold a new hire, and the sync never reads it.
 
@@ -39,7 +39,7 @@ It never becomes the Payroll ID, isn't a Pre-create check key (so it can't be th
 ### Side effects, and why each is safe to re-run (ADR-0007)
 
 1. **The External ID write.** EH is checked first by the Payroll ID. A retry after the write finds the Payroll ID already on the target, so it skips the write and doesn't compare or replace again.
-2. **The "replaced" marker** (`link_replaced:<ct user>:<EH employee>`), written after EH accepts the write, so a retry's Link notice still says the ID was replaced. Writing it twice sets the same marker.
+2. **The "replaced" marker** (`link_replaced:<ct user>:<EH employee>`), with the existing "Payroll ID written" marker, is written **before** the EH write. EH may apply the write and the response still be lost (a timeout): the retry then finds the Payroll ID already there and skips the write, and the marker is what lets its Link notice still say the ID was replaced. A rejection from EH (nothing written) clears both markers, so a later link (say, after a fix by hand) doesn't claim a write the sync never made. Writing either marker twice sets the same value.
 3. **The Link notice and Can't-link alert.** Both are claimed before they're sent, as before (ADR-0014), so a retry skips them.
 4. **`completeLink`.** Unchanged: one D1 batch.
 

@@ -73,7 +73,7 @@ interface Scenario {
   eh: PreflightEhEmployee[];
   employeeMap?: MapRow[];
   /** The Link list: an EH id, or null for "New hire, not this person". */
-  pendingLinks?: Array<{ ctUserId: number; ehEmployeeId: string | null; replaceExternalId?: string }>;
+  pendingLinks?: Array<{ ctUserId: number; ehEmployeeId: string | null; externalIdToReplace?: string }>;
   /** Before the first deploy: the preflight reads no database, and the sync starts from an empty one. */
   noDatabase?: true;
   /** One per pack person. */
@@ -258,7 +258,7 @@ const SCENARIOS: Scenario[] = [
     map: "userId",
     pack: [{}],
     eh: [samePerson(40213, { externalId: "E9999" })],
-    pendingLinks: [{ ctUserId: ME, ehEmployeeId: "40213", replaceExternalId: "E9999" }],
+    pendingLinks: [{ ctUserId: ME, ehEmployeeId: "40213", externalIdToReplace: "E9999" }],
     expected: ["linked"],
   },
   {
@@ -266,7 +266,7 @@ const SCENARIOS: Scenario[] = [
     map: "userId",
     pack: [{}],
     eh: [samePerson(40213, { externalId: "E8888" })],
-    pendingLinks: [{ ctUserId: ME, ehEmployeeId: "40213", replaceExternalId: "E9999" }],
+    pendingLinks: [{ ctUserId: ME, ehEmployeeId: "40213", externalIdToReplace: "E9999" }],
     expected: ["link blocked (replace-changed)"],
   },
   {
@@ -274,7 +274,7 @@ const SCENARIOS: Scenario[] = [
     map: "userId",
     pack: [{}],
     eh: [stranger(40213, { externalId: "E9999" })],
-    pendingLinks: [{ ctUserId: ME, ehEmployeeId: "40213", replaceExternalId: "E9999" }],
+    pendingLinks: [{ ctUserId: ME, ehEmployeeId: "40213", externalIdToReplace: "E9999" }],
     expected: ["link blocked (replace-unconfirmed)"],
   },
   {
@@ -534,7 +534,7 @@ async function preflightRecords(s: Scenario): Promise<PreflightRecords | null> {
     pendingLinks: [...store.pending.values()].map((l) => ({
       ctUserId: l.ctUserId,
       ehEmployeeId: l.ehEmployeeId,
-      ...(l.replaceExternalId ? { replaceExternalId: l.replaceExternalId } : {}),
+      ...(l.externalIdToReplace ? { externalIdToReplace: l.externalIdToReplace } : {}),
     })),
   };
 }

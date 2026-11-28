@@ -293,15 +293,15 @@ describe("Link and replace External ID, and the EH Employee ID hint (#226)", () 
     const s = stage(["<return>", "<down>", "<return>", "y", "<escape>"], { load: async () => wrongWayRound(), baseline: { secret: KEY, fieldMap } });
     await s.run();
     const sql = s.execute.mock.calls[0]![0];
-    expect(sql).toContain("replace_external_id");
+    expect(sql).toContain("external_id_to_replace");
     expect(rowOf(sql, 101)).toMatch(/'40377'\)$/);
     expect(rowOf(sql, 100)).toMatch(/NULL\)$/);
-    expect(sql).toContain("replace_external_id = excluded.replace_external_id");
+    expect(sql).toContain("external_id_to_replace = excluded.external_id_to_replace");
   });
 
   it("keeps a saved Replace on a re-run without re-writing the pair", async () => {
     const load = async () =>
-      data({ ...wrongWayRound(), pendingLinks: [{ ctUserId: 101, ehEmployeeId: "40377", hasBaseline: true, confirmedAt: 1762000000000, replaceExternalId: "40377" }] });
+      data({ ...wrongWayRound(), pendingLinks: [{ ctUserId: 101, ehEmployeeId: "40377", hasBaseline: true, confirmedAt: 1762000000000, externalIdToReplace: "40377" }] });
     const s = stage([], { load, baseline: { secret: KEY, fieldMap } });
     await s.run();
     expect(s.execute.mock.calls[0]?.[0] ?? "").not.toMatch(/\(101,/);

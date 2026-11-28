@@ -77,7 +77,7 @@ export interface PreflightRecords {
    * The Link list: an EH id, or null for "New hire, not this person", and
    * the EH External ID the admin saw when they chose to replace it (#226).
    */
-  pendingLinks: ReadonlyArray<{ ctUserId: number; ehEmployeeId: string | null; replaceExternalId?: string | null }>;
+  pendingLinks: ReadonlyArray<{ ctUserId: number; ehEmployeeId: string | null; externalIdToReplace?: string | null }>;
 }
 
 export interface PreflightOptions {
@@ -183,9 +183,9 @@ export function linkBlockOf(args: {
    * Link and replace External ID (#226): the External ID the admin saw when
    * they chose it, and whether a Pre-create check key agrees with the target.
    */
-  replace?: { shown: string; keysAgree: boolean } | null;
+  replacing?: { externalIdToReplace: string; keysAgree: boolean } | null;
 }): LinkBlock | null {
-  const { ctUserId, target, payrollId, eh, ownerOf, replace } = args;
+  const { ctUserId, target, payrollId, eh, ownerOf, replacing } = args;
   const owner = ownerOf.get(target);
   if (owner !== undefined && owner !== ctUserId) return "linked-in-sync";
   const holders = eh.filter((e) => typeof e.externalId === "string" && payrollIdKey(e.externalId) === payrollIdKey(payrollId));
@@ -196,9 +196,9 @@ export function linkBlockOf(args: {
   const theirs = typeof record.externalId === "string" ? record.externalId.trim() : "";
   if (!theirs || theirs === payrollId) return null;
   // As the sync's link step (consumer.ts): replaced only if still safe to.
-  if (!replace) return "different-payroll-id";
-  if (theirs !== replace.shown) return "replace-changed";
-  return replace.keysAgree ? null : "replace-unconfirmed";
+  if (!replacing) return "different-payroll-id";
+  if (theirs !== replacing.externalIdToReplace) return "replace-changed";
+  return replacing.keysAgree ? null : "replace-unconfirmed";
 }
 
 /** One person on their way through {@link classifyAll}. */
@@ -221,7 +221,7 @@ export function classifyAll(
 ): PreflightRow[] {
   const mapRows = new Map(opts.records?.employeeMap.map((m) => [m.ctUserId, m]));
   const pending = new Map(opts.records?.pendingLinks.map((l) => [l.ctUserId, l.ehEmployeeId]));
-  const replacing = new Map(opts.records?.pendingLinks.flatMap((l) => (l.replaceExternalId ? [[l.ctUserId, l.replaceExternalId] as const] : [])));
+  const toReplace = new Map(opts.records?.pendingLinks.flatMap((l) => (l.externalIdToReplace ? [[l.ctUserId, l.externalIdToReplace] as const] : [])));
 
   // EH records employee_map already gives to someone (findByEhEmployeeId).
   // The sync checks this, not the Link list: unlike the link stage's
@@ -234,10 +234,11 @@ export function classifyAll(
   };
 
   const linkBlock = (p: PreflightPerson, target: string, payrollId: string): LinkBlock | null => {
-    const shown = replacing.get(p.ctUserId);
+    const externalIdToReplace = toReplace.get(p.ctUserId);
     const record = eh.find((e) => String(e.id) === target);
-    const replace = shown === undefined ? null : { shown, keysAgree: record ? compareKeys(p.payload, record).agree.length > 0 : false };
-    return linkBlockOf({ ctUserId: p.ctUserId, target, payrollId, eh, ownerOf, replace });
+    const replacing =
+      externalIdToReplace === undefined ? null : { externalIdToReplace, keysAgree: record ? compareKeys(p.payload, record).agree.length > 0 : false };
+    return linkBlockOf({ ctUserId: p.ctUserId, target, payrollId, eh, ownerOf, replacing });
   };
 
   const contexts = people.map((p): PersonContext => {

@@ -273,7 +273,7 @@ export async function runSyncJob(job: SyncJob, deps: SyncDeps): Promise<SyncJobO
       unmapped: mapped.issues.map((i) => i.ehField),
       confirmed,
       confirmedAt: pending.confirmedAt,
-      replace: pending.replaceExternalId ?? null,
+      externalIdToReplace: pending.externalIdToReplace ?? null,
       hash,
       eventTimestamp,
       now: now(),
@@ -788,7 +788,7 @@ async function linkOnApproval(
      * **Link and replace External ID** (#226): the EH External ID the admin
      * saw when they chose it. Null or absent: a different one blocks.
      */
-    replace?: string | null;
+    externalIdToReplace?: string | null;
     hash: string;
     eventTimestamp: number;
     now: number;
@@ -830,21 +830,28 @@ async function linkOnApproval(
     // Pre-create check key agrees, so it's the same person.
     const replacing = theirs !== "" && theirs !== externalId;
     if (replacing) {
-      if (linking.replace == null) return linkBlocked(deps, linking, { kind: "different_payroll_id" });
-      if (theirs !== linking.replace) return linkBlocked(deps, linking, { kind: "replace_changed" });
+      if (linking.externalIdToReplace == null) return linkBlocked(deps, linking, { kind: "different_payroll_id" });
+      if (theirs !== linking.externalIdToReplace) return linkBlocked(deps, linking, { kind: "replace_changed" });
       if (compareKeys(linking.payload as EhEmployeePayload, target.data).agree.length === 0) {
         return linkBlocked(deps, linking, { kind: "replace_unconfirmed" });
       }
     }
 
     if (!theirs || replacing) {
+      // Marked before the write: EH may apply it and the response still be
+      // lost, and the retry then finds the Payroll ID already there. The
+      // marker is what tells its Link notice the sync wrote it (or replaced it).
+      const marks = replacing ? [wroteKey, replacedKey] : [wroteKey];
+      for (const key of marks) await deps.store.setMarker(key, linking.now);
       const put = await deps.eh.setExternalId(ehEmployeeId, externalId);
-      // A rejection won't change on a retry, so it goes to the admin now.
-      if (put.outcome === "validation") return linkBlocked(deps, linking, { kind: "payroll_id_rejected" });
+      // A rejection won't change on a retry, so it goes to the admin now. EH
+      // wrote nothing, so the markers are cleared: a later link (say, after a
+      // fix by hand) doesn't claim a write it never made.
+      if (put.outcome === "validation") {
+        for (const key of marks) await deps.store.setMarker(key, 0);
+        return linkBlocked(deps, linking, { kind: "payroll_id_rejected" });
+      }
       if (put.outcome !== "ok") return ehRetry(put);
-      await deps.store.setMarker(wroteKey, linking.now);
-      // So a retry, finding the new one already on EH, still says it was replaced.
-      if (replacing) await deps.store.setMarker(replacedKey, linking.now);
     }
   }
   const meta = await deps.store.readMeta([wroteKey, replacedKey]);

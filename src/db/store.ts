@@ -246,7 +246,7 @@ export class SyncStore implements SyncGateway, LinkGateway, RollupGateway {
   async savePendingLink(link: PendingLink): Promise<void> {
     await this.#db
       .insert(pendingLink)
-      .values({ ...link, baseline: link.baseline ? JSON.stringify(link.baseline) : null, replaceExternalId: link.replaceExternalId ?? null })
+      .values({ ...link, baseline: link.baseline ? JSON.stringify(link.baseline) : null, externalIdToReplace: link.externalIdToReplace ?? null })
       .onConflictDoUpdate({
         target: pendingLink.ctUserId,
         set: {
@@ -254,7 +254,7 @@ export class SyncStore implements SyncGateway, LinkGateway, RollupGateway {
           confirmedAt: link.confirmedAt,
           queuedAt: null,
           baseline: link.baseline ? JSON.stringify(link.baseline) : null,
-          replaceExternalId: link.replaceExternalId ?? null,
+          externalIdToReplace: link.externalIdToReplace ?? null,
         },
       });
   }
@@ -426,17 +426,17 @@ const pendingLinkColumns = {
   ehEmployeeId: pendingLink.ehEmployeeId,
   confirmedAt: pendingLink.confirmedAt,
   baseline: pendingLink.baseline,
-  replaceExternalId: pendingLink.replaceExternalId,
+  externalIdToReplace: pendingLink.externalIdToReplace,
 };
 
 /** A `pending_link` row with its Baseline read (#230) and its replace choice (#226), each absent when there's none. */
 function asPendingLink({
   baseline,
-  replaceExternalId,
+  externalIdToReplace,
   ...row
-}: { ctUserId: number; ehEmployeeId: string | null; confirmedAt: number; baseline: string | null; replaceExternalId: string | null }): PendingLink {
+}: { ctUserId: number; ehEmployeeId: string | null; confirmedAt: number; baseline: string | null; externalIdToReplace: string | null }): PendingLink {
   const read = parseBaseline(baseline);
-  return { ...row, ...(read ? { baseline: read } : {}), ...(replaceExternalId === null ? {} : { replaceExternalId }) };
+  return { ...row, ...(read ? { baseline: read } : {}), ...(externalIdToReplace === null ? {} : { externalIdToReplace }) };
 }
 
 const keepFirstExternalId = sql`coalesce(${employeeMap.externalId}, excluded.external_id)`;

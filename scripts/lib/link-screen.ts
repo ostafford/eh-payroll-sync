@@ -276,7 +276,7 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
     return {
       ...d,
       ...(edited.has(i) ? { details: { useConnecteam: sentFromConnecteam(i).map((x) => x.unit) } } : {}),
-      ...(theirs ? { replaceExternalId: theirs } : {}),
+      ...(theirs ? { externalIdToReplace: theirs } : {}),
     };
   };
   /** EH's External ID on an EH employee, or null when blank. */
@@ -296,7 +296,7 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
     const now = replaceChoice.get(i);
     if (now !== undefined) return now;
     const r = rows[i]!;
-    return r.saved?.replaceExternalId !== undefined && linkedEh(i) === r.suggestion && r.saved.replaceExternalId === theirExternalId(eh);
+    return r.saved?.externalIdToReplace !== undefined && linkedEh(i) === r.suggestion && r.saved.externalIdToReplace === theirExternalId(eh);
   };
   /** The EH employee row i will be linked to, or null. */
   const linkedEh = (i: number): string | null => {
@@ -327,9 +327,13 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
   const needsReview = (i: number): boolean => {
     const r = rows[i]!;
     if (r.kind === "choice" || r.kind === "held" || r.kind === "taken") return true;
-    if (r.kind === "onLinkList" && (savedButUnlinkable(r) || r.wouldBlock !== undefined)) return true;
+    // Of the link step's refusals, the one nothing else here covers: a link
+    // to someone else's or a gone record comes off the list, and an External
+    // ID that differs is checked below, where a replace that will go through
+    // needs no decision (#226).
+    if (r.kind === "onLinkList" && (savedButUnlinkable(r) || r.wouldBlock === "payroll-id-elsewhere")) return true;
     const eh = linkedEh(i);
-    return eh !== null && (externalIdOf(i, eh) === "differs" || detailsUnchosen(i));
+    return eh !== null && ((externalIdOf(i, eh) === "differs" && !willReplace(i)) || detailsUnchosen(i));
   };
   const review = new Set(rows.flatMap((_, i) => (needsReview(i) ? [i] : [])));
   /** Seen this run: a link chosen, or the Edit pop-up opened. */
@@ -801,6 +805,10 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
       const { p, headings, line } = columns(size, visible());
       const v = visible();
 
+      /** Their EH Employee ID hint names this EH employee too (#226): it confirms, never decides. */
+      const hintAgrees = (r: LinkRow, ehEmployeeId: string): string[] =>
+        r.hintAgrees && ehEmployeeId === r.suggestion ? [`    ${p.mark.ok} ${p.ok("EH Employee ID agrees")}`] : [];
+
       /** A linked pair's two status lines (#222 item 1): its EH External ID, and its details. */
       const pairLines = (i: number, ehEmployeeId: string): string[] => {
         const id = externalIdOf(i, ehEmployeeId);
@@ -864,11 +872,10 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
           else if (d.onList && d.ehEmployeeId !== null && canEdit(i)) out.push(
               `  ${p.dim("Linked to")}`,
               ehLine(d.ehEmployeeId, "    "),
-              // Their EH Employee ID hint names this EH employee too (#226): it confirms, never decides.
-              ...(r.hintAgrees && d.ehEmployeeId === r.suggestion ? [`    ${p.mark.ok} ${p.ok("EH Employee ID agrees")}`] : []),
+              ...hintAgrees(r, d.ehEmployeeId),
               ...pairLines(i, d.ehEmployeeId),
             );
-          else if (r.kind === "alreadySynced" && r.suggestion) out.push(`  ${p.dim("Matched by Payroll ID")}`, ehLine(r.suggestion, "    "));
+          else if (r.kind === "alreadySynced" && r.suggestion) out.push(`  ${p.dim("Matched by Payroll ID")}`, ehLine(r.suggestion, "    "), ...hintAgrees(r, r.suggestion));
           else {
             const choices = choicesOf(r);
             if (choices.length) {

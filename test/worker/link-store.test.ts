@@ -59,8 +59,8 @@ describe("pending_link", () => {
   });
 
   it("keeps the External ID the admin saw when they chose to replace it (#226), and clears it when they don't any more", async () => {
-    await store.savePendingLink({ ctUserId: 1, ehEmployeeId: "40213", confirmedAt: 100, replaceExternalId: "99999" });
-    expect(await store.getPendingLink(1)).toEqual({ ctUserId: 1, ehEmployeeId: "40213", confirmedAt: 100, replaceExternalId: "99999" });
+    await store.savePendingLink({ ctUserId: 1, ehEmployeeId: "40213", confirmedAt: 100, externalIdToReplace: "99999" });
+    expect(await store.getPendingLink(1)).toEqual({ ctUserId: 1, ehEmployeeId: "40213", confirmedAt: 100, externalIdToReplace: "99999" });
     await store.savePendingLink({ ctUserId: 1, ehEmployeeId: "40213", confirmedAt: 200 });
     expect(await store.getPendingLink(1)).toEqual({ ctUserId: 1, ehEmployeeId: "40213", confirmedAt: 200 });
   });

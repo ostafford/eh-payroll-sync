@@ -130,7 +130,7 @@ async function withBaselines(
     const unmapped = mapped.issues.map((i) => i.ehField);
     const baseline = await baselineAtConfirm(mapped.payload, fieldMap, secret, { useConnecteam, unmapped });
     // The replace choice goes with it (#226): this run's, or the one a re-confirmed pair was saved with.
-    const replace = row.replaceExternalId === undefined ? {} : { replaceExternalId: row.replaceExternalId };
+    const replace = row.externalIdToReplace === undefined ? {} : { externalIdToReplace: row.externalIdToReplace };
     upsert.push({ ctUserId: row.ctUserId, ehEmployeeId: row.ehEmployeeId, baseline, ...replace });
   }
   return { changes: { upsert, remove: changes.remove }, reconfirmed };

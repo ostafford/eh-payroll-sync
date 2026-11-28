@@ -75,7 +75,7 @@ export interface PendingLink {
    * holds this and a Pre-create check key agrees. Null or absent: kept, so a
    * different one blocks the link.
    */
-  replaceExternalId?: string | null;
+  externalIdToReplace?: string | null;
 }
 
 /** Values written back to `employee_map` after an attempt. */

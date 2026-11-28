@@ -462,7 +462,8 @@ describe("runSyncJob - link on first approval (#150, ADR-0009)", () => {
     );
     const calls: string[] = [];
     const puts: Array<{ id: string; body: Record<string, unknown> }> = [];
-    const fail = { put: 0, reject: false };
+    /** put: fail before EH applies it; dropped: EH applies it, then the response is lost (a timeout). */
+    const fail = { put: 0, reject: false, dropped: 0 };
     return {
       db,
       calls,
@@ -485,6 +486,10 @@ describe("runSyncJob - link on first approval (#150, ADR-0009)", () => {
         }
         puts.push({ id, body: { externalId } });
         db.set(id, { ...db.get(id)!, externalId });
+        if (fail.dropped > 0) {
+          fail.dropped--;
+          return { outcome: "retryable", status: null, detail: "timeout" };
+        }
         return { outcome: "ok", data: null };
       },
       async upsertByExternalId() {
@@ -670,7 +675,7 @@ describe("runSyncJob - link on first approval (#150, ADR-0009)", () => {
     /** A pair the admin confirmed with Replace, having seen EH hold 99999. */
     const replacing = () => {
       const store = linking();
-      store.pending.set(ME, { ctUserId: ME, ehEmployeeId: TARGET, confirmedAt: 1, replaceExternalId: "99999" });
+      store.pending.set(ME, { ctUserId: ME, ehEmployeeId: TARGET, confirmedAt: 1, externalIdToReplace: "99999" });
       return store;
     };
     const sameEmail = { externalId: "99999", emailAddress: "sam.rivera@example.com" };
@@ -716,6 +721,32 @@ describe("runSyncJob - link on first approval (#150, ADR-0009)", () => {
       });
       expect(eh.puts).toEqual([]);
       expect(ct.channels[0]!.text).toContain("none of email, TFN, or name and date of birth agrees with that record, so it wasn't replaced");
+    });
+
+    it("still says it was replaced when EH applied it but the response was lost: the retry finds it already there", async () => {
+      const store = replacing();
+      const eh = linkEh({ [TARGET]: sameEmail });
+      eh.fail.dropped = 1;
+      const ct = fakeCt(cloneUser());
+
+      expect(await run(store, eh, ct)).toMatchObject({ status: "retry" });
+      expect(await run(store, eh, ct)).toMatchObject({ status: "synced" });
+      expect(eh.puts).toHaveLength(1);
+      expect(ct.channels[0]!.text).toContain("EH External ID was replaced");
+    });
+
+    it("doesn't claim a replace EH rejected, once the admin fixes EH by hand and it links", async () => {
+      const store = replacing();
+      const eh = linkEh({ [TARGET]: sameEmail });
+      eh.fail.reject = true;
+      const ct = fakeCt(cloneUser());
+
+      expect(await run(store, eh, ct)).toMatchObject({ status: "collision" });
+      eh.db.set(TARGET, { ...eh.db.get(TARGET)!, externalId: String(ME) });
+      expect(await run(store, eh, ct, job({ eventTimestamp: 2000 }))).toMatchObject({ status: "synced" });
+      const notice = ct.channels.at(-1)!.text;
+      expect(notice).toContain("Their Payroll ID was already in Employment Hero");
+      expect(notice).not.toContain("replaced");
     });
 
     it("on a retry after the replace, writes nothing again and the Link notice still says it was replaced (ADR-0007)", async () => {
