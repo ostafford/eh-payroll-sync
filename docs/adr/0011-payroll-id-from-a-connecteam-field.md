@@ -2,7 +2,7 @@
 
 ## Status
 
-accepted
+accepted. Amended by ADR-0015: a confirmed link may replace a different External ID, and a copied EH Employee ID can serve only as a hint.
 
 ## Context
 

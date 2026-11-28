@@ -420,8 +420,17 @@ export function linkNoticeMessage(
   differs: readonly MatchKey[] = [],
   /** EH's labels of the units sent from Connecteam at the link (#230). Names only. */
   sent: readonly string[] = [],
+  /**
+   * EH's External ID was replaced (#226), and what with: their Connecteam
+   * User ID, or (copied-field mode) the Payroll ID copied in Connecteam. Never
+   * the old value.
+   */
+  replaced?: { withUserId: boolean },
 ): string {
   const sentLine = sent.length ? `Sent from Connecteam: ${sent.join(", ")}.` : "";
+  const replacedLine = replaced
+    ? `Their EH External ID was replaced with ${replaced.withUserId ? `their Connecteam User ID (${ref.ctUserId})` : "the Payroll ID copied in Connecteam"}, as you chose in the link stage.`
+    : "";
   const differ = differs.length
     ? `Their ${keyPhrase(differs, "differ")} in Employment Hero: check which is right.`
     : "";
@@ -431,6 +440,7 @@ export function linkNoticeMessage(
       sent.length
         ? `${payrollIdSet ? "The Payroll ID was set." : "Their Payroll ID was already in Employment Hero."} From now on, only what they change in Connecteam is synced.`
         : `${payrollIdSet ? "Only the Payroll ID was set." : "Their Payroll ID was already in Employment Hero, so nothing was written."} From now on, only what they change in Connecteam is synced.`,
+      replacedLine,
       sentLine,
       differ,
     ),
@@ -472,7 +482,11 @@ export type LinkBlock =
   | { kind: "payroll_id_elsewhere"; ehEmployeeId: string }
   | { kind: "linked_in_sync"; otherCtUserId: number }
   | { kind: "not_found" }
-  | { kind: "payroll_id_rejected" };
+  | { kind: "payroll_id_rejected" }
+  /** The admin chose to replace the External ID, but EH's changed after they confirmed (#226). */
+  | { kind: "replace_changed" }
+  /** The admin chose to replace the External ID, but no Pre-create check key agrees with the record (#226). */
+  | { kind: "replace_unconfirmed" };
 
 function linkBlockReason(ehEmployeeId: string, b: LinkBlock): string {
   switch (b.kind) {
@@ -486,6 +500,10 @@ function linkBlockReason(ehEmployeeId: string, b: LinkBlock): string {
       return `Employment Hero has no employee ${ehEmployeeId} any more.`;
     case "payroll_id_rejected":
       return `Employment Hero wouldn't accept their Payroll ID on employee ${ehEmployeeId}.`;
+    case "replace_changed":
+      return `You chose to replace Employment Hero employee ${ehEmployeeId}'s External ID, but its External ID has changed since you confirmed, so it wasn't replaced.`;
+    case "replace_unconfirmed":
+      return `You chose to replace Employment Hero employee ${ehEmployeeId}'s External ID, but none of email, TFN, or name and date of birth agrees with that record, so it wasn't replaced.`;
   }
 }
 

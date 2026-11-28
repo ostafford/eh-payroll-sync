@@ -7,6 +7,7 @@ import { ansiParts, palette, stripAnsi, visibleWidth, wrap, type Palette } from 
 import type { LinkDecision } from "./link-changes.js";
 import type { DifferingDetail } from "./link-details.js";
 import { payrollIdKey } from "./preflight.js";
+import type { MatchKey } from "../../src/sync/precheck.js";
 import type { ChoiceReason, LinkCandidate, LinkCtUser, LinkEhEmployee, LinkList, LinkListInput, LinkRow, PackStatus } from "./link-list.js";
 
 export interface LinkScreenPeople {
@@ -38,6 +39,12 @@ export interface LinkScreenOptions {
    * employee's record, by name (#225). Without it, no details are compared.
    */
   details?(ctUserId: number, ehEmployeeId: string): readonly DifferingDetail[];
+  /**
+   * Which Pre-create check keys (email, TFN, name + date of birth) agree and
+   * differ between a pair, compared in memory (#226): a replace needs one
+   * that agrees. Names only, never a value. Without it, no replace is offered.
+   */
+  checks?(ctUserId: number, ehEmployeeId: string): { agree: readonly MatchKey[]; differs: readonly MatchKey[] };
 }
 
 /** A keypress as readline's `keypress` event gives it. */
@@ -96,6 +103,7 @@ const REASON: Record<ChoiceReason, string> = {
   linkedElsewhere: "linked to someone else",
   goneFromEh: "no longer in EH",
   payrollIdShared: "Payroll ID shared in Connecteam",
+  hintOnly: "EH Employee ID hint only",
 };
 
 const pad = (s: string, w: number) => s + " ".repeat(Math.max(0, w - visibleWidth(s)));
@@ -121,6 +129,16 @@ const fullName = (first: string, last: string) => `${first} ${last}`.trim();
 
 /** The day a pair was confirmed, as the admin's terminal reads it: "10 Nov 2026". */
 const confirmedOn = (ms: number) => new Date(ms).toLocaleDateString("en-AU", { day: "numeric", month: "short", year: "numeric" });
+
+/** One row of the Edit pop-up: keep or replace the External ID (#226), or one detail's Keep EH's / Use Connecteam's. */
+type EditOption =
+  | { kind: "replace"; replace: boolean }
+  /** An External ID that can't be replaced (#222 item 5): leave them held, don't link, or pick another EH employee. */
+  | { kind: "cantReplace"; choice: "held" | "unlink" | "repick" }
+  | { kind: "detail"; unit: string; use: boolean };
+
+/** The Pre-create check keys, as the can't-replace section names them. */
+const CHECK_NAME: Record<MatchKey, string> = { email: "Email", tfn: "TFN", nameDob: "Name + date of birth" };
 
 /** A pop-up's line: text, or text drawn as the full-width highlight bar. */
 type Body = string | { text: string; bar: boolean };
@@ -224,8 +242,10 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
 
   let byPack = false;
 
-  /** The Edit pop-up (#225): the row it's for and the option under the bar. */
-  let editing: { i: number; at: number } | null = null;
+  /** The Edit pop-up (#225): the row it's for, the option under the bar, and a replace waiting on y / n (#226). */
+  let editing: { i: number; at: number; confirming?: true } | null = null;
+  /** Rows the admin chose Link and replace External ID for, or chose to keep it: absent keeps what was saved (#226). */
+  const replaceChoice = new Map<number, boolean>();
   /** Units picked Use Connecteam's, by row. */
   const picks = new Map<number, Set<string>>();
   /** Rows with a pick made in the Edit pop-up this run: their Baseline is taken again. */
@@ -251,8 +271,32 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
   /** What a row will save: its link, with the Edit pop-up's picks once any were made. */
   const decision = (i: number): LinkDecision => {
     const d = linkDecision(i);
-    if (!d.onList || d.ehEmployeeId === null || !edited.has(i)) return d;
-    return { ...d, details: { useConnecteam: sentFromConnecteam(i).map((x) => x.unit) } };
+    if (!d.onList || d.ehEmployeeId === null) return d;
+    const theirs = willReplace(i) ? theirExternalId(d.ehEmployeeId) : null;
+    return {
+      ...d,
+      ...(edited.has(i) ? { details: { useConnecteam: sentFromConnecteam(i).map((x) => x.unit) } } : {}),
+      ...(theirs ? { replaceExternalId: theirs } : {}),
+    };
+  };
+  /** EH's External ID on an EH employee, or null when blank. */
+  const theirExternalId = (ehEmployeeId: string): string | null => people.eh.get(ehEmployeeId)?.externalId?.trim() || null;
+  /** A check agrees with row i's EH employee, so its External ID can be replaced (#226). */
+  const canReplace = (i: number): boolean => {
+    const eh = linkedEh(i);
+    return eh !== null && options.checks !== undefined && options.checks(rows[i]!.ctUserId, eh).agree.length > 0;
+  };
+  /**
+   * Row i's External ID is replaced at approval: chosen now, or saved so
+   * while EH still holds the value the admin saw then.
+   */
+  const willReplace = (i: number): boolean => {
+    const eh = linkedEh(i);
+    if (eh === null || externalIdOf(i, eh) !== "differs" || !canReplace(i)) return false;
+    const now = replaceChoice.get(i);
+    if (now !== undefined) return now;
+    const r = rows[i]!;
+    return r.saved?.replaceExternalId !== undefined && linkedEh(i) === r.suggestion && r.saved.replaceExternalId === theirExternalId(eh);
   };
   /** The EH employee row i will be linked to, or null. */
   const linkedEh = (i: number): string | null => {
@@ -294,22 +338,59 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
 
   /** A row whose pair can be edited: it's linked to an EH employee it can be linked to. */
   const canEdit = (i: number) => linkedEh(i) !== null && !savedButUnlinkable(rows[i]!);
-  /** The Edit pop-up's options, top to bottom: Keep EH's, then Use Connecteam's, for each differing detail. */
-  const editOptions = (i: number) => detailsOf(i).flatMap((d) => [{ unit: d.unit, use: false }, { unit: d.unit, use: true }]);
+  /**
+   * The Edit pop-up's options, top to bottom: for an External ID that
+   * differs, keep or replace it (#226); then Keep EH's / Use Connecteam's for
+   * each differing detail.
+   */
+  const editOptions = (i: number): EditOption[] => {
+    const eh = linkedEh(i);
+    const differs = eh !== null && externalIdOf(i, eh) === "differs" && options.checks !== undefined;
+    const id: EditOption[] = !differs
+      ? []
+      : canReplace(i)
+        ? [{ kind: "replace", replace: false }, { kind: "replace", replace: true }]
+        : (["held", "unlink", "repick"] as const).map((choice) => ({ kind: "cantReplace", choice }));
+    return [...id, ...detailsOf(i).flatMap((d): EditOption[] => [{ kind: "detail", unit: d.unit, use: false }, { kind: "detail", unit: d.unit, use: true }])];
+  };
   const openEdit = (i: number) => {
     editing = { i, at: 0 };
     opened.add(i);
   };
   /** A key while the Edit pop-up is open: ↑↓ move, Enter picks, Esc or Backspace goes back with the picks kept. */
-  const editKey = (key: LinkKey) => {
+  const editKey = (str: string | undefined, key: LinkKey) => {
     const e = editing!;
     const options = editOptions(e.i);
+    // A replace is confirmed first, naming both values: y chooses it, n or Esc keeps EH's.
+    if (e.confirming) {
+      if (str === "y") replaceChoice.set(e.i, true);
+      if (str === "y" || str === "n" || key.name === "escape" || key.name === "backspace") delete e.confirming;
+      return;
+    }
     if (key.name === "escape" || key.name === "backspace") editing = null;
     else if (key.name === "up") e.at = Math.max(0, e.at - 1);
     else if (key.name === "down") e.at = Math.max(0, Math.min(options.length - 1, e.at + 1));
     else if (key.name === "return") {
       const o = options[e.at];
       if (!o) return;
+      if (o.kind === "replace") {
+        if (o.replace) e.confirming = true;
+        else replaceChoice.set(e.i, false);
+        return;
+      }
+      if (o.kind === "cantReplace") {
+        // Held is where they start: nothing to record.
+        if (o.choice === "unlink") {
+          chosen.set(e.i, { ctUserId: rows[e.i]!.ctUserId, onList: false });
+          editing = null;
+        } else if (o.choice === "repick") {
+          // Back to the list's search for this row, as `/` opens it.
+          editing = null;
+          cursor = Math.max(0, visible().indexOf(e.i));
+          [searching, query, hits, hit] = [true, "", [], 0];
+        }
+        return;
+      }
       const set = picks.get(e.i) ?? new Set<string>();
       if (o.use) set.add(o.unit);
       else set.delete(o.unit);
@@ -345,7 +426,7 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
     chosen.set(i, { ctUserId: rows[i]!.ctUserId, onList: true, ehEmployeeId });
     if (!showAll) cursor = nextUnreviewed();
     // The pair's next step: its choices, when it has any (#225).
-    if (ehEmployeeId !== null && detailsOf(i).length) openEdit(i);
+    if (ehEmployeeId !== null && (detailsOf(i).length || externalIdOf(i, ehEmployeeId) === "differs")) openEdit(i);
     return true;
   };
 
@@ -419,7 +500,8 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
       const notes: string[] = [];
       const r = rows[i]!;
       if (r.wouldBlock === "payroll-id-elsewhere") notes.push(p.bad("link will be blocked: Payroll ID on another EH employee"));
-      if (externalIdOf(i, ehEmployeeId) === "differs") notes.push(p.bad("EH External ID doesn't match · held at approval"));
+      if (willReplace(i)) notes.push(p.change("EH External ID will be replaced"));
+      else if (externalIdOf(i, ehEmployeeId) === "differs") notes.push(p.bad("EH External ID doesn't match · held at approval"));
       if (detailsUnchosen(i) || (edited.has(i) && detailsOf(i).length)) {
         const n = detailsOf(i).length;
         const k = sentFromConnecteam(i).length;
@@ -497,7 +579,7 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
   };
 
   /** The Edit pop-up for one pair (#225, #222 variant A): who, then 1 EH External ID and 2 Details. */
-  const editPopup = (e: { i: number; at: number }, p: Palette, size: LinkScreenSize): string[] => {
+  const editPopup = (e: NonNullable<typeof editing>, p: Palette, size: LinkScreenSize): string[] => {
     const r = rows[e.i]!;
     const ehId = linkedEh(e.i)!;
     const u = people.ct.get(r.ctUserId);
@@ -510,19 +592,59 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
     const idName = payrollId === String(r.ctUserId) ? "Connecteam User ID" : "Connecteam Payroll ID";
     const theirs = eh?.externalId?.trim() || null;
     const idState = externalIdOf(e.i, ehId);
-    const idBody = [
+    const popupOptions = editOptions(e.i);
+    /** One option row and its explanation, under the bar when selected. */
+    const option = (k: number, picked: boolean, text: string, why: readonly string[] = [], indent = ""): Body[] => [
+      { text: `${indent}${ptr(k === e.at)} ${radio(picked)} ${picked ? p.bold(text) : text}`, bar: k === e.at },
+      ...why.map((w) => `${indent}        ${p.dim(w)}`),
+    ];
+    const idBody: Body[] = [
       `${label("EH External ID")}${theirs === null ? p.dim("(blank)") : p.eh(theirs)}${theirs !== null && theirs === ehId ? `   ${p.mark.warn} ${p.change("this is their EH Employee ID")}` : ""}`,
       `${label(idName)}${p.ct(payrollId)}`,
       "",
-      idState === "blank"
-        ? `${p.mark.ok} ${p.ok(`Blank in EH: it'll be set to their ${idName}.`)}`
-        : idState === "matches"
-          ? `${p.mark.ok} ${p.ok("They match. Nothing to choose.")}`
-          : `${p.mark.bad} ${p.bad("They don't match: they're held at approval.")}`,
     ];
+    if (idState === "blank") idBody.push(`${p.mark.ok} ${p.ok(`Blank in EH: it'll be set to their ${idName}.`)}`);
+    else if (idState === "matches") idBody.push(`${p.mark.ok} ${p.ok("They match. Nothing to choose.")}`);
+    else if (canReplace(e.i) && theirs !== null) {
+      // #222 item 4: keep it (held at approval), or replace it, each saying what it does.
+      const at = (replace: boolean) => popupOptions.findIndex((o) => o.kind === "replace" && o.replace === replace);
+      const replacing = willReplace(e.i);
+      idBody.push(
+        p.dim("They don't match. Pick one:"),
+        "",
+        ...option(at(false), !replacing, `Keep EH's External ID (${theirs})`, ["Nothing changes in EH. They're held at approval."]),
+        "",
+        ...option(at(true), replacing, `Replace it with the ${idName} (${payrollId})`, [`Overwritten at approval, only if EH still holds ${theirs}.`]),
+      );
+      if (e.confirming) {
+        idBody.push("", `${p.mark.warn} ${p.change(`Replace EH External ID ${theirs} with ${idName} ${payrollId}?`)}   ${p.bold("y")} ${p.dim("replace")}   ${p.bold("n")} ${p.dim("keep EH's")}`);
+      }
+    } else if (options.checks) {
+      // #222 item 5: say why each check fails and how to fix it, names only.
+      const { differs } = options.checks(r.ctUserId, ehId);
+      const at = (choice: string) => popupOptions.findIndex((o) => o.kind === "cantReplace" && o.choice === choice);
+      idBody.push(
+        `${p.mark.bad} ${p.bad("They don't match, and it can't be replaced.")}`,
+        p.dim("  Replacing needs proof it's the same person. None of the checks agree:"),
+        "",
+        ...(["email", "tfn", "nameDob"] as const).map(
+          (k) => `    ${p.mark.bad} ${p.dim(pad(CHECK_NAME[k], 22))}${differs.includes(k) ? "different in Connecteam and EH" : "not in both to compare"}`,
+        ),
+        "",
+        p.dim("  To fix: make one of these agree in Connecteam or EH (say, the email),"),
+        p.dim(`  or set EH's External ID to their ${idName} yourself, then run the link stage again.`),
+        "",
+        p.dim("For now:"),
+        "",
+        ...option(at("held"), linkedEh(e.i) !== null, "Leave them held", ["Held at approval and an alert is posted, until it's fixed."]),
+        "",
+        ...option(at("unlink"), false, "Don't link this person", ["Comes off the Link list. Checked again when they're approved."]),
+        "",
+        ...option(at("repick"), false, "Pick a different EH employee", ["Back to the list's search for this row."]),
+      );
+    } else idBody.push(`${p.mark.bad} ${p.bad("They don't match: they're held at approval.")}`);
 
     const details = detailsOf(e.i);
-    const options = editOptions(e.i);
     const detailBody: Body[] = [];
     // A stored Baseline is kept unless a pick here takes it again (#224).
     const at = r.saved?.hasBaseline && r.saved.confirmedAt !== undefined ? confirmedOn(r.saved.confirmedAt) : null;
@@ -541,7 +663,7 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
         detailBody.push("", p.bold(named));
         const useCt = picks.get(e.i)?.has(d.unit) ?? false;
         for (const use of [false, true]) {
-          const k = options.findIndex((o) => o.unit === d.unit && o.use === use);
+          const k = popupOptions.findIndex((o) => o.kind === "detail" && o.unit === d.unit && o.use === use);
           const on = k === e.at;
           const picked = use === useCt;
           const text = use ? "Use Connecteam's" : "Keep EH's";
@@ -589,7 +711,10 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
     /** Still the pair an earlier run saved, with nothing picked this run. */
     const asSaved = (i: number) => rows[i]!.saved !== undefined && linkedEh(i) === rows[i]!.suggestion && !edited.has(i);
     const reconfirmed = linked.filter((i) => asSaved(i) && !rows[i]!.saved!.hasBaseline).length;
-    const held = linked.filter((i) => externalIdOf(i, linkedEh(i)!) === "differs" || (asSaved(i) && rows[i]!.wouldBlock === "payroll-id-elsewhere")).length;
+    const replaced = linked.filter(willReplace).length;
+    const held = linked.filter(
+      (i) => (externalIdOf(i, linkedEh(i)!) === "differs" && !willReplace(i)) || (asSaved(i) && rows[i]!.wouldBlock === "payroll-id-elsewhere"),
+    ).length;
     // Choices are made now for every pair whose Baseline this save takes: all but a stored one kept.
     const choosing = linked.filter((i) => !(asSaved(i) && rows[i]!.saved!.hasBaseline));
     const sent = new Map<string, number>();
@@ -612,6 +737,7 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
         ...(wont ? [`${label("Won't link")}${p.change(String(wont))}`] : []),
         `${label("Re-confirmed")}${reconfirmed}${reconfirmed ? p.dim("  (saved before Baselines: one is taken now)") : ""}`,
         "",
+        `${label("EH External ID replaced")}${count(replaced, p.change)}`,
         `${label("Held at approval")}${count(held, p.bad)}${held ? p.dim("  (EH External ID doesn't match, or the link would be blocked)") : ""}`,
         "",
         `${label("Sent from Connecteam at link")}${sent.size ? p.change([...sent].map(([d, n]) => (n > 1 ? `${d} ×${n}` : d)).join(", ")) : "nothing"}`,
@@ -630,7 +756,7 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
     press(str: string | undefined, key: LinkKey): "save" | "cancel" | null {
       if (key.ctrl && key.name === "c") return "cancel";
       if (editing) {
-        editKey(key);
+        editKey(str, key);
         return null;
       }
       // Only pressing the same Enter (or number) again confirms a move; anything else drops it.
@@ -679,7 +805,13 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
       const pairLines = (i: number, ehEmployeeId: string): string[] => {
         const id = externalIdOf(i, ehEmployeeId);
         const idText =
-          id === "blank" ? p.dim("blank in EH, will be set") : id === "matches" ? p.ok("matches") : p.bad("doesn't match · held at approval");
+          id === "blank"
+            ? p.dim("blank in EH, will be set")
+            : id === "matches"
+              ? p.ok("matches")
+              : willReplace(i)
+                ? p.change("will be replaced at approval")
+                : p.bad("doesn't match · held at approval");
         const n = detailsOf(i).length;
         const k = sentFromConnecteam(i).length;
         const r = rows[i]!;
@@ -729,7 +861,13 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
           const mine = chosen.get(i);
           if (mine && !mine.onList) out.push(`    ${p.change("Won't link")} ${p.dim("- checked again when they're approved")}`);
           else if (d.onList && d.ehEmployeeId === null) out.push(`    ${p.change("New hire, not this person")} ${p.dim("- syncs as a new employee on approval")}`);
-          else if (d.onList && d.ehEmployeeId !== null && canEdit(i)) out.push(`  ${p.dim("Linked to")}`, ehLine(d.ehEmployeeId, "    "), ...pairLines(i, d.ehEmployeeId));
+          else if (d.onList && d.ehEmployeeId !== null && canEdit(i)) out.push(
+              `  ${p.dim("Linked to")}`,
+              ehLine(d.ehEmployeeId, "    "),
+              // Their EH Employee ID hint names this EH employee too (#226): it confirms, never decides.
+              ...(r.hintAgrees && d.ehEmployeeId === r.suggestion ? [`    ${p.mark.ok} ${p.ok("EH Employee ID agrees")}`] : []),
+              ...pairLines(i, d.ehEmployeeId),
+            );
           else if (r.kind === "alreadySynced" && r.suggestion) out.push(`  ${p.dim("Matched by Payroll ID")}`, ehLine(r.suggestion, "    "));
           else {
             const choices = choicesOf(r);

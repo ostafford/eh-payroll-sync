@@ -246,7 +246,7 @@ export class SyncStore implements SyncGateway, LinkGateway, RollupGateway {
   async savePendingLink(link: PendingLink): Promise<void> {
     await this.#db
       .insert(pendingLink)
-      .values({ ...link, baseline: link.baseline ? JSON.stringify(link.baseline) : null })
+      .values({ ...link, baseline: link.baseline ? JSON.stringify(link.baseline) : null, replaceExternalId: link.replaceExternalId ?? null })
       .onConflictDoUpdate({
         target: pendingLink.ctUserId,
         set: {
@@ -254,6 +254,7 @@ export class SyncStore implements SyncGateway, LinkGateway, RollupGateway {
           confirmedAt: link.confirmedAt,
           queuedAt: null,
           baseline: link.baseline ? JSON.stringify(link.baseline) : null,
+          replaceExternalId: link.replaceExternalId ?? null,
         },
       });
   }
@@ -425,12 +426,17 @@ const pendingLinkColumns = {
   ehEmployeeId: pendingLink.ehEmployeeId,
   confirmedAt: pendingLink.confirmedAt,
   baseline: pendingLink.baseline,
+  replaceExternalId: pendingLink.replaceExternalId,
 };
 
-/** A `pending_link` row with its Baseline read (#230): absent when none is stored, or it can't be read. */
-function asPendingLink({ baseline, ...row }: { ctUserId: number; ehEmployeeId: string | null; confirmedAt: number; baseline: string | null }): PendingLink {
+/** A `pending_link` row with its Baseline read (#230) and its replace choice (#226), each absent when there's none. */
+function asPendingLink({
+  baseline,
+  replaceExternalId,
+  ...row
+}: { ctUserId: number; ehEmployeeId: string | null; confirmedAt: number; baseline: string | null; replaceExternalId: string | null }): PendingLink {
   const read = parseBaseline(baseline);
-  return read ? { ...row, baseline: read } : row;
+  return { ...row, ...(read ? { baseline: read } : {}), ...(replaceExternalId === null ? {} : { replaceExternalId }) };
 }
 
 const keepFirstExternalId = sql`coalesce(${employeeMap.externalId}, excluded.external_id)`;

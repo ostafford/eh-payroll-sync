@@ -34,6 +34,14 @@
  * saved before Baselines gets one (re-confirmed). To review lists only the
  * rows needing a decision; Tab shows everyone.
  *
+ * When EH's External ID differs from the Payroll ID, the pop-up offers
+ * Link and replace External ID (#226) if a Pre-create check key (email, TFN,
+ * name + date of birth) agrees, compared in memory and shown by name only;
+ * else it says which checks fail and offers held / don't link / pick another.
+ * The choice is stored with the EH External ID shown, and the link replaces
+ * it at approval only if EH still holds that value. The field map's EH
+ * Employee ID hint, when set, only suggests links or confirms one.
+ *
  * Each load step's time is printed to stderr, so a slow run measures itself.
  *
  * It first rebuilds wrangler.deploy.json and checks it against the
@@ -89,7 +97,8 @@ function need(name: string): string {
 const MAP_SQL = "SELECT ct_user_id AS ctUserId, eh_employee_id AS ehEmployeeId, last_outcome AS lastOutcome, external_id AS externalId FROM employee_map";
 /** A stored Baseline's key id only: a pair counts as having one only under this BASELINE_KEY (#230). */
 const PENDING_SQL =
-  "SELECT ct_user_id AS ctUserId, eh_employee_id AS ehEmployeeId, confirmed_at AS confirmedAt, json_extract(baseline, '$.keyId') AS baselineKeyId FROM pending_link";
+  "SELECT ct_user_id AS ctUserId, eh_employee_id AS ehEmployeeId, confirmed_at AS confirmedAt, replace_external_id AS replaceExternalId, " +
+  "json_extract(baseline, '$.keyId') AS baselineKeyId FROM pending_link";
 /** Each person's latest existing_match row: the Pre-create check's candidates (not their latest row of any kind). */
 const HELD_SQL =
   "SELECT ct_user_id AS ctUserId, detail FROM sync_log WHERE id IN " +
@@ -98,11 +107,12 @@ const HELD_SQL =
 /** The `pending_link` rows; one whose Baseline was made under another BASELINE_KEY counts as having none, so this run takes it again. */
 async function pendingLinks(): Promise<LinkPendingRow[]> {
   const keyId = process.env.BASELINE_KEY ? await baselineKeyId(process.env.BASELINE_KEY) : null;
-  type Row = { ctUserId: number; ehEmployeeId: string | null; confirmedAt: number | null; baselineKeyId: string | null };
-  return (d1(PENDING_SQL) as Row[]).map(({ baselineKeyId: stored, confirmedAt, ...p }) => ({
+  type Row = { ctUserId: number; ehEmployeeId: string | null; confirmedAt: number | null; replaceExternalId: string | null; baselineKeyId: string | null };
+  return (d1(PENDING_SQL) as Row[]).map(({ baselineKeyId: stored, confirmedAt, replaceExternalId, ...p }) => ({
     ...p,
     hasBaseline: stored !== null && stored === keyId,
     ...(confirmedAt === null ? {} : { confirmedAt }),
+    ...(replaceExternalId ? { replaceExternalId } : {}),
   }));
 }
 
@@ -115,6 +125,12 @@ async function listEhEmployees(businessId: string, apiKey: string): Promise<Reco
   // Whole records, in memory only: the Baseline step compares them with each
   // pack (#230). Nothing from them is printed or written but field names.
   return list.data;
+}
+
+/** Where the Payroll ID comes from, and the EH Employee ID hint when the map sets one (#226). */
+function identityOf(map: ReturnType<typeof loadFieldMap>): Pick<LinkStageData, "payrollIdFrom" | "ehEmployeeIdHint"> {
+  const hint = map.identity.ehEmployeeIdHint;
+  return { payrollIdFrom: map.identity.externalIdFrom, ...(hint ? { ehEmployeeIdHint: { customFieldId: hint.customFieldId } } : {}) };
 }
 
 /** Runs one load step, adding how long it took to `times`. */
@@ -151,7 +167,7 @@ async function loadLive(): Promise<LinkStageData> {
     ehEmployees,
     assignments,
     ...records,
-    payrollIdFrom: loadFieldMap(process.env.FIELD_MAP_CLIENT).identity.externalIdFrom,
+    ...identityOf(loadFieldMap(process.env.FIELD_MAP_CLIENT)),
   };
 }
 

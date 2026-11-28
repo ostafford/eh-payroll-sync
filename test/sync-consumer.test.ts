@@ -666,6 +666,72 @@ describe("runSyncJob - link on first approval (#150, ADR-0009)", () => {
     expect(ct.channels[0]!.text).not.toContain("99999");
   });
 
+  describe("Link and replace External ID (#226)", () => {
+    /** A pair the admin confirmed with Replace, having seen EH hold 99999. */
+    const replacing = () => {
+      const store = linking();
+      store.pending.set(ME, { ctUserId: ME, ehEmployeeId: TARGET, confirmedAt: 1, replaceExternalId: "99999" });
+      return store;
+    };
+    const sameEmail = { externalId: "99999", emailAddress: "sam.rivera@example.com" };
+
+    it("replaces EH's External ID with their Connecteam User ID when the admin chose it, EH still holds what they saw, and a check agrees", async () => {
+      const store = replacing();
+      const eh = linkEh({ [TARGET]: sameEmail });
+      const ct = fakeCt(cloneUser());
+
+      expect(await run(store, eh, ct)).toMatchObject({ status: "synced", ehEmployeeId: TARGET });
+      expect(eh.puts).toEqual([{ id: TARGET, body: { externalId: String(ME) } }]);
+      expect(store.rows.get(ME)).toMatchObject({ linkedAt: 1_000_000, externalId: String(ME) });
+      expect(store.log.at(-1)!.detail).toContain("External ID replaced");
+      expect(ct.channels).toHaveLength(1);
+      expect(ct.channels[0]!.text).toContain("EH External ID was replaced with their Connecteam User ID (17760356)");
+      // Never the old value (ADR-0001's spirit: the alerts carry ids, not values).
+      expect(ct.channels[0]!.text).not.toContain("99999");
+    });
+
+    it("refuses, and alerts, when EH's External ID changed after the replace was confirmed", async () => {
+      const store = replacing();
+      const eh = linkEh({ [TARGET]: { ...sameEmail, externalId: "88888" } });
+      const ct = fakeCt(cloneUser());
+
+      expect(await run(store, eh, ct)).toEqual({
+        status: "collision",
+        reason: "can't link: EH employee 40213 changed its Payroll ID after the replace was confirmed",
+      });
+      expect(eh.puts).toEqual([]);
+      expect(store.pending.has(ME)).toBe(true);
+      expect(ct.channels[0]!.text).toContain("its External ID has changed since you confirmed, so it wasn't replaced");
+      expect(ct.channels[0]!.text).not.toMatch(/88888|99999/);
+    });
+
+    it("refuses, and alerts, when no check agrees with the EH record (email, TFN, or name and date of birth)", async () => {
+      const store = replacing();
+      const eh = linkEh({ [TARGET]: { externalId: "99999", emailAddress: "someone.else@example.com", firstName: "Pat" } });
+      const ct = fakeCt(cloneUser());
+
+      expect(await run(store, eh, ct)).toEqual({
+        status: "collision",
+        reason: "can't link: EH employee 40213 has a different Payroll ID, and no check agrees to replace it",
+      });
+      expect(eh.puts).toEqual([]);
+      expect(ct.channels[0]!.text).toContain("none of email, TFN, or name and date of birth agrees with that record, so it wasn't replaced");
+    });
+
+    it("on a retry after the replace, writes nothing again and the Link notice still says it was replaced (ADR-0007)", async () => {
+      const store = replacing();
+      const eh = linkEh({ [TARGET]: sameEmail });
+      const ct = fakeCt(cloneUser());
+      ct.failSends.set("chan-1", 1);
+
+      expect(await run(store, eh, ct)).toMatchObject({ status: "retry" });
+      expect(await run(store, eh, ct)).toMatchObject({ status: "synced" });
+      expect(eh.puts).toHaveLength(1);
+      expect(ct.channels).toHaveLength(1);
+      expect(ct.channels[0]!.text).toContain("EH External ID was replaced");
+    });
+  });
+
   it("writes nothing when the Payroll ID is already on a different EH employee", async () => {
     const store = linking();
     const eh = linkEh({ [TARGET]: { externalId: null }, "40500": { externalId: String(ME) } });

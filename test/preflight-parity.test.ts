@@ -13,7 +13,7 @@
 import { describe, it, expect } from "vitest";
 import { parseFieldMap, type FieldMap } from "../src/mapping/schema.js";
 import { applyFieldMap, type ConnecteamUser } from "../src/mapping/apply.js";
-import { runSyncJob, LINKED_DETAIL, type SyncDeps, type SyncJobOutcome } from "../src/sync/consumer.js";
+import { runSyncJob, LINKED_DETAIL, LINKED_REPLACED_DETAIL, type SyncDeps, type SyncJobOutcome } from "../src/sync/consumer.js";
 import { takeBaseline } from "../src/sync/baseline.js";
 import type { EmployeeLink, SyncOutcomeLabel } from "../src/sync/gateway.js";
 import {
@@ -73,7 +73,7 @@ interface Scenario {
   eh: PreflightEhEmployee[];
   employeeMap?: MapRow[];
   /** The Link list: an EH id, or null for "New hire, not this person". */
-  pendingLinks?: Array<{ ctUserId: number; ehEmployeeId: string | null }>;
+  pendingLinks?: Array<{ ctUserId: number; ehEmployeeId: string | null; replaceExternalId?: string }>;
   /** Before the first deploy: the preflight reads no database, and the sync starts from an empty one. */
   noDatabase?: true;
   /** One per pack person. */
@@ -254,6 +254,30 @@ const SCENARIOS: Scenario[] = [
     expected: ["link blocked (different-payroll-id)"],
   },
   {
+    name: "on the Link list with Replace chosen, EH still holding what the admin saw, a key agreeing (#226)",
+    map: "userId",
+    pack: [{}],
+    eh: [samePerson(40213, { externalId: "E9999" })],
+    pendingLinks: [{ ctUserId: ME, ehEmployeeId: "40213", replaceExternalId: "E9999" }],
+    expected: ["linked"],
+  },
+  {
+    name: "on the Link list with Replace chosen, EH's External ID changed since (#226)",
+    map: "userId",
+    pack: [{}],
+    eh: [samePerson(40213, { externalId: "E8888" })],
+    pendingLinks: [{ ctUserId: ME, ehEmployeeId: "40213", replaceExternalId: "E9999" }],
+    expected: ["link blocked (replace-changed)"],
+  },
+  {
+    name: "on the Link list with Replace chosen, no key agreeing with the EH record (#226)",
+    map: "userId",
+    pack: [{}],
+    eh: [stranger(40213, { externalId: "E9999" })],
+    pendingLinks: [{ ctUserId: ME, ehEmployeeId: "40213", replaceExternalId: "E9999" }],
+    expected: ["link blocked (replace-unconfirmed)"],
+  },
+  {
     name: 'on the Link list as "New hire, not this person", though the Pre-create check would hit',
     map: "userId",
     pack: [{}],
@@ -426,7 +450,10 @@ function fakeEhRecords(employees: readonly PreflightEhEmployee[]) {
 
 // --- the two runs ------------------------------------------------------------
 
+// The replace refusals first: "has a different Payroll ID" is inside one of them.
 const BLOCK_WORDING: Record<LinkBlock, string> = {
+  "replace-changed": "changed its Payroll ID after the replace was confirmed",
+  "replace-unconfirmed": "no check agrees to replace it",
   "linked-in-sync": "is already linked to Connecteam user",
   "payroll-id-elsewhere": "isn't theirs: the Payroll ID is on",
   "not-found": "no longer exists",
@@ -450,7 +477,7 @@ function syncResult(out: SyncJobOutcome, writes: readonly string[], notices: rea
       return writes.length === 0 ? "correction" : `correction after ${writes.join(", ")}`;
     case "synced":
     case "follow_up":
-      if (out.reason === LINKED_DETAIL) return posted("🔗") && !writes.some((w) => w !== "setExternalId") ? "linked" : `linked: ${writes.join(", ")}`;
+      if (out.reason === LINKED_DETAIL || out.reason === LINKED_REPLACED_DETAIL) return posted("🔗") && !writes.some((w) => w !== "setExternalId") ? "linked" : `linked: ${writes.join(", ")}`;
       if (writes.length === 1 && writes[0] !== "setExternalId") return writes[0] === "create" ? "created" : "updated";
       return `${out.status}: ${writes.join(", ")}`;
     default:
@@ -504,7 +531,11 @@ async function preflightRecords(s: Scenario): Promise<PreflightRecords | null> {
       linkedAt: r.linkedAt ?? null,
       externalId: r.externalId ?? null,
     })),
-    pendingLinks: [...store.pending.values()].map((l) => ({ ctUserId: l.ctUserId, ehEmployeeId: l.ehEmployeeId })),
+    pendingLinks: [...store.pending.values()].map((l) => ({
+      ctUserId: l.ctUserId,
+      ehEmployeeId: l.ehEmployeeId,
+      ...(l.replaceExternalId ? { replaceExternalId: l.replaceExternalId } : {}),
+    })),
   };
 }
 

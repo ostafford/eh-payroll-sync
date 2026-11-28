@@ -30,7 +30,7 @@ import {
 import type { ConnecteamClient } from "../connecteam/client.js";
 import type { CtResult, PayRate } from "../connecteam/types.js";
 import type { EhPayrollClient, EhResult } from "../eh/client.js";
-import type { EhEmployee } from "../eh/types.js";
+import type { EhEmployee, EhEmployeePayload } from "../eh/types.js";
 import {
   decide,
   compareReadBack,
@@ -273,6 +273,7 @@ export async function runSyncJob(job: SyncJob, deps: SyncDeps): Promise<SyncJobO
       unmapped: mapped.issues.map((i) => i.ehField),
       confirmed,
       confirmedAt: pending.confirmedAt,
+      replace: pending.replaceExternalId ?? null,
       hash,
       eventTimestamp,
       now: now(),
@@ -783,6 +784,11 @@ async function linkOnApproval(
     confirmed?: Baseline | null;
     /** When the pair was confirmed in the link stage: a re-confirmed pair gets its own Link notice. Absent for a link by a copied Payroll ID. */
     confirmedAt?: number;
+    /**
+     * **Link and replace External ID** (#226): the EH External ID the admin
+     * saw when they chose it. Null or absent: a different one blocks.
+     */
+    replace?: string | null;
     hash: string;
     eventTimestamp: number;
     now: number;
@@ -813,22 +819,37 @@ async function linkOnApproval(
   // write, or set by hand), they're already synced: nothing to write. A
   // marker set after our own write tells the two apart for the Link notice.
   const wroteKey = `link_put:${ctUserId}:${ehEmployeeId}`;
+  const replacedKey = `link_replaced:${ctUserId}:${ehEmployeeId}`;
   if (!byPayrollId.data) {
     const target = await deps.eh.getEmployee(ehEmployeeId);
     if (target.outcome !== "ok") return ehRetry(target);
     if (!target.data) return linkBlocked(deps, linking, { kind: "not_found" });
     const theirs = String(target.data.externalId ?? "").trim();
-    if (theirs && theirs !== externalId) return linkBlocked(deps, linking, { kind: "different_payroll_id" });
+    // A different External ID blocks, unless the admin chose to replace it
+    // and it's still safe to (#226): EH holds what they saw, and a
+    // Pre-create check key agrees, so it's the same person.
+    const replacing = theirs !== "" && theirs !== externalId;
+    if (replacing) {
+      if (linking.replace == null) return linkBlocked(deps, linking, { kind: "different_payroll_id" });
+      if (theirs !== linking.replace) return linkBlocked(deps, linking, { kind: "replace_changed" });
+      if (compareKeys(linking.payload as EhEmployeePayload, target.data).agree.length === 0) {
+        return linkBlocked(deps, linking, { kind: "replace_unconfirmed" });
+      }
+    }
 
-    if (!theirs) {
+    if (!theirs || replacing) {
       const put = await deps.eh.setExternalId(ehEmployeeId, externalId);
       // A rejection won't change on a retry, so it goes to the admin now.
       if (put.outcome === "validation") return linkBlocked(deps, linking, { kind: "payroll_id_rejected" });
       if (put.outcome !== "ok") return ehRetry(put);
       await deps.store.setMarker(wroteKey, linking.now);
+      // So a retry, finding the new one already on EH, still says it was replaced.
+      if (replacing) await deps.store.setMarker(replacedKey, linking.now);
     }
   }
-  const weSetIt = ((await deps.store.readMeta([wroteKey]))[wroteKey] ?? 0) > 0;
+  const meta = await deps.store.readMeta([wroteKey, replacedKey]);
+  const weSetIt = (meta[wroteKey] ?? 0) > 0;
+  const replaced = (meta[replacedKey] ?? 0) > 0;
 
   // In a burst a plain notice rolls up into the Bulk summary (#193). One
   // naming details that differ asks the admin to check them, so it's sent.
@@ -842,7 +863,14 @@ async function linkOnApproval(
       const sent = await sendClaimed(deps.store, key, ctUserId, "link", () =>
         deps.ct.sendChannelMessage(
           deps.adminChannelId,
-          linkNoticeMessage(person, ehEmployeeId, weSetIt, linking.differs, toSend.map(unitLabel)),
+          linkNoticeMessage(
+            person,
+            ehEmployeeId,
+            weSetIt,
+            linking.differs,
+            toSend.map(unitLabel),
+            replaced ? { withUserId: externalId === String(ctUserId) } : undefined,
+          ),
         ),
       );
       if (!sent) return sendFailed("link");
@@ -868,7 +896,8 @@ async function linkOnApproval(
   );
   if ((linking.link?.failureCycleCount ?? 0) > 0) await deps.store.setFailureCount(ctUserId, 0);
   // Unit names only, as every audit row (ADR-0001). The sync's own row follows.
-  const detail = toSend.length > 0 ? `linked: Payroll ID, then sending ${toSend.join(", ")}` : LINKED_DETAIL;
+  const linkedDetail = replaced ? LINKED_REPLACED_DETAIL : LINKED_DETAIL;
+  const detail = toSend.length > 0 ? `${replaced ? "linked: External ID replaced" : "linked: Payroll ID"}, then sending ${toSend.join(", ")}` : linkedDetail;
   await deps.store.appendSyncLog({ ctUserId, at: linking.now, outcome: "ok", detail });
   return { status: "synced", reason: detail, ehEmployeeId };
 }
@@ -1078,6 +1107,8 @@ function moveUnits(before: Baseline, now: Baseline, units: readonly string[]): B
 
 /** The `sync_log` detail of a link (#143 item 2). */
 export const LINKED_DETAIL = "linked: Payroll ID only";
+/** A link that replaced EH's External ID with the Payroll ID, as the admin chose (#226). */
+export const LINKED_REPLACED_DETAIL = "linked: External ID replaced with the Payroll ID";
 
 /**
  * A confirmed link that can't be made: nothing written to EH, one claimed
@@ -1120,6 +1151,10 @@ function linkBlockedWhy(b: LinkBlock): string {
       return "no longer exists";
     case "payroll_id_rejected":
       return "rejected the Payroll ID";
+    case "replace_changed":
+      return "changed its Payroll ID after the replace was confirmed";
+    case "replace_unconfirmed":
+      return "has a different Payroll ID, and no check agrees to replace it";
   }
 }
 

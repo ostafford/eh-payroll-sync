@@ -266,6 +266,59 @@ describe("the Baseline, taken when a pair is confirmed (#230)", () => {
   });
 });
 
+describe("Link and replace External ID, and the EH Employee ID hint (#226)", () => {
+  const KEY = "k-one";
+  const fieldMap = demoFieldMap as unknown as FieldMap;
+  const withNames = (u: ConnecteamUser): ConnecteamUser => ({
+    ...u,
+    customFields: [
+      { customFieldId: 42920713, value: u.firstName, type: "str", name: "Legal First Name" },
+      { customFieldId: 42920714, value: u.lastName, type: "str", name: "Legal Surname" },
+    ],
+  });
+  /** Mia's EH record holds its own EH Employee ID as its External ID: the copied-the-wrong-ID case. */
+  const wrongWayRound = () =>
+    data({
+      ctUsers: data().ctUsers.map(withNames),
+      ehEmployees: [
+        ehEmployee(40213, "Jack", "Mitchell", "jack@example.com"),
+        { ...ehEmployee(40377, "Mia", "Chen-Wong", "mia@example.com"), externalId: "40377" },
+      ],
+    });
+  /** The values written for one person, read back out of the stage's SQL. */
+  const rowOf = (sql: string, ctUserId: number) => new RegExp(`\\(${ctUserId}, [^()]*\\)`).exec(sql)?.[0] ?? "";
+
+  it("stores the External ID the admin saw when they chose Replace, compared in memory with the email agreeing", async () => {
+    // Enter links Mia and opens her Edit pop-up: ↓ Enter on Replace, y to confirm.
+    const s = stage(["<return>", "<down>", "<return>", "y", "<escape>"], { load: async () => wrongWayRound(), baseline: { secret: KEY, fieldMap } });
+    await s.run();
+    const sql = s.execute.mock.calls[0]![0];
+    expect(sql).toContain("replace_external_id");
+    expect(rowOf(sql, 101)).toMatch(/'40377'\)$/);
+    expect(rowOf(sql, 100)).toMatch(/NULL\)$/);
+    expect(sql).toContain("replace_external_id = excluded.replace_external_id");
+  });
+
+  it("keeps a saved Replace on a re-run without re-writing the pair", async () => {
+    const load = async () =>
+      data({ ...wrongWayRound(), pendingLinks: [{ ctUserId: 101, ehEmployeeId: "40377", hasBaseline: true, confirmedAt: 1762000000000, replaceExternalId: "40377" }] });
+    const s = stage([], { load, baseline: { secret: KEY, fieldMap } });
+    await s.run();
+    expect(s.execute.mock.calls[0]?.[0] ?? "").not.toMatch(/\(101,/);
+  });
+
+  it("suggests the EH employee their EH Employee ID hint names, for the admin to confirm", async () => {
+    const hinted = data({
+      ctUsers: [{ ...ctUser(102, "Omar", "Haddad", "omar@example.com"), customFields: [{ customFieldId: 50000002, value: "40500", type: "str", name: "Employee ID" }] }],
+      ehEmployees: [ehEmployee(40500, "O", "Haddad", "o.h@example.net")],
+      ehEmployeeIdHint: { customFieldId: 50000002 },
+    });
+    const s = stage(["<return>"], { load: async () => hinted });
+    await s.run();
+    expect(s.execute.mock.calls[0]![0]).toContain("(102, '40500', 1762790400000)");
+  });
+});
+
 describe("stepTimes (#224)", () => {
   it("prints each load step's elapsed time in seconds, one decimal, in order", () => {
     expect(
