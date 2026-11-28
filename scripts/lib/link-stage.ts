@@ -141,6 +141,17 @@ export function stepTimes(steps: ReadonlyArray<readonly [label: string, ms: numb
   return steps.map(([label, ms]) => `${label} ${(ms / 1000).toFixed(1)} s`).join(" · ");
 }
 
+/** Run `statements`, or in a rehearsal print what they would do (`would`) and them, running nothing. */
+async function writeOrRehearse(deps: LinkStageDeps, statements: string, would: string): Promise<"written" | "rehearsed"> {
+  if (deps.rehearsal) {
+    deps.print(`Rehearsal: nothing written. It would ${would}.`);
+    deps.print(statements);
+    return "rehearsed";
+  }
+  await deps.execute(statements);
+  return "written";
+}
+
 export async function runLinkStage(deps: LinkStageDeps): Promise<LinkStageOutcome> {
   const data = await deps.load();
   const input = linkListInput(data);
@@ -166,12 +177,11 @@ export async function runLinkStage(deps: LinkStageDeps): Promise<LinkStageOutcom
   const release = clearLinkBlockedSql(pairs, at);
   if (!sql) {
     deps.print("No changes to the Link list.");
-    if (release && deps.rehearsal) {
-      deps.print(`Rehearsal: nothing written. It would let Can't-link alerts for ${pairs.length} pair${pairs.length === 1 ? "" : "s"} post again.`);
-      deps.print(release);
-    } else if (release) await deps.execute(release);
+    const outcome = release
+      ? await writeOrRehearse(deps, release, `let Can't-link alerts for ${pairs.length} pair${pairs.length === 1 ? "" : "s"} post again`)
+      : "unchanged";
     whenTheySync(deps.print);
-    return "unchanged";
+    return outcome === "rehearsed" ? "rehearsed" : "unchanged";
   }
   const changed = changes.upsert.length - reconfirmed;
   const parts = [
@@ -180,13 +190,7 @@ export async function runLinkStage(deps: LinkStageDeps): Promise<LinkStageOutcom
     ...(changes.remove.length ? [`${changes.remove.length} taken off the Link list`] : []),
   ];
   const what = parts.join(", ");
-  const statements = release ? `${sql}\n${release}` : sql;
-  if (deps.rehearsal) {
-    deps.print(`Rehearsal: nothing written. It would save ${what}.`);
-    deps.print(statements);
-    return "rehearsed";
-  }
-  await deps.execute(statements);
+  if ((await writeOrRehearse(deps, release ? `${sql}\n${release}` : sql, `save ${what}`)) === "rehearsed") return "rehearsed";
   deps.print(`Saved: ${what}.`);
   whenTheySync(deps.print);
   return "saved";

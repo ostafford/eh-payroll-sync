@@ -515,13 +515,13 @@ function linkBlockReason(ehEmployeeId: string, b: LinkBlock, ctx: LinkBlockConte
   const ourMatchKey = ctx.withUserId ? "their **Connecteam User ID**" : "the **External ID copied in Connecteam**";
   switch (b.kind) {
     case "different_external_id":
-      return `EH employee ${ehEmployeeId} already has a different **EH External ID** from ${ourMatchKey}. Re-run the link stage to replace it, or pick a different EH employee.`;
+      return `That EH employee already has a different **EH External ID** from ${ourMatchKey}. Re-run the link stage to replace it, or pick a different EH employee.`;
     case "external_id_elsewhere":
       return `${capitalise(ourMatchKey)} is already the **EH External ID** of a different EH employee, ${b.ehEmployeeId}. Re-run the link stage to link them to EH employee ${b.ehEmployeeId} instead, or fix that record's External ID in Employment Hero if it's wrong.`;
     case "linked_in_sync":
-      return `EH employee ${ehEmployeeId} is already linked to Connecteam user ${b.otherCtUserId}. Re-run the link stage and pick a different EH employee.`;
+      return `That EH employee is already linked to Connecteam user ${b.otherCtUserId}. Re-run the link stage and pick a different EH employee.`;
     case "not_found":
-      return `EH employee ${ehEmployeeId} is gone from Employment Hero. Re-run the link stage to pick their current EH employee, or mark them **New hire, not this person**.`;
+      return `That EH employee is gone from Employment Hero. Re-run the link stage to pick their current EH employee, or mark them **New hire, not this person**.`;
     case "external_id_rejected":
       return `Employment Hero rejected ${ourMatchKey} as EH employee ${ehEmployeeId}'s **EH External ID**. Check that record in Employment Hero, then re-run the link stage.`;
     case "replace_changed":
@@ -551,9 +551,13 @@ export function linkBlockedMessage(ref: PersonRef, ehEmployeeId: string, block: 
   );
 }
 
+/** A name longer than this is shortened, so the clamp never cuts a Can't-link alert's last sentence. */
+const ALERT_NAME_MAX = 40;
+
 /** "First Last (Connecteam user N)", as a Can't-link alert names them (#227). */
 function alertPersonLabel(ref: PersonRef): string {
-  const name = personName(ref);
+  const full = personName(ref);
+  const name = full.length > ALERT_NAME_MAX ? `${full.slice(0, ALERT_NAME_MAX - 1).trimEnd()}…` : full;
   return name ? `${name} (Connecteam user ${ref.ctUserId})` : `Connecteam user ${ref.ctUserId}`;
 }
 

@@ -667,7 +667,7 @@ describe("runSyncJob - link on first approval (#150, ADR-0009)", () => {
     expect(ct.dms).toEqual([]);
     expect(ct.channels).toHaveLength(1);
     expect(ct.channels[0]!.text).toContain(
-      "Can't link Sam Rivera (Connecteam user 17760356) to EH employee 40213.\n\nEH employee 40213 already has a different **EH External ID** from their **Connecteam User ID**.",
+      "Can't link Sam Rivera (Connecteam user 17760356) to EH employee 40213.\n\nThat EH employee already has a different **EH External ID** from their **Connecteam User ID**.",
     );
     // Confirmed before #230 stored a Baseline: only a re-run takes one.
     expect(ct.channels[0]!.text).toContain("Re-run the link stage so their edits are sent when they link.");

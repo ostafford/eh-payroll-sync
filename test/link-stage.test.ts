@@ -184,7 +184,7 @@ describe("runLinkStage", () => {
       { ctUserId: 101, ehEmployeeId: "40377" },
     ];
     const s = stage([], { rehearsal: true, load: async () => data({ pendingLinks: saved }) });
-    await expect(s.run()).resolves.toBe("unchanged");
+    await expect(s.run()).resolves.toBe("rehearsed");
     expect(s.execute).not.toHaveBeenCalled();
     const out = s.out.join("\n");
     expect(out).toContain("No changes to the Link list.");

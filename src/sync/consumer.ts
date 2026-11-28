@@ -748,7 +748,7 @@ async function holdExisting(
 }
 
 /** What a confirmed link (or a link by a copied External ID) is made from. */
-interface Linking {
+interface LinkAttempt {
   person: PersonRef;
   link: EmployeeLink | null;
   ehEmployeeId: string;
@@ -798,7 +798,7 @@ interface Linking {
  */
 async function linkOnApproval(
   deps: SyncDeps,
-  linking: Linking,
+  linking: LinkAttempt,
 ): Promise<SyncJobOutcome> {
   const { person, ehEmployeeId, externalId } = linking;
   const { ctUserId } = person;
@@ -1133,7 +1133,7 @@ export const LINKED_REPLACED_DETAIL = "linked: External ID replaced with the Pay
  */
 async function linkBlocked(
   deps: SyncDeps,
-  blocked: Pick<Linking, "person" | "ehEmployeeId" | "externalId" | "confirmed" | "confirmedAt" | "now">,
+  blocked: Pick<LinkAttempt, "person" | "ehEmployeeId" | "externalId" | "confirmed" | "confirmedAt" | "now">,
   block: LinkBlock,
 ): Promise<SyncJobOutcome> {
   const { ctUserId } = blocked.person;
@@ -1172,7 +1172,7 @@ async function linkBlocked(
 }
 
 /** The pair a Can't-link alert is about (#227): none for a link by a copied External ID, which has no pending link. */
-function pairOf(linking: Pick<Linking, "confirmed" | "confirmedAt">): LinkBlockContext["pair"] {
+function pairOf(linking: Pick<LinkAttempt, "confirmed" | "confirmedAt">): LinkBlockContext["pair"] {
   if (linking.confirmedAt === undefined) return "none";
   return linking.confirmed ? "with_baseline" : "before_baseline";
 }
