@@ -460,4 +460,56 @@ describe("buildLinkList", () => {
       expect(saved({ ehEmployees: [eh({ id: "40213", externalId: "100 " })] })).not.toHaveProperty("wouldBlock");
     });
   });
+
+  describe("the EH Employee ID hint (#226): suggests, never decides", () => {
+    it("makes the EH employee it names a suggestion for the admin to confirm, not a match", () => {
+      const { rows } = buildLinkList(
+        input({ ctUsers: [ct({ email: "jack.m@example.net", ehEmployeeIdHint: "9000" })], ehEmployees: [eh({ id: "9000", email: "jack@example.com" })] }),
+      );
+      expect(rows).toEqual([
+        expect.objectContaining({ kind: "choice", candidates: [expect.objectContaining({ ehEmployeeId: "9000", reasons: ["hintOnly"] })] }),
+      ]);
+    });
+
+    it("ranks it just below an email match, above a name-only one", () => {
+      const { rows } = buildLinkList(
+        input({
+          ctUsers: [ct({ ehEmployeeIdHint: "9002" })],
+          ehEmployees: [
+            eh({ id: "9001", surname: "Mitchell-Ray" }),
+            eh({ id: "9003", email: "j.mitchell@example.org" }),
+            eh({ id: "9002", firstName: "J", surname: "M", email: "jm@example.org" }),
+          ],
+        }),
+      );
+      expect(rows[0]!.candidates.map((c) => c.ehEmployeeId)).toEqual(["9001", "9002", "9003"]);
+    });
+
+    it("says it agrees when it names the EH employee already matched, which stays a match", () => {
+      const { rows } = buildLinkList(input({ ctUsers: [ct({ ehEmployeeIdHint: "9000" })], ehEmployees: [eh({ id: "9000" })] }));
+      expect(rows).toEqual([expect.objectContaining({ kind: "matched", suggestion: "9000", hintAgrees: true })]);
+    });
+
+    it("adds a suggestion for a Held employee too, after the ones the Pre-create check found", () => {
+      const held = (hint: string) =>
+        buildLinkList(
+          input({
+            ctUsers: [ct({ ehEmployeeIdHint: hint })],
+            ehEmployees: [eh({ id: "9001" }), eh({ id: "9002", firstName: "J", surname: "M", email: "jm@example.org" })],
+            employeeMap: [{ ctUserId: 100, ehEmployeeId: null, lastOutcome: "existing_match" }],
+            heldCandidates: new Map([[100, ["9001"]]]),
+          }),
+        ).rows[0]!;
+      expect(held("9002")).toEqual(
+        expect.objectContaining({ kind: "held", candidates: [expect.objectContaining({ ehEmployeeId: "9001" }), expect.objectContaining({ ehEmployeeId: "9002", reasons: ["hintOnly"] })] }),
+      );
+      // Naming one already found adds nothing.
+      expect(held("9001").candidates.map((c) => c.ehEmployeeId)).toEqual(["9001"]);
+    });
+
+    it("names nobody when no EH employee has that EH Employee ID", () => {
+      const { rows } = buildLinkList(input({ ctUsers: [ct({ email: "x@example.net", ehEmployeeIdHint: "12345" })], ehEmployees: [eh({ id: "9000", email: "j@example.com", firstName: "Jo" })] }));
+      expect(rows).toEqual([expect.objectContaining({ kind: "newHire", candidates: [] })]);
+    });
+  });
 });

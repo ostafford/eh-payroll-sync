@@ -9,6 +9,8 @@ import type { ConnecteamUser } from "../../src/connecteam/types.js";
 import { applyFieldMap } from "../../src/mapping/apply.js";
 import type { FieldMap } from "../../src/mapping/schema.js";
 import { baselineAtConfirm } from "../../src/sync/baseline.js";
+import type { EhEmployeePayload } from "../../src/eh/types.js";
+import { compareKeys, type MatchKey } from "../../src/sync/precheck.js";
 import { linkChanges, pendingLinkSql, type LinkChanges, type LinkUpsert } from "./link-changes.js";
 import { differingDetails, type DifferingDetail } from "./link-details.js";
 import { linkListInput, type LinkStageData } from "./link-input.js";
@@ -74,6 +76,15 @@ function detailsLookup(data: LinkStageData, fieldMap: FieldMap) {
     users,
     ehById,
     mappedOf,
+    /**
+     * The Pre-create check keys that agree and differ for a pair (#226),
+     * from the same in-memory pack and record: names only leave it.
+     */
+    checks(ctUserId: number, ehEmployeeId: string): { agree: readonly MatchKey[]; differs: readonly MatchKey[] } {
+      const user = users.get(ctUserId);
+      const eh = ehById.get(ehEmployeeId);
+      return user && eh ? compareKeys(mappedOf(user).payload as EhEmployeePayload, eh) : { agree: [], differs: [] };
+    },
     details(ctUserId: number, ehEmployeeId: string): readonly DifferingDetail[] {
       const key = `${ctUserId}:${ehEmployeeId}`;
       const hit = cache.get(key);
@@ -118,7 +129,9 @@ async function withBaselines(
     const useConnecteam = "useConnecteam" in row ? (row.useConnecteam ?? []) : [];
     const unmapped = mapped.issues.map((i) => i.ehField);
     const baseline = await baselineAtConfirm(mapped.payload, fieldMap, secret, { useConnecteam, unmapped });
-    upsert.push({ ctUserId: row.ctUserId, ehEmployeeId: row.ehEmployeeId, baseline });
+    // The replace choice goes with it (#226): this run's, or the one a re-confirmed pair was saved with.
+    const replace = row.externalIdToReplace === undefined ? {} : { externalIdToReplace: row.externalIdToReplace };
+    upsert.push({ ctUserId: row.ctUserId, ehEmployeeId: row.ehEmployeeId, baseline, ...replace });
   }
   return { changes: { upsert, remove: changes.remove }, reconfirmed };
 }
@@ -132,7 +145,7 @@ export async function runLinkStage(deps: LinkStageDeps): Promise<LinkStageOutcom
   const data = await deps.load();
   const input = linkListInput(data);
   const lookup = deps.baseline ? detailsLookup(data, deps.baseline.fieldMap) : undefined;
-  const screen = createLinkScreen(buildLinkList(input), linkScreenPeople(input), lookup ? { details: lookup.details } : {});
+  const screen = createLinkScreen(buildLinkList(input), linkScreenPeople(input), lookup ? { details: lookup.details, checks: lookup.checks } : {});
   if ((await deps.drive(screen)) === "cancel") {
     deps.print("Nothing saved: the Link list is as it was.");
     return "cancelled";

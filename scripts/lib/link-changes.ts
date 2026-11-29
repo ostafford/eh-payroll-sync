@@ -14,6 +14,12 @@ export interface LinkUpsert {
   baseline?: Baseline | null;
   /** The units picked Use Connecteam's in the Edit pop-up (#225); none is Keep EH's for every detail. */
   useConnecteam?: string[];
+  /**
+   * Link and replace External ID (#226): the EH External ID the admin saw,
+   * or null to keep EH's. Absent when neither this run nor an earlier one
+   * chose it: the column isn't written.
+   */
+  externalIdToReplace?: string | null;
 }
 
 /**
@@ -31,6 +37,11 @@ export type LinkDecision =
        * so the pair's Baseline is taken again.
        */
       details?: { useConnecteam: string[] };
+      /**
+       * **Link and replace External ID** chosen (#226): the EH External ID
+       * the admin saw, replaced at approval only if EH still holds it.
+       */
+      externalIdToReplace?: string;
     }
   | { ctUserId: number; onList: false };
 
@@ -42,6 +53,7 @@ export interface LinkChanges {
 
 export function linkChanges(existing: readonly LinkPendingRow[], decisions: readonly LinkDecision[]): LinkChanges {
   const now = new Map(existing.map((p) => [p.ctUserId, p.ehEmployeeId]));
+  const replacing = new Map(existing.flatMap((p) => (p.externalIdToReplace ? [[p.ctUserId, p.externalIdToReplace] as const] : [])));
   const upsert: LinkUpsert[] = [];
   const remove: number[] = [];
   for (const d of decisions) {
@@ -50,9 +62,17 @@ export function linkChanges(existing: readonly LinkPendingRow[], decisions: read
       continue;
     }
     // `has` first: a stored null ("New hire, not this person") is still a row.
-    // Unchanged unless the admin picked in its Edit pop-up: its Baseline is taken again (#225).
-    if (now.has(d.ctUserId) && now.get(d.ctUserId) === d.ehEmployeeId && !d.details) continue;
-    upsert.push({ ctUserId: d.ctUserId, ehEmployeeId: d.ehEmployeeId, ...(d.details ? { useConnecteam: d.details.useConnecteam } : {}) });
+    // Unchanged unless the admin picked in its Edit pop-up: its Baseline is
+    // taken again (#225). A replace chosen or dropped changes it too (#226).
+    const replace = d.ehEmployeeId === null ? undefined : d.externalIdToReplace;
+    const sameReplace = replacing.get(d.ctUserId) === replace;
+    if (now.has(d.ctUserId) && now.get(d.ctUserId) === d.ehEmployeeId && !d.details && sameReplace) continue;
+    upsert.push({
+      ctUserId: d.ctUserId,
+      ehEmployeeId: d.ehEmployeeId,
+      ...(d.details ? { useConnecteam: d.details.useConnecteam } : {}),
+      ...(replace !== undefined || replacing.has(d.ctUserId) ? { externalIdToReplace: replace ?? null } : {}),
+    });
   }
   return { upsert, remove };
 }
@@ -64,19 +84,17 @@ export function pendingLinkSql(changes: LinkChanges, confirmedAt: number): strin
   const statements: string[] = [];
   if (changes.upsert.length) {
     const withBaseline = changes.upsert.some((r) => r.baseline !== undefined);
+    const withReplace = changes.upsert.some((r) => r.externalIdToReplace !== undefined);
     const values = changes.upsert
       .map((r) => {
         const baseline = withBaseline ? `, ${sqlText(r.baseline ? JSON.stringify(r.baseline) : null)}` : "";
-        return `(${r.ctUserId}, ${sqlText(r.ehEmployeeId)}, ${confirmedAt}${baseline})`;
+        const replace = withReplace ? `, ${sqlText(r.externalIdToReplace ?? null)}` : "";
+        return `(${r.ctUserId}, ${sqlText(r.ehEmployeeId)}, ${confirmedAt}${baseline}${replace})`;
       })
       .join(", ");
-    statements.push(
-      withBaseline
-        ? `INSERT INTO pending_link (ct_user_id, eh_employee_id, confirmed_at, baseline) VALUES ${values} ` +
-            "ON CONFLICT(ct_user_id) DO UPDATE SET eh_employee_id = excluded.eh_employee_id, confirmed_at = excluded.confirmed_at, baseline = excluded.baseline;"
-        : `INSERT INTO pending_link (ct_user_id, eh_employee_id, confirmed_at) VALUES ${values} ` +
-            "ON CONFLICT(ct_user_id) DO UPDATE SET eh_employee_id = excluded.eh_employee_id, confirmed_at = excluded.confirmed_at;",
-    );
+    const columns = ["ct_user_id", "eh_employee_id", "confirmed_at", ...(withBaseline ? ["baseline"] : []), ...(withReplace ? ["external_id_to_replace"] : [])];
+    const updates = columns.slice(1).map((c) => `${c} = excluded.${c}`);
+    statements.push(`INSERT INTO pending_link (${columns.join(", ")}) VALUES ${values} ON CONFLICT(ct_user_id) DO UPDATE SET ${updates.join(", ")};`);
   }
   if (changes.remove.length) statements.push(`DELETE FROM pending_link WHERE ct_user_id IN (${changes.remove.join(", ")});`);
   return statements.length ? statements.join("\n") : null;

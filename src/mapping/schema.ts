@@ -218,6 +218,19 @@ export const fieldMap = z
           ])
           .default("userId"),
         emailFallbackFrom: z.literal("email").default("email"),
+        /**
+         * The EH Employee ID hint (#226, CONTEXT.md): a Connecteam text field
+         * holding each person's EH Employee ID. The link stage only reads it
+         * to suggest a link or confirm one found; it never becomes the
+         * Payroll ID, isn't a Pre-create check key, and the sync never reads it.
+         */
+        ehEmployeeIdHint: z
+          .object({
+            customFieldId: z.number().int().positive(),
+            name: z.string().trim().min(1).optional(),
+          })
+          .strict()
+          .optional(),
       })
       .strict()
       .default({ externalIdFrom: "userId", emailFallbackFrom: "email" }),

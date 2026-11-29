@@ -462,7 +462,8 @@ describe("runSyncJob - link on first approval (#150, ADR-0009)", () => {
     );
     const calls: string[] = [];
     const puts: Array<{ id: string; body: Record<string, unknown> }> = [];
-    const fail = { put: 0, reject: false };
+    /** put: fail before EH applies it; dropped: EH applies it, then the response is lost (a timeout). */
+    const fail = { put: 0, reject: false, dropped: 0 };
     return {
       db,
       calls,
@@ -485,6 +486,10 @@ describe("runSyncJob - link on first approval (#150, ADR-0009)", () => {
         }
         puts.push({ id, body: { externalId } });
         db.set(id, { ...db.get(id)!, externalId });
+        if (fail.dropped > 0) {
+          fail.dropped--;
+          return { outcome: "retryable", status: null, detail: "timeout" };
+        }
         return { outcome: "ok", data: null };
       },
       async upsertByExternalId() {
@@ -664,6 +669,98 @@ describe("runSyncJob - link on first approval (#150, ADR-0009)", () => {
     expect(ct.channels[0]!.text).toContain("Can't link Sam Rivera (17760356) to Employment Hero employee 40213");
     expect(ct.channels[0]!.text).toContain("already has a different Payroll ID, so it belongs to someone else");
     expect(ct.channels[0]!.text).not.toContain("99999");
+  });
+
+  describe("Link and replace External ID (#226)", () => {
+    /** A pair the admin confirmed with Replace, having seen EH hold 99999. */
+    const replacing = () => {
+      const store = linking();
+      store.pending.set(ME, { ctUserId: ME, ehEmployeeId: TARGET, confirmedAt: 1, externalIdToReplace: "99999" });
+      return store;
+    };
+    const sameEmail = { externalId: "99999", emailAddress: "sam.rivera@example.com" };
+
+    it("replaces EH's External ID with their Connecteam User ID when the admin chose it, EH still holds what they saw, and a check agrees", async () => {
+      const store = replacing();
+      const eh = linkEh({ [TARGET]: sameEmail });
+      const ct = fakeCt(cloneUser());
+
+      expect(await run(store, eh, ct)).toMatchObject({ status: "synced", ehEmployeeId: TARGET });
+      expect(eh.puts).toEqual([{ id: TARGET, body: { externalId: String(ME) } }]);
+      expect(store.rows.get(ME)).toMatchObject({ linkedAt: 1_000_000, externalId: String(ME) });
+      expect(store.log.at(-1)!.detail).toContain("External ID replaced");
+      expect(ct.channels).toHaveLength(1);
+      expect(ct.channels[0]!.text).toContain("EH External ID was replaced with their Connecteam User ID (17760356)");
+      // Never the old value (ADR-0001's spirit: the alerts carry ids, not values).
+      expect(ct.channels[0]!.text).not.toContain("99999");
+    });
+
+    it("refuses, and alerts, when EH's External ID changed after the replace was confirmed", async () => {
+      const store = replacing();
+      const eh = linkEh({ [TARGET]: { ...sameEmail, externalId: "88888" } });
+      const ct = fakeCt(cloneUser());
+
+      expect(await run(store, eh, ct)).toEqual({
+        status: "collision",
+        reason: "can't link: EH employee 40213 changed its Payroll ID after the replace was confirmed",
+      });
+      expect(eh.puts).toEqual([]);
+      expect(store.pending.has(ME)).toBe(true);
+      expect(ct.channels[0]!.text).toContain("its External ID has changed since you confirmed, so it wasn't replaced");
+      expect(ct.channels[0]!.text).not.toMatch(/88888|99999/);
+    });
+
+    it("refuses, and alerts, when no check agrees with the EH record (email, TFN, or name and date of birth)", async () => {
+      const store = replacing();
+      const eh = linkEh({ [TARGET]: { externalId: "99999", emailAddress: "someone.else@example.com", firstName: "Pat" } });
+      const ct = fakeCt(cloneUser());
+
+      expect(await run(store, eh, ct)).toEqual({
+        status: "collision",
+        reason: "can't link: EH employee 40213 has a different Payroll ID, and no check agrees to replace it",
+      });
+      expect(eh.puts).toEqual([]);
+      expect(ct.channels[0]!.text).toContain("none of email, TFN, or name and date of birth agrees with that record, so it wasn't replaced");
+    });
+
+    it("still says it was replaced when EH applied it but the response was lost: the retry finds it already there", async () => {
+      const store = replacing();
+      const eh = linkEh({ [TARGET]: sameEmail });
+      eh.fail.dropped = 1;
+      const ct = fakeCt(cloneUser());
+
+      expect(await run(store, eh, ct)).toMatchObject({ status: "retry" });
+      expect(await run(store, eh, ct)).toMatchObject({ status: "synced" });
+      expect(eh.puts).toHaveLength(1);
+      expect(ct.channels[0]!.text).toContain("EH External ID was replaced");
+    });
+
+    it("doesn't claim a replace EH rejected, once the admin fixes EH by hand and it links", async () => {
+      const store = replacing();
+      const eh = linkEh({ [TARGET]: sameEmail });
+      eh.fail.reject = true;
+      const ct = fakeCt(cloneUser());
+
+      expect(await run(store, eh, ct)).toMatchObject({ status: "collision" });
+      eh.db.set(TARGET, { ...eh.db.get(TARGET)!, externalId: String(ME) });
+      expect(await run(store, eh, ct, job({ eventTimestamp: 2000 }))).toMatchObject({ status: "synced" });
+      const notice = ct.channels.at(-1)!.text;
+      expect(notice).toContain("Their Payroll ID was already in Employment Hero");
+      expect(notice).not.toContain("replaced");
+    });
+
+    it("on a retry after the replace, writes nothing again and the Link notice still says it was replaced (ADR-0007)", async () => {
+      const store = replacing();
+      const eh = linkEh({ [TARGET]: sameEmail });
+      const ct = fakeCt(cloneUser());
+      ct.failSends.set("chan-1", 1);
+
+      expect(await run(store, eh, ct)).toMatchObject({ status: "retry" });
+      expect(await run(store, eh, ct)).toMatchObject({ status: "synced" });
+      expect(eh.puts).toHaveLength(1);
+      expect(ct.channels).toHaveLength(1);
+      expect(ct.channels[0]!.text).toContain("EH External ID was replaced");
+    });
   });
 
   it("writes nothing when the Payroll ID is already on a different EH employee", async () => {

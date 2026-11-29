@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import type { LinkCtUser, LinkEhEmployee, LinkList, LinkRow } from "../scripts/lib/link-list.js";
 import { createLinkScreen } from "../scripts/lib/link-screen.js";
 import type { DifferingDetail } from "../scripts/lib/link-details.js";
+import type { MatchKey } from "../src/sync/precheck.js";
 
 // eslint-disable-next-line no-control-regex
 const width = (line: string) => line.replace(/\u001b\[[0-9;]*m/g, "").length;
@@ -539,3 +540,124 @@ describe("link screen on a re-run: To review, External ID and Details (#225)", (
     expect(option).toContain(BLACK);
   });
 });
+
+describe("link screen: Link and replace External ID (#226)", () => {
+  const cts: LinkCtUser[] = [
+    { ctUserId: 400, firstName: "Kai", lastName: "Moss", email: "kai@example.com", payrollId: "400" },
+    { ctUserId: 401, firstName: "Lou", lastName: "Park", email: "lou@example.com", payrollId: "401" },
+    { ctUserId: 402, firstName: "Max", lastName: "Hale", email: "max@example.com", payrollId: "402" },
+  ];
+  const ehs: LinkEhEmployee[] = [
+    // Kai's EH External ID is EH's own Employee ID: the copied-the-wrong-ID case.
+    { id: "500", firstName: "Kai", surname: "Moss", email: "kai@example.com", externalId: "500", status: "Active" },
+    { id: "501", firstName: "Louise", surname: "Park", email: "l.park@example.net", externalId: "P-77", status: "Active" },
+    { id: "502", firstName: "Max", surname: "Hale", email: "max@example.com", externalId: "P-88", status: "Active" },
+    { id: "503", firstName: "Lou", surname: "Park", email: "lou.park@example.org", externalId: null, status: "Active" },
+  ];
+  const keys: Record<string, { agree: MatchKey[]; differs: MatchKey[] }> = {
+    "400:500": { agree: ["email"], differs: [] },
+    "401:501": { agree: [], differs: ["email", "nameDob"] },
+    "402:502": { agree: ["email", "nameDob"], differs: [] },
+  };
+  const checks = (ctUserId: number, ehEmployeeId: string) => keys[`${ctUserId}:${ehEmployeeId}`] ?? { agree: [], differs: [] };
+  const saved = (ctUserId: number, eh: string, externalIdToReplace?: string) =>
+    row({
+      ctUserId,
+      kind: "onLinkList",
+      suggestion: eh,
+      candidates: [{ ehEmployeeId: eh, reasons: ["hasPayrollId"] }],
+      saved: { hasBaseline: true, confirmedAt: Date.UTC(2026, 10, 10, 12), ...(externalIdToReplace ? { externalIdToReplace } : {}) },
+    });
+  /** Rows 1-3: Kai can be replaced, Lou can't, Max was saved with Replace. */
+  const list: LinkList = { rows: [saved(400, "500"), saved(401, "501"), saved(402, "502", "P-88")], ignoredEhCount: 0, ehOwners: new Map() };
+  const people = { ct: new Map(cts.map((u) => [u.ctUserId, u])), eh: new Map(ehs.map((e) => [e.id, e])) };
+  const replaceScreen = () => createLinkScreen(list, people, { checks });
+  const lineOf = (f: string, name: string) => f.split("\n").find((l) => l.includes(name)) ?? "";
+
+  it("offers Keep EH's External ID / Replace it with the Connecteam User ID, naming both, when a check agrees", () => {
+    const f = frame(press(replaceScreen(), "e"));
+    expect(f).toContain("Edit · Kai Moss");
+    expect(f).toMatch(/> \(x\) Keep EH's External ID \(500\)/);
+    expect(f).toContain("Nothing changes in EH. They're held at approval.");
+    expect(f).toMatch(/\( \) Replace it with the Connecteam User ID \(400\)/);
+    expect(f).toContain("Overwritten at approval, only if EH still holds 500.");
+  });
+
+  it("asks before a replace, naming both values: y chooses it, n keeps EH's", () => {
+    const asked = press(replaceScreen(), "e", "<down>", "<return>");
+    expect(frame(asked)).toContain("Replace EH External ID 500 with Connecteam User ID 400?");
+    expect(decisionFor(asked, 400)).toEqual({ ctUserId: 400, onList: true, ehEmployeeId: "500" });
+
+    const yes = press(replaceScreen(), "e", "<down>", "<return>", "y", "<escape>");
+    expect(decisionFor(yes, 400)).toEqual({ ctUserId: 400, onList: true, ehEmployeeId: "500", externalIdToReplace: "500" });
+    expect(lineOf(frame(yes), "Kai Moss")).toContain("EH External ID will be replaced");
+    expect(frame(yes)).toMatch(/EH External ID +will be replaced at approval/);
+
+    const no = press(replaceScreen(), "e", "<down>", "<return>", "n", "<escape>");
+    expect(decisionFor(no, 400)).toEqual({ ctUserId: 400, onList: true, ehEmployeeId: "500" });
+  });
+
+  it("explains a replace that can't be made, check by check with how to fix it, and leaves them held to start", () => {
+    // Lou is row 2.
+    const f = frame(press(replaceScreen(), "<down>", "e"));
+    expect(f).toContain("Edit · Lou Park");
+    expect(f).toContain("[x] They don't match, and it can't be replaced.");
+    expect(f).toMatch(/\[x\] Email +different in Connecteam and EH/);
+    expect(f).toMatch(/\[x\] TFN +not in both to compare/);
+    expect(f).toMatch(/\[x\] Name \+ date of birth +different in Connecteam and EH/);
+    expect(f).toContain("To fix: make one of these agree in Connecteam or EH");
+    expect(f).toMatch(/> \(x\) Leave them held/);
+    expect(f).toMatch(/\( \) Don't link this person/);
+    expect(f).toMatch(/\( \) Pick a different EH employee/);
+    expect(decisionFor(press(replaceScreen(), "<down>", "e", "<escape>"), 401)).toEqual({ ctUserId: 401, onList: true, ehEmployeeId: "501" });
+  });
+
+  it("Don't link this person takes them off the Link list; Pick a different EH employee opens the row's search", () => {
+    const off = press(replaceScreen(), "<down>", "e", "<down>", "<return>");
+    expect(decisionFor(off, 401)).toEqual({ ctUserId: 401, onList: false });
+    expect(frame(off)).not.toContain("Edit ·");
+
+    const repick = press(replaceScreen(), "<down>", "e", "<down>", "<down>", "<return>");
+    expect(frame(repick)).toContain("Search Employment Hero:");
+    press(repick, "p", "a", "r", "k", "<return>");
+    expect(decisionFor(repick, 401)).toEqual({ ctUserId: 401, onList: true, ehEmployeeId: "503" });
+  });
+
+  it("keeps a Replace saved on an earlier run while EH still holds what the admin saw, and counts replaces on Save", () => {
+    const s = replaceScreen();
+    expect(decisionFor(s, 402)).toEqual({ ctUserId: 402, onList: true, ehEmployeeId: "502", externalIdToReplace: "P-88" });
+    press(s, "e", "<down>", "<return>", "y", "<escape>", "c");
+    const f = frame(s);
+    expect(f).toMatch(/EH External ID replaced +2 /);
+    // Lou is still held: his can't be replaced.
+    expect(f).toMatch(/Held at approval +1 /);
+  });
+
+  it("shows their EH Employee ID hint agreeing on a row already matched by Payroll ID", () => {
+    const matched: LinkList = { ...list, rows: [row({ ctUserId: 402, kind: "alreadySynced", suggestion: "502", hintAgrees: true })] };
+    expect(frame(press(createLinkScreen(matched, people, { checks }), "<tab>"))).toContain("[ok] EH Employee ID agrees");
+  });
+
+  it("leaves a saved Replace that will go through out of To review on a re-run", () => {
+    // As buildLinkList gives it: EH's External ID differs from the Payroll ID.
+    const done: LinkList = { ...list, rows: [{ ...saved(402, "502", "P-88"), wouldBlock: "different-payroll-id" }] };
+    expect(frame(createLinkScreen(done, people, { checks }))).toContain("[To review (0)]");
+  });
+
+  it("drops a saved Replace once EH holds a different External ID from the one the admin saw", () => {
+    const moved: LinkList = { ...list, rows: [saved(402, "502", "P-11")] };
+    expect(decisionFor(createLinkScreen(moved, people, { checks }), 402)).toEqual({ ctUserId: 402, onList: true, ehEmployeeId: "502" });
+  });
+
+  it("opens Edit straight after a link whose External ID differs, and says so when their EH Employee ID hint agrees", () => {
+    const fresh: LinkList = {
+      rows: [row({ ctUserId: 400, kind: "choice", candidates: [{ ehEmployeeId: "500", reasons: ["hasPayrollId"], payrollId: "500" }] })],
+      ignoredEhCount: 0,
+      ehOwners: new Map(),
+    };
+    expect(frame(press(createLinkScreen(fresh, people, { checks }), "<return>"))).toContain("Edit · Kai Moss");
+    const agreed: LinkList = { ...list, rows: [{ ...saved(400, "500"), hintAgrees: true }] };
+    expect(frame(createLinkScreen(agreed, people, { checks }))).toContain("[ok] EH Employee ID agrees");
+  });
+});
+

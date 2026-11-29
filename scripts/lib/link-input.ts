@@ -29,6 +29,8 @@ export interface LinkStageData {
   /** Each person's latest `existing_match` detail from `sync_log`. */
   heldDetails: readonly { ctUserId: number; detail: string | null }[];
   payrollIdFrom: PayrollIdSource;
+  /** The field map's EH Employee ID hint (#226), when it sets one: a Connecteam field read only to suggest links. */
+  ehEmployeeIdHint?: { customFieldId: number };
 }
 
 const text = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
@@ -45,6 +47,12 @@ function ehEmployee(e: Record<string, unknown>): LinkEhEmployee {
   };
 }
 
+/** Their EH Employee ID hint, when the map sets one and their field holds it. */
+function hintOf(u: ConnecteamUser, from: LinkStageData["ehEmployeeIdHint"]): { ehEmployeeIdHint?: string } {
+  const value = from ? payrollIdOf(u, from) : undefined;
+  return value ? { ehEmployeeIdHint: value } : {};
+}
+
 export function linkListInput(data: LinkStageData): LinkListInput {
   // Fixed at the first sync or link, so a later edit to the field can't re-key them (ADR-0011).
   const stored = new Map(data.employeeMap.flatMap((m) => (m.externalId ? [[m.ctUserId, m.externalId] as const] : [])));
@@ -55,6 +63,7 @@ export function linkListInput(data: LinkStageData): LinkListInput {
       lastName: text(u.lastName),
       email: textOrNull(u.email),
       payrollId: stored.get(u.userId) ?? payrollIdOf(u, data.payrollIdFrom) ?? String(u.userId),
+      ...hintOf(u, data.ehEmployeeIdHint),
     })),
     ehEmployees: data.ehEmployees.map(ehEmployee),
     assignments: data.assignments,

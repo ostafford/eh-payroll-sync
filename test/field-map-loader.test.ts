@@ -1,7 +1,10 @@
 // `self` here is test/fixtures/demo-field-map.json, not the clone's own map
 // (vitest.config.ts), so these pass the same on every clone.
 import { describe, it, expect, beforeEach } from "vitest";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { loadFieldMap, resetFieldMapCache, FieldMapError } from "../src/mapping/loader.js";
+import { fieldMapIssues, parseFieldMap } from "../src/mapping/schema.js";
 
 beforeEach(resetFieldMapCache);
 
@@ -47,5 +50,25 @@ describe("messages.employeeSuccess (issue #71)", () => {
 
   it("is on for the demo client's map", () => {
     expect(loadFieldMap("self").messages.employeeSuccess).toBe(true);
+  });
+});
+
+describe("identity.ehEmployeeIdHint (#226)", () => {
+  const example = JSON.parse(readFileSync(fileURLToPath(new URL("../clients/_example/field-map.json", import.meta.url)), "utf8"));
+  const withIdentity = (identity: Record<string, unknown>) => ({ ...example, identity: { ...example.identity, ...identity } });
+
+  it("is off unless a client's map sets it", () => {
+    expect(parseFieldMap(example).identity.ehEmployeeIdHint).toBeUndefined();
+  });
+
+  it("names a Connecteam field, apart from the Payroll ID's source", () => {
+    const map = parseFieldMap(withIdentity({ ehEmployeeIdHint: { customFieldId: 50000002, name: "Employee ID" } }));
+    expect(map.identity.ehEmployeeIdHint).toEqual({ customFieldId: 50000002, name: "Employee ID" });
+    expect(map.identity.externalIdFrom).toBe("userId");
+  });
+
+  it("can't be the Connecteam User ID or anything but a field", () => {
+    expect(fieldMapIssues(withIdentity({ ehEmployeeIdHint: "userId" }))).not.toEqual([]);
+    expect(fieldMapIssues(withIdentity({ ehEmployeeIdHint: { customFieldId: 0 } }))).not.toEqual([]);
   });
 });

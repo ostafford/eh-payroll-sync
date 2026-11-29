@@ -925,6 +925,13 @@ normal throughout.
    these links?**, which counts what the save does, people held at approval
    included.
 
+   When EH's **External ID** differs from the person's Connecteam User ID,
+   the pop-up names both. If a check (email, TFN, or name + date of birth)
+   agrees, it offers **Replace it with the Connecteam User ID**, confirmed
+   with `y`. At approval, it's replaced only if EH still holds the value shown
+   (ADR-0015). If no check agrees, it says which fail and how to fix them, and
+   offers leave them held / don't link / pick a different EH employee.
+
    On save, each confirmed pair's **Baseline** is taken with those picks
    (ADR-0014). Everything changed in Connecteam after this is sent at the
    link, with the Link notice naming it.

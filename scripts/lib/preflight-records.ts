@@ -18,7 +18,8 @@ export interface RecordsIo {
 
 const MAP_SQL =
   "SELECT ct_user_id AS ctUserId, eh_employee_id AS ehEmployeeId, last_outcome AS lastOutcome, linked_at AS linkedAt, external_id AS externalId FROM employee_map";
-const PENDING_SQL = "SELECT ct_user_id AS ctUserId, eh_employee_id AS ehEmployeeId FROM pending_link";
+const PENDING_SQL =
+  "SELECT ct_user_id AS ctUserId, eh_employee_id AS ehEmployeeId, external_id_to_replace AS externalIdToReplace FROM pending_link";
 
 /** The records, or null when `.dev.vars` names no database yet. */
 export function readSyncRecords(devVars: Record<string, string>, io: RecordsIo): PreflightRecords | null {
