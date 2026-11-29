@@ -1083,6 +1083,13 @@ What to do for a given release, beyond the update itself: usually after
     Road, …", "Lot 12 Sample Ridge, Sample Road, …", "#12 Sample Gardens,
     Sample Road, …") isn't one of these: it maps as #234 does.
 
+  Some forms the issue listed still map as #234 does, joined to the next
+  part, because they look too much like a complex to tell apart:
+  "Shop 12 Sample Plaza, Sample Arcade, …", "Shop 2 Broadway, …", "#12
+  Sample Quay, …", "No. 12 Sample Mall, …", "Lot 12 Sample Mall, …", and a
+  number after a street type that also names a block ("Sample Court 3,
+  Sample Road, …"). Nothing is sent for these.
+
   In step 3, open each waiting pair whose Connecteam address takes one of
   these forms. Every other address maps as #234 does.
 

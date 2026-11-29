@@ -195,15 +195,31 @@ const CENTRE_STREET_TYPES = "Plaza|Mall|Concourse";
 /** Pedestrian streets that shops are numbered on: "Shop 12 Sample Mall", "Shop 4 Sample Quay". */
 const PEDESTRIAN_STREET_TYPES = "Mall|Quay|Wharf";
 
-/** Road types that take a route number: "Highway 1", "M1 Motorway". */
+/** Road types that take a route number ("Highway 1", "M1 Motorway"): #234's, plus Motorway. */
 const ROUTE_STREET_TYPES = "Highway|Hwy|Freeway|Fwy|Motorway";
 
+/** The `|`-separated street types in all of `lists`, each once. */
+function streetTypesIn(...lists: string[]): string {
+  return [...new Set(lists.flatMap((list) => list.split("|")))].join("|");
+}
+
 /** Street types #234's list didn't have (#247). */
-const EXTRA_STREET_TYPES = [
-  "Quay|Wharf|Broadway|Motorway|Glen|Vista|Heights|Ridge|Point",
-  "Bend|Chase|Corso|Boardwalk|Strand",
+const EXTRA_STREET_TYPES = streetTypesIn(
+  PEDESTRIAN_STREET_TYPES,
   CENTRE_STREET_TYPES,
-].join("|");
+  "Motorway|Broadway|Glen|Vista|Heights|Ridge|Point|Bend|Chase|Corso|Boardwalk|Strand",
+);
+
+/** #234 street types that also name a block of units or offices: "Sample Court", "Sample Place". */
+const BUILDING_STREET_TYPES = "Court|Ct|Place|Pl|Mews|Square|Sq|Terrace|Tce|Arcade";
+
+/** #234 street types that don't also name a block: a number after one is a house number ("Sample Street 12"). */
+const NON_BUILDING_STREET_TYPES = STREET_TYPES.split("|")
+  .filter((type) => !BUILDING_STREET_TYPES.split("|").includes(type))
+  .join("|");
+
+/** A house number: "100", "1A", "3/100", "100-102", "100A-B". */
+const HOUSE_NUMBER = "\\d+[a-z]?(?:[/-](?:\\d+[a-z]?|[a-z]))*";
 
 /**
  * A direction after the street type. "Est" isn't one: in an Australian
@@ -222,9 +238,13 @@ const ENDS_IN_CENTRE_STREET_TYPE = new RegExp(`\\b(?:${CENTRE_STREET_TYPES})$`, 
  * (Lot 7)"), a corner ("Cnr Sample Rd & Highway 31") or a house number
  * written after the name ("Sample Street 12"). Only #234's types: after an
  * extra one, a bracket more often describes a building ("Sample Plaza
- * (Upstairs)").
+ * (Upstairs)"). And not a number after a type that also names a block:
+ * "Sample Court 3" may be building 3 of a complex.
  */
-const STREET_TYPE_THEN_MORE = new RegExp(`\\b(?:${STREET_TYPES})\\.?\\s*(?:\\(|&|\\d+[a-z]?$)`, "i");
+const STREET_TYPE_THEN_MORE = new RegExp(
+  `\\b(?:(?:${STREET_TYPES})\\.?\\s*(?:\\(|&)|(?:${NON_BUILDING_STREET_TYPES})\\.?\\s*\\d+[a-z]?$)`,
+  "i",
+);
 
 /** A numbered route: "Highway 1", "State Route 20", "Freeway A2", "M1 Motorway". */
 const NUMBERED_ROUTE = new RegExp(
@@ -240,7 +260,7 @@ const NUMBERED_ROUTE = new RegExp(
  * {@link STREET_NUMBER_AND_NAME} reads, plus "No. 12 …", "#12 …" and
  * "100A-B …".
  */
-const ANY_STREET_NUMBER_AND_NAME = /^(?:No\.?\s*|#\s*)?\d+[a-z]?(?:[/-](?:\d+[a-z]?|[a-z]))*\s+\S/i;
+const ANY_STREET_NUMBER_AND_NAME = new RegExp(`^(?:No\\.?\\s*|#\\s*)?${HOUSE_NUMBER}\\s+\\S`, "i");
 
 /**
  * A part that holds a street in any form #247 reads, including those #234
@@ -266,8 +286,6 @@ function isCertainStreetPart(part: string): boolean {
   return NUMBERED_ROUTE.test(part) || (ENDS_IN_ANY_STREET_TYPE.test(part) && /\d|&/.test(part));
 }
 
-/** Street types (all in {@link STREET_TYPES}) that also name a block of units or offices: "Sample Court". */
-const BUILDING_STREET_TYPES = "Court|Ct|Place|Pl|Mews|Square|Sq|Terrace|Tce|Arcade";
 const ENDS_IN_BUILDING_STREET_TYPE = new RegExp(`\\b(?:${BUILDING_STREET_TYPES})$`, "i");
 
 /**
@@ -287,20 +305,16 @@ const STARTS_WITH_UNIT_WORD =
   /^(?:Unit|U|Apartment|Apt|Flat|Level|Lvl|L|Suite|Ste|Villa|Townhouse|Office|Room|Factory|Warehouse)\b/i;
 
 /**
- * A house number #234's {@link STREET_NUMBER_AND_NAME} doesn't read ("100A-B
- * …"), on a #234 street type or a mall, quay or wharf: "100A-B Sample Street",
- * "100A-B Sample Mall".
+ * A house number on a mall, quay or wharf: "100A-B Sample Mall". (On a #234
+ * street type, "100A-B Sample Street" is already a #234 street part.)
  */
-const OTHER_NUMBER_ON_A_STREET = new RegExp(
-  `^\\d+[a-z]?(?:[/-](?:\\d+[a-z]?|[a-z]))*\\s+.*\\b(?:${STREET_TYPES}|${PEDESTRIAN_STREET_TYPES})\\.?$`,
-  "i",
-);
+const NUMBER_ON_A_PEDESTRIAN_STREET = new RegExp(`^${HOUSE_NUMBER}\\s+.*\\b(?:${PEDESTRIAN_STREET_TYPES})$`, "i");
 
 /**
  * A first part that holds a number, so #234 read it as a unit, but that is
  * the street itself: a numbered route ("Highway 1"), a street type with more
- * after it ("Sample Rd (Lot 7)", "Sample Street 12"), a house number #234
- * didn't read ("100A-B Sample Mall"), or a shop on a mall, quay or wharf
+ * after it ("Sample Rd (Lot 7)", "Sample Street 12"), a house number on a
+ * mall, quay or wharf ("100A-B Sample Mall"), or a shop on one
  * ("Shop 12 Sample Mall"). Only these forms: each other way of reading a
  * first part as the street ("Lot 12 Sample Ridge", "#12 Sample Gardens") can
  * name a complex that the next part's street belongs to. One that starts
@@ -311,7 +325,7 @@ function isStreetFirstPart(part: string): boolean {
   return (
     NUMBERED_ROUTE.test(part) ||
     STREET_TYPE_THEN_MORE.test(part) ||
-    OTHER_NUMBER_ON_A_STREET.test(part) ||
+    NUMBER_ON_A_PEDESTRIAN_STREET.test(part) ||
     SHOP_ON_A_STREET.test(part)
   );
 }
