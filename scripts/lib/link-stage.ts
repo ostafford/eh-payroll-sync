@@ -11,7 +11,7 @@ import type { FieldMap } from "../../src/mapping/schema.js";
 import { baselineAtConfirm } from "../../src/sync/baseline.js";
 import type { EhEmployeePayload } from "../../src/eh/types.js";
 import { compareKeys, type MatchKey } from "../../src/sync/precheck.js";
-import { clearLinkBlockedSql, linkChanges, pendingLinkSql, type LinkChanges, type LinkUpsert } from "./link-changes.js";
+import { clearLinkBlockedSql, linkChanges, pendingLinkSql, requeueLinksSql, type LinkChanges, type LinkUpsert } from "./link-changes.js";
 import { differingDetails, type DifferingDetail } from "./link-details.js";
 import { linkListInput, type LinkStageData } from "./link-input.js";
 import { buildLinkList, type LinkPendingRow } from "./link-list.js";
@@ -172,10 +172,11 @@ export async function runLinkStage(deps: LinkStageDeps): Promise<LinkStageOutcom
     deps.baseline && lookup ? await withBaselines(data, decided, lookup, deps.baseline) : { changes: decided, reconfirmed: 0 };
   const at = deps.now();
   const sql = pendingLinkSql(changes, at);
-  // Saving a pair, changed or not, lets its Can't-link alert post again if it still blocks (#227).
+  // Saving a pair, changed or not, lets its Can't-link alert post again if it still blocks (#227),
+  // and lets the sweep retry it if it's already approved (#229).
   const pairUserIds = decisions.flatMap((d) => (d.onList && d.ehEmployeeId !== null ? [d.ctUserId] : []));
-  const release = clearLinkBlockedSql(pairUserIds, at);
-  const released = `let Can't-link alerts for ${pairUserIds.length} pair${pairUserIds.length === 1 ? "" : "s"} post again`;
+  const release = pairUserIds.length ? `${clearLinkBlockedSql(pairUserIds, at)}\n${requeueLinksSql(pairUserIds)}` : null;
+  const released = `let Can't-link alerts for ${pairUserIds.length} pair${pairUserIds.length === 1 ? "" : "s"} post again and the sweep retry them`;
   if (!sql) {
     deps.print("No changes to the Link list.");
     const rehearsed = release !== null && (await writeOrRehearse(deps, release, released)) === "rehearsed";

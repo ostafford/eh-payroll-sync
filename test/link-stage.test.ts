@@ -62,10 +62,14 @@ function stage(keys: string[], over: Partial<LinkStageDeps> = {}) {
   return { run: () => runLinkStage(deps), execute, out };
 }
 
-/** Releases the Can't-link alert claims of Jack's and Mia's pairs (#227). */
+/**
+ * Releases the Can't-link alert claims of Jack's and Mia's pairs (#227), and
+ * clears their queued marker so the sweep retries them if already approved (#229).
+ */
 const RELEASE_100_101 =
   "UPDATE sync_meta SET num = 0, updated_at = 1762790400000 WHERE num > 0 AND key GLOB 'notice:link_blocked:*' " +
-  "AND substr(key, 21, instr(substr(key, 21), ':') - 1) IN ('100', '101');";
+  "AND substr(key, 21, instr(substr(key, 21), ':') - 1) IN ('100', '101');\n" +
+  "UPDATE pending_link SET queued_at = NULL WHERE queued_at IS NOT NULL AND ct_user_id IN (100, 101);";
 
 describe("runLinkStage", () => {
   it("writes exactly the links the admin confirmed: the email match and the one they chose", async () => {
@@ -172,7 +176,7 @@ describe("runLinkStage", () => {
     await expect(s.run()).resolves.toBe("rehearsed");
     expect(s.execute).not.toHaveBeenCalled();
     const out = s.out.join("\n");
-    expect(out).toContain("Rehearsal: nothing written. It would save 2 links added or changed, and let Can't-link alerts for 2 pairs post again.");
+    expect(out).toContain("Rehearsal: nothing written. It would save 2 links added or changed, and let Can't-link alerts for 2 pairs post again and the sweep retry them.");
     expect(out).toContain("INSERT INTO pending_link");
     expect(out).toContain(RELEASE_100_101);
     expect(out).not.toContain("Saved");
@@ -188,7 +192,7 @@ describe("runLinkStage", () => {
     expect(s.execute).not.toHaveBeenCalled();
     const out = s.out.join("\n");
     expect(out).toContain("No changes to the Link list.");
-    expect(out).toContain("Rehearsal: nothing written. It would let Can't-link alerts for 2 pairs post again.");
+    expect(out).toContain("Rehearsal: nothing written. It would let Can't-link alerts for 2 pairs post again and the sweep retry them.");
     expect(out).toContain(RELEASE_100_101);
   });
 });

@@ -120,6 +120,19 @@ export function pendingLinkSql(changes: LinkChanges, confirmedAt: number): strin
 }
 
 /**
+ * The SQL that clears the sweep's queued marker on the pairs just saved
+ * (#229), or null for none: `pending_link.queued_at` is "cleared when the
+ * link is confirmed again". The sweep queues an approved, never-synced pair
+ * once; one blocked at that link keeps the marker, so without this a pair
+ * fixed by a re-run would wait for the person's next profile edit. One IN
+ * list, so a long Link list stays one statement.
+ */
+export function requeueLinksSql(ctUserIds: readonly number[]): string | null {
+  if (!ctUserIds.length) return null;
+  return `UPDATE pending_link SET queued_at = NULL WHERE queued_at IS NOT NULL AND ct_user_id IN (${ctUserIds.join(", ")});`;
+}
+
+/**
  * The SQL that releases the Can't-link alert claims of the pairs just saved
  * (#227), or null for none. A claim is held for a week, so without this a
  * re-run that still blocks (say, after the admin fixed the other record in
