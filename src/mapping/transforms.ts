@@ -315,18 +315,27 @@ const UNIT_NUMBER = "#?\\s*[a-z]?-?\\d+(?:\\.\\d+)?[a-z]?";
  * itself, or a unit in a named complex, and the text can't tell which.
  */
 const PLAIN_UNIT = new RegExp(
-  `^(?:(?:${UNIT_WORDS})\\.?\\s*${UNIT_NUMBER}|\\d+[a-z]?|\\d+(?:st|nd|rd|th)\\s+(?:Floor|Level)|[a-z])$`,
+  [
+    `(?:${UNIT_WORDS})\\.?\\s*${UNIT_NUMBER}`,
+    "\\d+[a-z]?",
+    "\\d+(?:st|nd|rd|th)\\s+(?:Floor|Level)",
+    FLOOR_NAME.source.slice(1, -1),
+    "[a-z]",
+  ]
+    .map((form) => `^(?:${form})$`)
+    .join("|"),
   "i",
 );
 
 /**
- * A first part that reads as a unit or level rather than a street: it holds
- * a number ("Unit 3", "Level 2", "1st Floor", "Shop G12", "3"), is a named
- * floor, or is a single letter ("G"). A first part with no number could be an
- * unnumbered street the street-type list doesn't know ("Broadway", "The
- * Strand"), so it isn't treated as a unit or level.
+ * #234's test for a first part to run on past: it holds a number, is a named
+ * floor, or is a single letter. #247 changes the street line only for the
+ * {@link PLAIN_UNIT} ones; the rest ("Lot 5 Sample Cr", "Highway 1") might be
+ * the street itself and keep #234's value. A first part with no number could
+ * be an unnumbered street the street-type list doesn't know ("Broadway", "The
+ * Strand"), so #234 doesn't run on past it.
  */
-function isUnitOrLevel(part: string): boolean {
+function isUnitOrLevelAsIn234(part: string): boolean {
   return /\d/.test(part) || FLOOR_NAME.test(part) || /^[a-z]$/i.test(part);
 }
 
@@ -403,8 +412,8 @@ function findStreetIndex(parts: string[], searchEnd: number, anyForm: boolean): 
  */
 function firstPartKind(part: string): "unit" | "postal box" | "building" | "maybe street" | undefined {
   if (POSTAL_BOX.test(part)) return "postal box";
-  if (PLAIN_UNIT.test(part) || FLOOR_NAME.test(part)) return "unit";
-  if (isUnitOrLevel(part)) return "maybe street";
+  if (PLAIN_UNIT.test(part)) return "unit";
+  if (isUnitOrLevelAsIn234(part)) return "maybe street";
   return BUILDING_NAME.test(part) ? "building" : undefined;
 }
 
@@ -424,7 +433,7 @@ function firstPartKind(part: string): "unit" | "postal box" | "building" | "mayb
  * other first part #234 reads as a unit ("maybe street": "Lot 5 Sample Cr",
  * "Shop 12 Sample Mall", "Unit 4 Sample Heights") maps exactly as #234 maps
  * it ({@link streetLineAsIn234}): it might be the street itself, or a unit in
- * a named complex, and the text can't tell which. For the three it changes:
+ * a named complex, and the text can't tell which. For those three kinds:
  * - The locality can be written without a state, with the state or postcode
  *   in its own part, with dots ("Vic.", "N.S.W."), with "Australia" after it
  *   and no comma, or postcode first. These are read only when no part ends
