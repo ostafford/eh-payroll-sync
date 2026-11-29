@@ -378,12 +378,12 @@ describe("a super fund EH's bulk list leaves out (#236)", () => {
   const superFund = (...fields: string[]) => [{ unit: "super", label: "Super fund", fields }];
 
   it("asks only about the USI when EH holds the same fund without one", () => {
-    expect(differingDetails(ctFund, withSuperFunds(noFundInList, [fund()]), map)).toEqual(superFund("USI"));
+    expect(differingDetails(ctFund, withSuperFunds(noFundInList, [fund()]), map)).toEqual(superFund("Product code (USI)"));
   });
 
   it("lists a fund name or member number that really differs, with EH's on-screen labels", () => {
     expect(differingDetails(ctFund, withSuperFunds(noFundInList, [fund({ name: "Another Fund", memberNumber: "9" })]), map)).toEqual(
-      superFund("USI", "Fund name", "Member number"),
+      superFund("Product code (USI)", "Fund name", "Member number"),
     );
   });
 
@@ -394,7 +394,7 @@ describe("a super fund EH's bulk list leaves out (#236)", () => {
 
   it("still asks about every field when EH really holds no fund", () => {
     expect(differingDetails(ctFund, withSuperFunds(noFundInList, []), map)).toEqual(
-      superFund("USI", "Fund name", "Member number", "Allocated percentage"),
+      superFund("Product code (USI)", "Fund name", "Member number", "Pay into this fund"),
     );
   });
 
