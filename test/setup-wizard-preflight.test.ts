@@ -24,8 +24,8 @@ function fn(name: string): string {
   return lines.slice(start, end + 1).join("\n");
 }
 
-/** Runs `preflight_check` with the stub npm exiting each code in `codes` in turn, then 0. */
-function run(codes: number[], answers: string) {
+/** Runs `preflight_check` with the stub npm exiting each code in `codes` in turn, then 0, printing `extra` each time. */
+function run(codes: number[], answers: string, extra = "") {
   const bin = mkdtempSync(join(tmpdir(), "wizard-preflight-"));
   const log = join(bin, "npm.log");
   writeFileSync(
@@ -35,6 +35,7 @@ printf '%s\\n' "$*" >> "${log}"
 n=$(wc -l < "${log}" | tr -d ' ')
 codes=(${codes.join(" ")})
 echo "PREFLIGHT LIST $n"
+${extra ? `printf '%s\\n' ${JSON.stringify(extra)}` : ""}
 exit "\${codes[$((n-1))]:-0}"
 `,
   );
@@ -42,7 +43,7 @@ exit "\${codes[$((n-1))]:-0}"
   const prelude = [
     "set -euo pipefail",
     "BOLD= DIM= RESET= BLUE= YELLOW= RED= GREEN=",
-    ...["confirm", "warn", "note", "fail", "preflight_check"].map(fn),
+    ...["confirm", "confirm_yes", "warn", "note", "fail", "preflight_check"].map(fn),
     "preflight_check",
     "echo CARRIED-ON",
   ].join("\n");
@@ -99,5 +100,34 @@ describe("setup wizard, check before go-live", () => {
     expect(r.calls).toHaveLength(1);
     expect(r.stdout).toContain("Stopped here");
     expect(r.stdout).not.toContain("CARRIED-ON");
+  });
+
+  describe("a blocked link needs a typed yes (#228)", () => {
+    const BLOCKED = "⛔ Link will be blocked (2)";
+
+    it("says how many and points at the fix; y alone doesn't carry on", () => {
+      const r = run([2], "y\nn\n", BLOCKED);
+      expect(r.stdout).toContain("2 links will be blocked: approval writes nothing for them and posts a Can't-link alert.");
+      expect(r.stdout).toContain("re-run the link stage (./scripts/setup-wizard.sh --stage link), and replace the EH External ID or pick a different EH employee");
+      expect(r.stdout).toContain("[type yes to carry on]");
+      expect(r.stdout).not.toContain("CARRIED-ON");
+      expect(r.status).toBe(1);
+    });
+
+    it("carries on after a typed yes: the deploy isn't refused", () => {
+      const r = run([2], "yes\n", BLOCKED);
+      expect(r.status).toBe(0);
+      expect(r.stdout).toContain("CARRIED-ON");
+    });
+
+    it("says one link in the singular", () => {
+      expect(run([2], "yes\n", "⛔ Link will be blocked (1)").stdout).toContain("1 link will be blocked:");
+    });
+
+    it("keeps the plain confirm when nothing is blocked", () => {
+      const r = run([2], "y\n");
+      expect(r.stdout).not.toContain("type yes");
+      expect(r.stdout).toContain("CARRIED-ON");
+    });
   });
 });

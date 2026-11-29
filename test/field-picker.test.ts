@@ -70,8 +70,8 @@ describe("reviewFields: the combined field check (scripted answers)", () => {
     "Australian resident for tax purposes?": ["Yes", "No"],
     "Have a HELP/STSL study debt?": ["Yes", "No"],
   };
-  // Without its "Employee ID", which the check asks about as a possible EH
-  // Payroll ID (#167): those tests add it back.
+  // Without its "Employee ID", a candidate for the EH External ID row (#167,
+  // #228): those tests add it back.
   const demo = (): any[] => [
     ...DEMO_CUSTOM_FIELDS.filter((f) => f.name !== "Employee ID").map((f) => ({
       id: f.customFieldId,
@@ -95,7 +95,7 @@ describe("reviewFields: the combined field check (scripted answers)", () => {
     raw: any[],
     picks: FieldPicks,
     answers: Array<string | ((screen: string) => string)>,
-    { color = false }: { color?: boolean } = {},
+    { color = false, checkIdField }: { color?: boolean; checkIdField?: Parameters<typeof reviewFields>[2]["checkIdField"] } = {},
   ) => {
     const asked: string[] = [];
     const out: string[] = [];
@@ -109,6 +109,7 @@ describe("reviewFields: the combined field check (scripted answers)", () => {
       },
       print: (...lines) => out.push(...lines),
       color,
+      ...(checkIdField ? { checkIdField } : {}),
     });
     return { result, asked, out: out.join("\n") };
   };
@@ -335,24 +336,97 @@ describe("reviewFields: the combined field check (scripted answers)", () => {
     });
   });
 
-  describe("EH Payroll ID: a client's own Payroll IDs (#167, ADR-0011)", () => {
+  describe("EH External ID: starts from the Connecteam User ID (#167, ADR-0011, #228)", () => {
     const withEmployeeId = () => [...demo(), { id: 42920893, name: "Employee ID", type: "str" }];
-
-    it("asks once whether an ID-like field holds the EH Payroll ID, listing it first", async () => {
-      const { result, asked, out } = await run(withEmployeeId(), {}, ["y", choice('Use "Employee ID"'), ""]);
-      expect(asked[0]).toBe(fixPrompt(1));
-      const q = out.slice(out.lastIndexOf("EH Payroll ID (optional)"));
-      expect(q).toMatch(/^EH Payroll ID \(optional\): which Connecteam field holds the EH Payroll ID\? "Employee ID" may\./);
-      expect(q).toMatch(/^\s+1\) Use "Employee ID" \(text\)/m);
-      expect(q).toContain("Skip: keep using the Connecteam user ID");
-      expect(result["EH Payroll ID"]).toEqual({ id: 42920893 });
+    const OTHER_SYSTEM = /^Does another system \(an old payroll, an HR system\) already set the EH External ID for your employees\? It's not the EH Employee ID, which EH shows right next to it\. \[y\/N\] $/;
+    const HINT = "Use it only to suggest links in the link stage? It never becomes the EH External ID. [y/N] ";
+    const counts = (over: Partial<{ people: number; filled: number; externalIds: number; employeeIds: number }>) => async () => ({
+      people: 10, filled: 10, externalIds: 0, employeeIds: 0, ...over,
     });
 
-    it("saves a skip, so a re-run asks nothing", async () => {
-      const first = await run(withEmployeeId(), {}, ["y", choice("Skip"), ""]);
-      expect(first.result["EH Payroll ID"]).toEqual({ skip: true });
-      const again = await run(withEmployeeId(), first.result, [""]);
+    it("never asks about an ID-like field: a clean run is one Enter, and the row is the default", async () => {
+      const { result, asked, out } = await run(withEmployeeId(), {}, [""]);
+      expect(asked).toEqual([ALL_GOOD]);
+      expect(tableRow(out, "EH External ID")).toMatch(/\[ok\] EH External ID\s+\(Connecteam User ID\)\s+default$/);
+      expect(result["EH External ID"]).toBeUndefined();
+    });
+
+    it("changing the row asks about another system first; no keeps the Connecteam User ID", async () => {
+      const { result, asked } = await run(withEmployeeId(), {}, [rowOf("EH External ID"), "", ""]);
+      expect(asked[1]).toMatch(OTHER_SYSTEM);
+      expect(asked).toHaveLength(3);
+      expect(result["EH External ID"]).toEqual({ skip: true });
+      const again = await run(withEmployeeId(), result, [""]);
       expect(again.asked).toEqual([ALL_GOOD]);
+    });
+
+    it("yes lists the fields; one mostly holding EH External IDs is accepted, with the counts shown", async () => {
+      const checked: number[] = [];
+      const { result, out } = await run(withEmployeeId(), {}, [rowOf("EH External ID"), "y", choice('Use "Employee ID"'), ""], {
+        checkIdField: async (id) => {
+          checked.push(id);
+          return { people: 12, filled: 10, externalIds: 9, employeeIds: 0 };
+        },
+      });
+      expect(out).toMatch(/^EH External ID \(optional\): which Connecteam field holds the EH External ID that system set\?/m);
+      expect(out).toContain("Skip: use their Connecteam User ID");
+      expect(checked).toEqual([42920893]);
+      expect(out).toContain("[ok] 10 of 12 Connecteam users have a value: 9 match an EH External ID, 0 an EH Employee ID, 1 neither.");
+      expect(result["EH External ID"]).toEqual({ id: 42920893 });
+      expect(tableRow(out, "EH External ID")).toMatch(/"Employee ID"\s+changed$/);
+    });
+
+    it("one mostly holding EH Employee IDs isn't accepted, and can be kept as the hint", async () => {
+      const kept = await run(withEmployeeId(), {}, [rowOf("EH External ID"), "y", choice('Use "Employee ID"'), "y", ""], {
+        checkIdField: counts({ employeeIds: 8 }),
+      });
+      expect(kept.out).toContain("[x] 10 of 10 Connecteam users have a value: 0 match an EH External ID, 8 an EH Employee ID, 2 neither.");
+      expect(kept.out).toContain('"Employee ID" holds EH Employee IDs, not EH External IDs, so it can\'t be the EH External ID');
+      expect(kept.asked.at(-2)).toBe(HINT);
+      expect(kept.result["EH External ID"]).toEqual({ skip: true, hint: 42920893 });
+      expect(tableRow(kept.out, "EH External ID")).toMatch(/\(Connecteam User ID\)\s+changed$/);
+
+      const declined = await run(withEmployeeId(), {}, [rowOf("EH External ID"), "y", choice('Use "Employee ID"'), "n", ""], {
+        checkIdField: counts({ employeeIds: 8 }),
+      });
+      expect(declined.result["EH External ID"]).toEqual({ skip: true });
+    });
+
+    it("a mix, or nothing filled, warns with the counts and asks again", async () => {
+      const { result, out, asked } = await run(
+        withEmployeeId(),
+        {},
+        [rowOf("EH External ID"), "y", choice('Use "Employee ID"'), choice("Skip"), ""],
+        { checkIdField: counts({ externalIds: 4, employeeIds: 4 }) },
+      );
+      expect(out).toContain("[!] 10 of 10 Connecteam users have a value: 4 match an EH External ID, 4 an EH Employee ID, 2 neither.");
+      expect(asked.filter((q) => q.startsWith("Pick ") && q.includes("EH External ID"))).toHaveLength(2);
+      expect(result["EH External ID"]).toEqual({ skip: true });
+
+      const empty = await run(withEmployeeId(), {}, [rowOf("EH External ID"), "y", choice('Use "Employee ID"'), choice("Skip"), ""], {
+        checkIdField: counts({ filled: 0 }),
+      });
+      expect(empty.out).toContain("[!] None of the 10 Connecteam users has a value in it yet.");
+    });
+
+    it("a field it can't check is accepted, saying so", async () => {
+      const { result, out } = await run(withEmployeeId(), {}, [rowOf("EH External ID"), "y", choice('Use "Employee ID"'), ""], {
+        checkIdField: async () => ({ unavailable: "the Employment Hero API key isn't set yet" }),
+      });
+      expect(out).toContain(`Couldn't check "Employee ID" against Employment Hero: the Employment Hero API key isn't set yet.`);
+      expect(result["EH External ID"]).toEqual({ id: 42920893 });
+    });
+
+    it("no keeps a hint saved earlier", async () => {
+      const { result } = await run(withEmployeeId(), { "EH External ID": { skip: true, hint: 42920893 } }, [rowOf("EH External ID"), "n", ""]);
+      expect(result["EH External ID"]).toEqual({ skip: true, hint: 42920893 });
+    });
+
+    it("a picked field that was deleted is fixed through the same question", async () => {
+      const { result, asked } = await run(demo(), { "EH External ID": { id: 1234 } }, ["y", "n", ""]);
+      expect(asked[0]).toBe(fixPrompt(1));
+      expect(asked[1]).toMatch(OTHER_SYSTEM);
+      expect(result["EH External ID"]).toEqual({ skip: true });
     });
   });
 

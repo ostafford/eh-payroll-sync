@@ -964,11 +964,15 @@ normal throughout.
 
 ### Payroll IDs from a Connecteam field
 
-When the client has copied each existing employee's EH Payroll ID into a
-Connecteam text field (ADR-0011), the field does the matching and no Link list
-is needed for those people:
+When another system already set each existing employee's EH External ID and
+the client has copied them into a Connecteam text field (ADR-0011), the field
+does the matching and no Link list is needed for those people:
 
-1. Pick the field: `npm run field-check`, choose it as the Payroll ID, then
+1. Pick the field: `npm run field-check`, change the **EH External ID** row,
+   answer `y` to "Does another system … already set the EH External ID", and
+   pick it. The check compares its values with EH (counts only) and accepts it
+   only when most are EH External IDs. One holding mostly EH Employee IDs is
+   refused, and can be kept as the EH Employee ID hint instead (#228). Then
    `npm run discover -- --client self`. On a deployment with a tuned map,
    discover writes `clients/self/field-map.draft.json` beside it: copy its
    `identity` block into `clients/self/field-map.json`, then

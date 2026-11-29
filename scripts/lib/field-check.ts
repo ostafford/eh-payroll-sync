@@ -9,7 +9,7 @@
  * mean reading employees' answers). The wizard reminds the human instead.
  */
 import { AWARD_FIELD_NAME, findAwardField } from "./award-field.js";
-import { compatibleType, optionsOf, resolveField, type FieldPicks, type OptionMap } from "./field-resolve.js";
+import { compatibleType, hintOf, optionsOf, resolveField, type FieldPicks, type OptionMap } from "./field-resolve.js";
 import { FIELD_SPEC, requiredForSync, type FieldSpec, type Group } from "./field-spec.js";
 import { palette, wrap } from "./terminal-text.js";
 
@@ -26,8 +26,12 @@ export type CheckResult =
   | { status: "ambiguous"; candidates: Array<{ id: number; name: string }> }
   /** The field picked earlier no longer exists. */
   | { status: "stalePick"; id: number }
-  /** An ID-like field might hold the EH Payroll ID: only the human can say (ADR-0011). */
-  | { status: "toAsk"; candidates: Array<{ id: number; name: string }> }
+  /**
+   * The EH External ID row with no field picked: their Connecteam User ID,
+   * the default (#228). `hint`: a field kept only as the EH Employee ID hint,
+   * with no name once deleted.
+   */
+  | { status: "userId"; hint?: { id: number; name?: string } }
   /** The human chose not to use it (never a required field). */
   | { status: "skipped" }
   /** Picked as "create": create-fields makes it (blocking until it exists, if required). */
@@ -53,9 +57,6 @@ export interface CheckRow {
   /** Why a number field won't do (FieldSpec ct.numberNote). */
   numberNote?: string;
 }
-
-/** A text field that might hold the EH Payroll IDs, though not named "Payroll ID". */
-const LOOKS_LIKE_ID = /\bid\b|payroll|employee\s*(no|number|#)/i;
 
 /** As docs/connecteam-field-checklist.md's key: only the award field is "admin". */
 const levelOf = (spec: FieldSpec): Level =>
@@ -114,9 +115,12 @@ export function checkFields(raw: any[], picks: FieldPicks = {}): CheckRow[] {
     const resolved = resolveField(spec, defs, picks);
     const f = resolved.status === "matched" ? raw.find((x) => x?.id === resolved.field.id) : undefined;
     const level = levelOf(spec);
-    const ids = spec.target.kind === "payrollId" && !picks[spec.name] ? idLike(defs) : [];
+    const hint = spec.target.kind === "payrollId" ? hintOf(picks[spec.name]) : undefined;
+    const hintName = defs.find((d) => d.id === hint)?.name;
     const result: CheckResult =
-      resolved.status === "ambiguous"
+      spec.target.kind === "payrollId" && (resolved.status === "none" || resolved.status === "skipped")
+        ? { status: "userId", ...(hint === undefined ? {} : { hint: { id: hint, ...(hintName === undefined ? {} : { name: hintName }) } }) }
+        : resolved.status === "ambiguous"
         ? { status: "ambiguous", candidates: resolved.candidates.map(({ id, name }) => ({ id, name })) }
         : resolved.status === "stalePick"
           ? { status: "stalePick", id: resolved.id }
@@ -126,9 +130,7 @@ export function checkFields(raw: any[], picks: FieldPicks = {}): CheckRow[] {
               ? { status: "found" }
               : resolved.status === "none" && picks[spec.name] && "create" in picks[spec.name]!
                 ? { status: "toCreate" }
-                : resolved.status === "none" && ids.length
-                  ? { status: "toAsk", candidates: ids }
-                  : checkOne(spec, f, optionsOf(picks[spec.name]));
+                : checkOne(spec, f, optionsOf(picks[spec.name]));
     return {
       group: spec.group,
       name: spec.name,
@@ -137,7 +139,7 @@ export function checkFields(raw: any[], picks: FieldPicks = {}): CheckRow[] {
       ...(resolved.status === "matched" && resolved.picked ? { picked: true } : {}),
       result,
       // An unmapped option on a required field gets every employee who picks it a Correction (#112).
-      // A Payroll ID field that can't be read re-keys everyone to their user id.
+      // An External ID field that can't be read re-keys everyone to their user id.
       blocking:
         (level === "required" && ["missing", "wrongType", "ambiguous", "stalePick", "options", "toCreate"].includes(result.status)) ||
         (spec.target.kind === "payrollId" && ["wrongType", "stalePick"].includes(result.status)),
@@ -169,13 +171,13 @@ export function checkFields(raw: any[], picks: FieldPicks = {}): CheckRow[] {
   return rows;
 }
 
-function idLike(defs: Array<{ id: number; name: string; type: string }>): Array<{ id: number; name: string }> {
-  return defs.filter((d) => d.type === "str" && LOOKS_LIKE_ID.test(d.name)).map(({ id, name }) => ({ id, name }));
-}
+/** The EH External ID row on their Connecteam User ID, with any hint field still there: nothing to look at. */
+const isOk = (r: CheckRow): boolean =>
+  r.result.status === "found" || (r.result.status === "userId" && (r.result.hint === undefined || r.result.hint.name !== undefined));
 
 /** "blocking" counts what still needs deciding; a required field waiting on create-fields is in "toCreate". */
 export function summarise(rows: CheckRow[]): { ok: number; blocking: number; warnings: number; skipped: number; toCreate: number } {
-  const ok = rows.filter((r) => r.result.status === "found").length;
+  const ok = rows.filter(isOk).length;
   const skipped = rows.filter(notUsed).length;
   const toCreate = rows.filter((r) => r.result.status === "toCreate").length;
   const blocking = rows.filter((r) => r.blocking && r.result.status !== "toCreate").length;
@@ -247,10 +249,10 @@ function explain(r: CheckRow): { why: string; fix: string } {
         why: `More than one of your fields could be it (${res.candidates.map((c) => `"${c.name}"`).join(", ")}), so the sync won't guess.`,
         fix: "Pick which one in this check (npm run field-check, in a terminal).",
       };
-    case "toAsk":
+    case "userId":
       return {
-        why: `${res.candidates.map((c) => `"${c.name}"`).join(", ")} may hold each employee's EH Payroll ID; the sync won't use one unless you say so.`,
-        fix: "Pick it, or skip to keep using the Connecteam user ID (npm run field-check, in a terminal).",
+        why: "The field kept as the EH Employee ID hint was deleted, so the link stage has no hint to suggest links from.",
+        fix: "Change this row to pick it again, or leave it: the sync still uses their Connecteam User ID (npm run field-check, in a terminal).",
       };
     case "stalePick":
       return {
@@ -290,7 +292,7 @@ export function renderFieldCheck(rows: CheckRow[], opts: RenderOptions): string 
   const fit = (s: string, w: number) => (s.length > w ? `${s.slice(0, w - 1)}…` : s.padEnd(w));
 
   const markOf = (r: CheckRow): string =>
-    r.result.status === "found"
+    isOk(r)
       ? p.mark.ok
       : notUsed(r)
         ? p.mark.none
@@ -307,14 +309,14 @@ export function renderFieldCheck(rows: CheckRow[], opts: RenderOptions): string 
     if (res.status === "toCreate") return dim(fit("(new field to create)", CT_W));
     if (res.status === "ambiguous") return dim(fit(`(${res.candidates.length} fields match)`, CT_W));
     if (res.status === "stalePick") return dim(fit("(deleted)", CT_W));
-    if (res.status === "toAsk") return dim(fit("(not decided)", CT_W));
+    if (res.status === "userId") return ct(fit("(Connecteam User ID)", CT_W));
     if (r.field) return ct(fit(`"${r.field.name}"`, CT_W));
     return dim(fit("(none found)", CT_W));
   };
 
   const statusOf = (r: CheckRow): string => {
     const res = r.result;
-    if (opts.changed?.has(r.name) && ["found", "skipped", "toCreate"].includes(res.status)) return p.change("changed");
+    if (opts.changed?.has(r.name) && (["found", "skipped", "toCreate"].includes(res.status) || isOk(r))) return p.change("changed");
     switch (res.status) {
       case "found":
         return r.profile ? "profile name" : r.picked ? "confirmed" : "matched by name";
@@ -336,8 +338,9 @@ export function renderFieldCheck(rows: CheckRow[], opts: RenderOptions): string 
         return (r.blocking ? p.bad : p.change)("more than one match");
       case "stalePick":
         return (r.blocking ? p.bad : p.change)("picked field deleted");
-      case "toAsk":
-        return p.change("to decide");
+      case "userId":
+        if (!res.hint) return "default";
+        return res.hint.name === undefined ? p.change("hint field deleted") : `default; hint "${res.hint.name}"`;
       case "userEditable":
         return p.change("editable by employees");
       case "taxGuess":
@@ -360,7 +363,7 @@ export function renderFieldCheck(rows: CheckRow[], opts: RenderOptions): string 
     const num = opts.numbered && r.group !== "Award" ? `${String(++n).padStart(4)}) ` : " ".repeat(numW);
     const mark = `${markOf(r)}${" ".repeat(Math.max(1, markW - p.markWidth))}`;
     lines.push(`${num}${mark}${eh(r.name.padEnd(EH_W))} ${yours(r)} ${statusOf(r)}`);
-    if (opts.explain !== false && r.result.status !== "found" && !notUsed(r) && r.result.status !== "toCreate") {
+    if (opts.explain !== false && !isOk(r) && !notUsed(r) && r.result.status !== "toCreate") {
       const { why, fix } = explain(r);
       lines.push(...wrap(`        Why: ${why}`, WIDTH, " ", "        "), ...wrap(`        Fix: ${fix}`, WIDTH, " ", "        "));
     }

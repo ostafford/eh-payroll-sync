@@ -5,7 +5,7 @@
  */
 import type { PayrollIdSource } from "../../src/mapping/schema.js";
 import type { CustomFieldDefinition } from "./connecteam-custom-fields.js";
-import { optionsOf, payrollIdFrom, resolveField, syncedOptions, type FieldPicks } from "./field-resolve.js";
+import { hintOf, optionsOf, payrollIdFrom, resolveField, syncedOptions, type FieldPicks } from "./field-resolve.js";
 import { FIELD_SPEC, type FieldSpec } from "./field-spec.js";
 
 /** Read by the sync but not sent to EH (Direct manager): resolved like any spec field. */
@@ -39,7 +39,7 @@ export interface DraftResult {
     client: string;
     connecteam: { onboardingPackId: number };
     employmentHero: { businessId: string; payScheduleId: string; locationId: string };
-    identity: { externalIdFrom: PayrollIdSource; emailFallbackFrom: string };
+    identity: { externalIdFrom: PayrollIdSource; emailFallbackFrom: string; ehEmployeeIdHint?: Exclude<PayrollIdSource, "userId"> };
     fields: Array<{ eh: string; from: Record<string, unknown>; transform: string; [k: string]: unknown }>;
     rules: {
       taxDeclaration: Record<string, { customFieldId: number; options?: Record<string, string> }>;
@@ -111,7 +111,16 @@ export function buildFieldMapDraft(input: DraftInput): DraftResult {
     const pick = input.picks?.[spec.name];
     return pick && "id" in pick && pick.exclude?.length && idOf(spec) === pick.id ? [{ customFieldId: pick.id, values: pick.exclude }] : [];
   });
-  const used = new Set([...mapped.flatMap((r) => (typeof r.from.customFieldId === "number" ? [r.from.customFieldId] : [])), ...ruleConsumed, ...specNotSynced, ...(payrollIdField === undefined ? [] : [payrollIdField])]);
+  // The EH Employee ID hint kept at the field check (#228), if that field still exists.
+  const hintPick = hintOf(input.picks?.[FIELD_SPEC.find((s) => s.target.kind === "payrollId")!.name]);
+  const hintField = hintPick !== undefined && defs.some((d) => d.id === hintPick) ? hintPick : undefined;
+  const used = new Set([
+    ...mapped.flatMap((r) => (typeof r.from.customFieldId === "number" ? [r.from.customFieldId] : [])),
+    ...ruleConsumed,
+    ...specNotSynced,
+    ...(payrollIdField === undefined ? [] : [payrollIdField]),
+    ...(hintField === undefined ? [] : [hintField]),
+  ]);
 
   const draft: DraftResult["draft"] = {
     client: input.client,
@@ -121,7 +130,11 @@ export function buildFieldMapDraft(input: DraftInput): DraftResult {
       payScheduleId: input.payScheduleId || "TODO",
       locationId: input.locationId || "TODO",
     },
-    identity: { externalIdFrom: payrollIdFrom(fields, payrollIdField), emailFallbackFrom: "email" },
+    identity: {
+      externalIdFrom: payrollIdFrom(fields, payrollIdField),
+      emailFallbackFrom: "email",
+      ...(hintField === undefined ? {} : { ehEmployeeIdHint: payrollIdFrom(fields, hintField) as Exclude<PayrollIdSource, "userId"> }),
+    },
     fields: [
       { eh: "emailAddress", from: { userField: "email" }, transform: "lowerTrim" },
       { eh: "mobilePhone", from: { userField: "phoneNumber" }, transform: "phoneAu" },

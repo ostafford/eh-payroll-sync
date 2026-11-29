@@ -33,4 +33,17 @@ describe("loadFieldPicks", () => {
     expect(() => loadFieldPicks(file({ Gender: { id: 1, exclude: ["Other"] } }))).toThrow(/"Gender" can't leave employees out/);
     expect(() => loadFieldPicks(file({ "Employee Status": { id: 1, exclude: "PBV" } }))).toThrow(/exclude must be a list/);
   });
+
+  it("reads a pick saved under the row's old name, EH Payroll ID, as EH External ID (#228)", () => {
+    expect(loadFieldPicks(file({ "EH Payroll ID": { id: 70 }, TFN: { id: 9 } }))).toEqual({ "EH External ID": { id: 70 }, TFN: { id: 9 } });
+    // Both present: the new name wins.
+    expect(loadFieldPicks(file({ "EH Payroll ID": { id: 70 }, "EH External ID": { skip: true } }))).toEqual({ "EH External ID": { skip: true } });
+  });
+
+  it("accepts an EH Employee ID hint only on the EH External ID row's skip (#228)", () => {
+    const ok = { "EH External ID": { skip: true, hint: 42920893 } };
+    expect(loadFieldPicks(file(ok))).toEqual(ok);
+    expect(() => loadFieldPicks(file({ Suburb: { skip: true, hint: 5 } }))).toThrow(/only "EH External ID" can keep an EH Employee ID hint/);
+    expect(() => loadFieldPicks(file({ "EH External ID": { skip: true, hint: "Employee ID" } }))).toThrow(/hint must be a Connecteam field id/);
+  });
 });

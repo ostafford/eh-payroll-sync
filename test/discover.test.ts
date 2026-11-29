@@ -39,11 +39,11 @@ describe("buildFieldMapDraft", () => {
     def(43566281, "Super member number"),
   ].map(({ id, name, type }) => ({ customFieldId: id, name, type }));
 
-  describe("EH Payroll ID (#167, ADR-0011)", () => {
+  describe("EH External ID (#167, ADR-0011)", () => {
     const fields = [{ customFieldId: 910034, name: "Employee ID", type: "str" }];
 
     it("reads the Payroll ID from the picked field, and lists it as used", () => {
-      const { draft, notSynced, unmapped } = buildFieldMapDraft({ ...base, fields, picks: { "EH Payroll ID": { id: 910034 } } });
+      const { draft, notSynced, unmapped } = buildFieldMapDraft({ ...base, fields, picks: { "EH External ID": { id: 910034 } } });
       expect(draft.identity).toEqual({ externalIdFrom: { customFieldId: 910034, name: "Employee ID" }, emailFallbackFrom: "email" });
       expect(notSynced).toEqual([]);
       expect(unmapped).toEqual([]);
@@ -55,8 +55,20 @@ describe("buildFieldMapDraft", () => {
       expect(buildFieldMapDraft({ ...base, fields: named, picks: {} }).draft.identity.externalIdFrom).toBe("userId");
     });
 
+    it("names the EH Employee ID hint kept at the field check, and lists its field as used (#228)", () => {
+      const { draft, unmapped } = buildFieldMapDraft({ ...base, fields, picks: { "EH External ID": { skip: true, hint: 910034 } } });
+      expect(draft.identity).toEqual({
+        externalIdFrom: "userId",
+        emailFallbackFrom: "email",
+        ehEmployeeIdHint: { customFieldId: 910034, name: "Employee ID" },
+      });
+      expect(unmapped).toEqual([]);
+      // Its field since deleted: no hint.
+      expect(buildFieldMapDraft({ ...base, fields: [], picks: { "EH External ID": { skip: true, hint: 910034 } } }).draft.identity).not.toHaveProperty("ehEmployeeIdHint");
+    });
+
     it("keeps the Connecteam user id when it's skipped or not picked", () => {
-      for (const picks of [{ "EH Payroll ID": { skip: true as const } }, {}]) {
+      for (const picks of [{ "EH External ID": { skip: true as const } }, {}]) {
         expect(buildFieldMapDraft({ ...base, fields, picks }).draft.identity.externalIdFrom).toBe("userId");
       }
     });

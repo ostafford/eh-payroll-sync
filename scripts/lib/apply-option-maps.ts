@@ -6,12 +6,12 @@
  *
  * Only `map` (fields) and `options` (tax declaration) of an entry already
  * reading the picked field change, plus that field's entry in `rules.exclude`
- * and, from the EH Payroll ID pick, `identity.externalIdFrom` with the
- * field's current name (#167);
+ * and, from the EH External ID pick, `identity.externalIdFrom` with the
+ * field's current name (#167) and any EH Employee ID hint it keeps (#228);
  * everything else in the map is left alone.
  */
 import type { CustomFieldDefinition } from "./connecteam-custom-fields.js";
-import { optionsOf, payrollIdFrom, syncedOptions, type FieldPicks } from "./field-resolve.js";
+import { hintOf, optionsOf, payrollIdFrom, syncedOptions, type FieldPicks } from "./field-resolve.js";
 import { FIELD_SPEC } from "./field-spec.js";
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -48,6 +48,16 @@ export function applyOptionMaps<T>(
       if (!same(map.identity?.externalIdFrom ?? "userId", want)) {
         map.identity = { ...map.identity, externalIdFrom: want };
         mark(spec.name);
+      }
+      // The EH Employee ID hint kept at the field check (#228). Only ever set
+      // here: one written into the map by hand (RUNBOOK) isn't removed.
+      const hint = hintOf(pick);
+      if (hint !== undefined) {
+        const wantHint = payrollIdFrom(fields, hint);
+        if (!same(map.identity?.ehEmployeeIdHint, wantHint)) {
+          map.identity = { ...map.identity, ehEmployeeIdHint: wantHint };
+          mark(spec.name);
+        }
       }
       continue;
     }

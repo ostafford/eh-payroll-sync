@@ -118,6 +118,12 @@ export interface PreflightRow {
   newHire: boolean;
   /** For `link-blocked`: which of the link step's refusals it hits. */
   blockedBy?: LinkBlock;
+  /**
+   * For `on-link-list`: what the link writes to EH (#228). "none": the EH
+   * employee already holds their External ID, so nothing; "blank": it has
+   * none, so theirs is written; "replace": the admin chose to replace it.
+   */
+  externalIdWrite?: "none" | "blank" | "replace";
   /** Their details don't map yet, and the sync checks them before this write: it asks them to finish first. */
   waitsForDetails: boolean;
 }
@@ -201,6 +207,20 @@ export function linkBlockOf(args: {
   return replacing.keysAgree ? null : "replace-unconfirmed";
 }
 
+/**
+ * What a link that isn't blocked writes to the EH employee `target`, as the
+ * sync's link step decides it (consumer.ts `linkOnApproval`): nothing when it
+ * already holds `payrollId` (as EH's lookup compares it, or as written),
+ * theirs when it holds none, else the replace the admin chose.
+ */
+function externalIdWriteOf(eh: readonly PreflightEhEmployee[], target: string, payrollId: string): "none" | "blank" | "replace" {
+  const record = eh.find((e) => String(e.id) === target);
+  if (record && externalIdOf(record) === payrollIdKey(payrollId)) return "none";
+  const theirs = typeof record?.externalId === "string" ? record.externalId.trim() : "";
+  if (theirs === payrollId) return "none";
+  return theirs === "" ? "blank" : "replace";
+}
+
 /** One person on their way through {@link classifyAll}. */
 interface PersonContext {
   p: PreflightPerson;
@@ -265,7 +285,7 @@ export function classifyAll(
       const blockedBy = linkBlock(p, linkTo, p.payrollId.trim());
       decided = blockedBy
         ? { ...base, outcome: "link-blocked", eh: byId(linkTo, eh), blockedBy }
-        : { ...base, outcome: "on-link-list", eh: byId(linkTo, eh) };
+        : { ...base, outcome: "on-link-list", eh: byId(linkTo, eh), externalIdWrite: externalIdWriteOf(eh, linkTo, p.payrollId.trim()) };
     }
     // With no database (before the first deploy) nothing is decided here: an
     // empty database is what the sync would start from too.
@@ -328,7 +348,7 @@ const GROUPS = {
   "link-blocked": {
     mark: "⛔",
     title: "Link will be blocked",
-    action: "Approval tries to link them, but the link step refuses (reason in brackets) and posts a Can't-link alert. Fix the Link list or the EH External ID first.",
+    action: "Approval tries to link them, but the link step refuses (reason in brackets), writes nothing, and posts a Can't-link alert. To fix: re-run the link stage, and replace the EH External ID or pick a different EH employee.",
     attention: true,
   },
   "found-no-agreement": {
@@ -367,10 +387,16 @@ const GROUPS = {
     action: "Nobody in EH matches, or the Link list says they're a new hire. Approval creates them.",
     attention: false,
   },
+  "on-link-list-no-write": {
+    mark: "✅",
+    title: "On the Link list: links, no EH write",
+    action: "The EH employee confirmed in the link stage already holds their EH External ID. Approval links them and writes nothing to EH.",
+    attention: false,
+  },
   "on-link-list": {
     mark: "✅",
-    title: "On the Link list: will be linked",
-    action: "Approval links them to the EH employee confirmed in the link stage, writing only the Payroll ID.",
+    title: "On the Link list: links, writes External ID",
+    action: "Approval links them to the EH employee confirmed in the link stage, writing only their EH External ID (EH has none, or you chose to replace it).",
     attention: false,
   },
   found: {
@@ -397,6 +423,7 @@ type GroupId = keyof typeof GROUPS;
 
 function groupOf(row: PreflightRow): GroupId {
   if (row.hits.length > 0 && (row.outcome === "no-id" || row.outcome === "not-found")) return `${row.outcome}-held`;
+  if (row.outcome === "on-link-list" && row.externalIdWrite === "none") return "on-link-list-no-write";
   return row.outcome;
 }
 
@@ -433,6 +460,7 @@ function rowText(r: PreflightRow): string {
   const targets = r.hits.length > 0 ? r.hits.map((h) => ehText(h, "hit")) : r.eh.map((m) => ehText(m, compared ? "compared" : "none"));
   const notes = [
     ...(r.blockedBy ? [BLOCK_LABEL[r.blockedBy]] : []),
+    ...(r.externalIdWrite === "replace" ? ["replaces EH's External ID"] : []),
     ...(r.newHire ? ["Link list: new hire"] : []),
     ...(r.waitsForDetails ? ["details incomplete"] : []),
   ];

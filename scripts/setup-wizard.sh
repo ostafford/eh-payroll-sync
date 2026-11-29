@@ -88,6 +88,14 @@ confirm() {
   [[ "$reply" =~ ^[Yy] ]]
 }
 
+# confirm_yes "question": carries on only on a typed "yes", not a bare Enter or y (#228).
+confirm_yes() {
+  local reply=""
+  printf '  %s? %s [type yes to carry on] ' "$YELLOW" "$1"
+  read -r reply || true
+  [[ "$(printf '%s' "$reply" | tr '[:upper:]' '[:lower:]')" == "yes" ]]
+}
+
 # _existing KEY: current value of KEY in ENV_FILE, if any.
 _existing() {
   [[ -f "$ENV_FILE" ]] || return 1
@@ -419,13 +427,18 @@ grep -q '"name": "eh-payroll-sync"' package.json 2>/dev/null \
 # Exit 2 means someone needs a look; 1 means the check itself failed.
 # preflight_check ["question"] ["hint"]: the yes that carries on, and a line
 # shown when someone needs a look (the link stage points at the Link list).
+# A "Link will be blocked" row (#228) needs a typed yes: that approval writes
+# nothing and alerts. The deploy still isn't refused.
 preflight_check() {
-  local rc question="${1:-Carry on with the setup?}" hint="${2:-}"
+  local rc blocked list question="${1:-Carry on with the setup?}" hint="${2:-}"
+  list=$(mktemp)
   while :; do
     # Inside an `if`, so `set -e` doesn't stop the wizard on exit 2. Progress
-    # (stderr) goes straight to the terminal, as it rewrites one line.
-    if npm run --silent preflight | sed 's/^./  &/'; then rc=0; else rc=${PIPESTATUS[0]}; fi
+    # (stderr) goes straight to the terminal, as it rewrites one line. The
+    # list is kept too, to count the blocked links.
+    if npm run --silent preflight | tee "$list" | sed 's/^./  &/'; then rc=0; else rc=${PIPESTATUS[0]}; fi
     printf '\n'
+    blocked=$(sed -n 's/^⛔ Link will be blocked (\([0-9][0-9]*\))$/\1/p' "$list" | tail -n1)
     if [[ $rc -eq 1 ]]; then
       warn "The check couldn't run (the message above says why). Nothing was changed."
       note "Run it again later with: npm run preflight"
@@ -434,9 +447,15 @@ preflight_check() {
       note "You can carry on and fix them in Connecteam later; run 'npm run preflight' to check again."
       [[ -z "$hint" ]] || note "$hint"
     fi
-    confirm "$question" && return 0
+    if [[ -n "$blocked" ]]; then
+      warn "$blocked link$([[ $blocked == 1 ]] || printf s) will be blocked: approval writes nothing for them and posts a Can't-link alert."
+      note "To fix: re-run the link stage (./scripts/setup-wizard.sh --stage link), and replace the EH External ID or pick a different EH employee."
+      confirm_yes "$question" && { rm -f "$list"; return 0; }
+    else
+      confirm "$question" && { rm -f "$list"; return 0; }
+    fi
     confirm "Fix them in Connecteam now, then check again?" \
-      || { fail "Stopped here. Fix them in Connecteam, then run the wizard again."; exit 1; }
+      || { rm -f "$list"; fail "Stopped here. Fix them in Connecteam, then run the wizard again."; exit 1; }
     printf '\n'
   done
 }

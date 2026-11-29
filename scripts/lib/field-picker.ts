@@ -2,11 +2,12 @@
  * The wizard's field picker (issue #112): for each field the sync needs, what
  * the human can choose from, and how a choice is saved to field-picks.json.
  */
-import { compatibleType, resolveField, type FieldDef, type FieldPick, type FieldPicks, type OptionMap } from "./field-resolve.js";
+import { compatibleType, hintOf, resolveField, type FieldDef, type FieldPick, type FieldPicks, type OptionMap } from "./field-resolve.js";
 import { checkFields, liveOptions, renderFieldCheck, taxGuess, typeName, type CheckRow } from "./field-check.js";
 import { FIELD_SPEC, requiredForSync, type FieldSpec } from "./field-spec.js";
 import { palette, type Palette } from "./terminal-text.js";
 import { answerLine } from "../../src/sync/messages.js";
+import { idFieldCountsText, idFieldVerdict, type IdFieldCounts } from "./id-field-check.js";
 
 export type Choice = { kind: "use"; field: FieldDef } | { kind: "profile" } | { kind: "create" } | { kind: "skip" };
 
@@ -40,12 +41,19 @@ export interface PickerIo {
   print(...lines: string[]): void;
   /** Colour the output (a terminal only): Employment Hero purple, Connecteam cyan, changes yellow. */
   color?: boolean;
+  /**
+   * The data check on a field picked as the EH External ID (#228): counts of
+   * what its values match in EH, or why it couldn't be read (a rehearsal, no
+   * EH business ID yet, an API error).
+   */
+  checkIdField?: (fieldId: number) => Promise<IdFieldCounts | { unavailable: string }>;
 }
 
 /** Not a problem to fix: found, decided (skipped / to be created), or optional and absent. */
 const settledRow = (r: CheckRow) =>
   r.group === "Award" ||
   ["found", "skipped", "toCreate"].includes(r.result.status) ||
+  (r.result.status === "userId" && (r.result.hint === undefined || r.result.hint.name !== undefined)) ||
   (r.level === "optional" && r.result.status === "missing");
 
 /**
@@ -124,18 +132,77 @@ export async function reviewFields(raw: any[], picks: FieldPicks, io: PickerIo):
     }
   };
 
+  /**
+   * The EH External ID row (#228, decisions 1, 2 and 6 of #219). Their
+   * Connecteam User ID unless another system already set the External IDs;
+   * a field picked then is checked against EH's data. One that mostly holds
+   * EH Employee IDs isn't taken: it can be kept only as the hint.
+   */
+  const decideExternalId = async (spec: FieldSpec, current?: FieldDef): Promise<void> => {
+    const keep = (pick: FieldPick) => {
+      out = { ...out, [spec.name]: pick };
+      changed.add(spec.name);
+    };
+    // As decide(): a field in use for another of the sync's fields moves here.
+    const accept = (field: FieldDef) => {
+      const from = usedBy(spec).get(field.id);
+      if (from) {
+        out = Object.fromEntries(Object.entries(out).filter(([name]) => name !== from.name));
+        changed.delete(from.name);
+        io.print(`  ${p.ct(`"${field.name}"`)} is now used for ${p.eh(spec.name)}; ${p.eh(from.name)} needs another field.`);
+      }
+      keep({ id: field.id });
+    };
+    const hint = hintOf(out[spec.name]);
+    const userId = (): FieldPick => (hint === undefined ? { skip: true } : { skip: true, hint });
+    io.print(
+      "",
+      `${p.eh(spec.name)} (optional): the ID the sync looks each person up by in Employment Hero.`,
+      "  By default it's their Connecteam User ID, which needs nothing copied into Connecteam.",
+    );
+    const other = await io.ask(
+      "Does another system (an old payroll, an HR system) already set the EH External ID for your employees?" +
+        " It's not the EH Employee ID, which EH shows right next to it. [y/N] ",
+    );
+    if (other.trim().toLowerCase() !== "y") return keep(userId());
+    for (;;) {
+      const choice = await askOne(spec, "which Connecteam field holds the EH External ID that system set?", fields, usedBy(spec), io, current);
+      if (choice.kind !== "use") return keep(userId());
+      const counts = io.checkIdField ? await io.checkIdField(choice.field.id) : { unavailable: "nothing to check it against here" };
+      if ("unavailable" in counts) {
+        io.print(`  ${p.change(`Couldn't check "${choice.field.name}" against Employment Hero:`)} ${counts.unavailable}.`, "  Run npm run field-check again once it can, before going live.");
+        return accept(choice.field);
+      }
+      const text = idFieldCountsText(counts);
+      const verdict = idFieldVerdict(counts);
+      if (verdict === "externalIds") {
+        io.print(`  ${p.mark.ok} ${text}`);
+        return accept(choice.field);
+      }
+      if (verdict === "employeeIds") {
+        io.print(
+          `  ${p.mark.bad} ${text}`,
+          `  ${p.ct(`"${choice.field.name}"`)} holds EH Employee IDs, not EH External IDs, so it can't be the EH External ID:`,
+          "  the sync would look everyone up by the wrong ID. It keeps using their Connecteam User ID.",
+        );
+        const asHint = await io.ask("Use it only to suggest links in the link stage? It never becomes the EH External ID. [y/N] ");
+        return keep(asHint.trim().toLowerCase() === "y" ? { skip: true, hint: choice.field.id } : { skip: true });
+      }
+      io.print(
+        `  ${p.mark.warn} ${text}`,
+        `  That doesn't say "${choice.field.name}" holds the EH External IDs, so it isn't used. Pick another field, or skip to use their Connecteam User ID.`,
+      );
+      current = undefined;
+    }
+  };
+
   /** Fixes one row: options to map are asked about directly; anything else (or a change) picks a field first. */
   const fix = async (spec: FieldSpec, change: boolean): Promise<void> => {
     const r = resolveField(spec, fields, out);
     const row = checkFields(raw, out).find((x) => x.name === spec.name)!;
     if (!change && row.result.status === "options") return fixOptions(spec);
     if (!change && row.result.status === "taxGuess") return fixOptions(spec, row.result.guesses.map((g) => g.option));
-    if (!change && row.result.status === "toAsk") {
-      const { candidates } = row.result;
-      const named = candidates.map((c) => `"${c.name}"`).join(", ");
-      const first = fields.find((f) => f.id === candidates[0]?.id);
-      return decide(spec, `which Connecteam field holds the EH Payroll ID? ${named} may.`, first);
-    }
+    if (spec.target.kind === "payrollId") return decideExternalId(spec, r.status === "matched" ? r.field : undefined);
     const current = r.status === "matched" ? r.field : undefined;
     await decide(spec, current && change ? `matched "${current.name}"` : whyAsk(r, spec), current);
     await fixOptions(spec);
@@ -327,6 +394,6 @@ function choiceLabel(spec: FieldSpec, c: Choice, p: Palette): string {
     return `Use profile ${p.ct(`"${spec.profile.label}"`)} (Connecteam profile - may be a preferred name, not the legal one)`;
   }
   if (c.kind === "create") return `Create a new ${p.ct(`"${spec.name}"`)} field in Connecteam`;
-  if (spec.target.kind === "payrollId") return "Skip: keep using the Connecteam user ID";
+  if (spec.target.kind === "payrollId") return "Skip: use their Connecteam User ID";
   return "Skip: the sync won't use this field";
 }

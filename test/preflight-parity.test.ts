@@ -44,7 +44,10 @@ const MAPS: Record<"userId" | "field", FieldMap> = {
 
 /** What an approval does, in plain terms. */
 type Result =
+  /** Linked with no EH write: the EH employee already held their External ID (#228). */
   | "linked"
+  /** Linked by writing their External ID: EH had none, or the admin chose to replace it (#228). */
+  | "linked, writes External ID"
   | "held"
   | "created"
   | "updated"
@@ -210,6 +213,14 @@ const SCENARIOS: Scenario[] = [
     pack: [{}],
     eh: [samePerson(40213)],
     pendingLinks: [{ ctUserId: ME, ehEmployeeId: "40213" }],
+    expected: ["linked, writes External ID"],
+  },
+  {
+    name: "on the Link list, EH already holding their CT User ID: no EH write (#221, #228)",
+    map: "userId",
+    pack: [{}],
+    eh: [samePerson(40213, { externalId: String(ME) })],
+    pendingLinks: [{ ctUserId: ME, ehEmployeeId: "40213" }],
     expected: ["linked"],
   },
   {
@@ -218,7 +229,7 @@ const SCENARIOS: Scenario[] = [
     pack: [{ incomplete: true }],
     eh: [samePerson(40213)],
     pendingLinks: [{ ctUserId: ME, ehEmployeeId: "40213" }],
-    expected: ["linked"],
+    expected: ["linked, writes External ID"],
   },
   {
     name: "on the Link list, to a record already someone else's in the sync",
@@ -259,7 +270,7 @@ const SCENARIOS: Scenario[] = [
     pack: [{}],
     eh: [samePerson(40213, { externalId: "E9999" })],
     pendingLinks: [{ ctUserId: ME, ehEmployeeId: "40213", externalIdToReplace: "E9999" }],
-    expected: ["linked"],
+    expected: ["linked, writes External ID"],
   },
   {
     name: "on the Link list with Replace chosen, EH's External ID changed since (#226)",
@@ -477,7 +488,10 @@ function syncResult(out: SyncJobOutcome, writes: readonly string[], notices: rea
       return writes.length === 0 ? "correction" : `correction after ${writes.join(", ")}`;
     case "synced":
     case "follow_up":
-      if (out.reason === LINKED_DETAIL || out.reason === LINKED_REPLACED_DETAIL) return posted("🔗") && !writes.some((w) => w !== "setExternalId") ? "linked" : `linked: ${writes.join(", ")}`;
+      if (out.reason === LINKED_DETAIL || out.reason === LINKED_REPLACED_DETAIL) {
+        if (!posted("🔗") || writes.some((w) => w !== "setExternalId")) return `linked: ${writes.join(", ")}`;
+        return writes.length === 0 ? "linked" : "linked, writes External ID";
+      }
       if (writes.length === 1 && writes[0] !== "setExternalId") return writes[0] === "create" ? "created" : "updated";
       return `${out.status}: ${writes.join(", ")}`;
     default:
@@ -556,6 +570,7 @@ function preflightResult(r: PreflightRow): Result {
     case "in-eh-not-synced":
       return waitOr("updated");
     case "on-link-list":
+      return r.externalIdWrite === "none" ? "linked" : "linked, writes External ID";
     case "found":
       return "linked";
     case "link-blocked":
