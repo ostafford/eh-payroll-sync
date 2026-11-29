@@ -22,7 +22,10 @@
  *
  * Each pair's details are compared from the bulk lists already fetched
  * (#224): every Connecteam user's pack goes through the field map in memory
- * and is compared with EH's full record, with no per-person call. TFN and
+ * and is compared with EH's full record. The one per-person call is EH's
+ * super fund list, read only for someone the bulk list shows no fund for,
+ * as it leaves out a fund with no USI (#236); one that can't be read leaves
+ * that person's Super fund out of the comparison. TFN and
  * date of birth are read in memory only for that comparison: they're never
  * shown, logged or stored. Only the names of the details that differ reach
  * the screen, and only fingerprints reach D1.
@@ -60,6 +63,7 @@ import { ConnecteamClient } from "../src/connecteam/client.js";
 import { EhPayrollClient } from "../src/eh/client.js";
 import { loadFieldMap } from "../src/mapping/loader.js";
 import { baselineKeyId } from "../src/sync/baseline.js";
+import { readSuperFunds, type EhSuperFundsRead } from "./lib/link-details.js";
 import type { LinkStageData, LinkStageMapRow } from "./lib/link-input.js";
 import { linkListInput } from "./lib/link-input.js";
 import { buildLinkList, type LinkPendingRow } from "./lib/link-list.js";
@@ -127,6 +131,31 @@ async function listEhEmployees(businessId: string, apiKey: string): Promise<Reco
   return list.data;
 }
 
+/** EH super fund lists read at once (#236): a few, to stay well inside EH's rate limit. */
+const SUPER_FUND_READS = 4;
+
+/**
+ * EH's super funds for each employee the bulk list shows none for (#236),
+ * when the field map maps a super fund. A failed read is counted, never
+ * shown: that person's Super fund is left out of the comparison.
+ */
+async function readEhSuperFunds(ehEmployees: readonly Record<string, unknown>[], businessId: string, apiKey: string): Promise<EhSuperFundsRead[]> {
+  const eh = new EhPayrollClient({ businessId, apiKey });
+  let failed = 0;
+  const read = await readSuperFunds(
+    ehEmployees,
+    async (id) => {
+      const r = await eh.listSuperFunds(id);
+      if (r.outcome === "ok") return r.data;
+      failed++;
+      return null;
+    },
+    SUPER_FUND_READS,
+  );
+  if (failed) process.stderr.write(`EH super funds: ${failed} couldn't be read, so their Super fund isn't compared (kept as EH's).\n`);
+  return read;
+}
+
 /** Where the Payroll ID comes from, and the EH Employee ID hint when the map sets one (#226). */
 function identityOf(map: ReturnType<typeof loadFieldMap>): Pick<LinkStageData, "payrollIdFrom" | "ehEmployeeIdHint"> {
   const hint = map.identity.ehEmployeeIdHint;
@@ -155,6 +184,10 @@ async function loadLive(): Promise<LinkStageData> {
     return { users: users.data, assignments: assignments.data };
   });
   const ehEmployees = await timed(times, "EH employees", () => listEhEmployees(need("EH_BUSINESS_ID"), need("EH_API_KEY")));
+  const fieldMap = loadFieldMap(process.env.FIELD_MAP_CLIENT);
+  const ehSuperFunds = fieldMap.rules?.super
+    ? await timed(times, "EH super funds", () => readEhSuperFunds(ehEmployees, need("EH_BUSINESS_ID"), need("EH_API_KEY")))
+    : undefined;
   const records = await timed(times, "records", async () => ({
     employeeMap: (d1(MAP_SQL) as LinkStageMapRow[]).map((m) => ({ ...m, ehEmployeeId: m.ehEmployeeId === null ? null : String(m.ehEmployeeId) })),
     pendingLinks: await pendingLinks(),
@@ -167,7 +200,8 @@ async function loadLive(): Promise<LinkStageData> {
     ehEmployees,
     assignments,
     ...records,
-    ...identityOf(loadFieldMap(process.env.FIELD_MAP_CLIENT)),
+    ...(ehSuperFunds ? { ehSuperFunds } : {}),
+    ...identityOf(fieldMap),
   };
 }
 

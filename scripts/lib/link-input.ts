@@ -8,6 +8,7 @@ import type { ConnecteamUser, OnboardingAssignment } from "../../src/connecteam/
 import { payrollIdOf } from "../../src/mapping/apply.js";
 import type { PayrollIdSource } from "../../src/mapping/schema.js";
 import { heldCandidateIds } from "../../src/sync/precheck.js";
+import type { EhSuperFundsRead } from "./link-details.js";
 import type { LinkEhEmployee, LinkListInput, LinkPendingRow } from "./link-list.js";
 
 /** An `employee_map` row, with the Payroll ID stored at the first sync or link. */
@@ -31,6 +32,12 @@ export interface LinkStageData {
   payrollIdFrom: PayrollIdSource;
   /** The field map's EH Employee ID hint (#226), when it sets one: a Connecteam field read only to suggest links. */
   ehEmployeeIdHint?: { customFieldId: number };
+  /**
+   * EH's super funds for each employee the bulk list shows none for (#236),
+   * read because the list leaves out a fund with no USI. Absent in saved
+   * data from before, which then compares the bulk list alone.
+   */
+  ehSuperFunds?: readonly EhSuperFundsRead[];
 }
 
 const text = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
