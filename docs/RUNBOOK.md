@@ -1050,9 +1050,8 @@ What to do for a given release, beyond the update itself: usually after
   - A postal box first ("PO Box 12, 100 Sample Street, …") now maps to
     "PO Box 12, 100 Sample Street".
 
-  #247 changes the last two again (see its note). Taking both releases in
-  one update, those two addresses map as they did before #234 ("Shop 12
-  Sample Mall"), or to the street alone ("100 Sample Street").
+  #247 changes the postal box again, to the street alone ("100 Sample
+  Street"; see its note). The shop on a mall keeps #234's value.
 - **#247 (more street-address forms):** do this one **before** `update.sh`,
   with the same steps as #234's note (1 to 5), and on the same call if both
   are new to this deployment. It changes the street line of these forms
@@ -1073,22 +1072,16 @@ What to do for a given release, beyond the update itself: usually after
     Sample Street, …"): was the building alone, now both.
   - A postal box first, then a street ("PO Box 12, 100 Sample Street, …"):
     was "PO Box 12, 100 Sample Street" under #234, now "100 Sample Street".
-  - A first part that is the street itself, in a form #234 didn't
-    recognise, then a part that isn't a certain street ("Shop 12 Sample
-    Mall, Sample Arcade, …", "Highway 1, Wattle Grove, …", "Sample Rd (Lot
-    7), Sample Vale Road, …"): #234 joined the two, now the first part
-    alone, as before #234. With a certain street after it ("Shop 12 Sample
-    Mall, 100 Sample Street, …") it's still joined. A unit, lot or
-    numbered building in a named complex ("Unit 4 Sample Heights, Sample
-    Road, …", "Lot 12 Sample Ridge, Sample Road, …", "#12 Sample Gardens,
-    Sample Road, …") isn't one of these: it maps as #234 does.
 
-  Some forms the issue listed still map as #234 does, joined to the next
-  part, because they look too much like a complex to tell apart:
-  "Shop 12 Sample Plaza, Sample Arcade, …", "Shop 2 Broadway, …", "#12
-  Sample Quay, …", "No. 12 Sample Mall, …", "Lot 12 Sample Mall, …", and a
-  number after a street type that also names a block ("Sample Court 3,
-  Sample Road, …"). Nothing is sent for these.
+  A first part that might be the street itself maps exactly as #234 maps
+  it, so nothing is sent for it: one holding a street type or a numbered
+  route ("Shop 12 Sample Mall, …", "Highway 1, …", "Sample Rd (Lot 7), …",
+  "Unit 4 Sample Heights, …", "Sample Court (Unit 3), …"), or a numbered
+  street name ("#12 Sample Gardens, …"). These can be a unit in a named
+  complex, which the text can't tell apart from a street. So #234's rare
+  join of a later part onto a first part that is the street ("Shop 12
+  Sample Mall, Sample Arcade, …" maps to "Shop 12 Sample Mall, Sample
+  Arcade") stays as it is.
 
   In step 3, open each waiting pair whose Connecteam address takes one of
   these forms. Every other address maps as #234 does.

@@ -216,8 +216,8 @@ describe("locationField", () => {
 
   it("recognises more street types, directions and number forms after a unit (#247)", () => {
     const types = [
-      ...["Mall", "Quay", "Wharf", "Glen", "Vista", "Heights", "Ridge", "Point", "Bend"],
-      ...["Chase", "Corso", "Concourse", "Boardwalk", "Strand", "Broadway", "Motorway"],
+      "Mall", "Quay", "Wharf", "Glen", "Vista", "Heights", "Ridge", "Point", "Bend",
+      "Chase", "Corso", "Concourse", "Boardwalk", "Strand", "Broadway", "Motorway",
     ];
     for (const type of types) {
       expect(streetLine(`Unit 3, Sample ${type}, Sampleville VIC 3000`)).toBe(`Unit 3, Sample ${type}`);
@@ -260,22 +260,29 @@ describe("locationField", () => {
     expect(streetLine("PO Box 12, Sample Estate, Sampleville VIC 3000")).toBe("PO Box 12");
   });
 
-  // #247 closes a way #234 could change a street line that was already right:
-  // a first part that holds a number but is a street #234 didn't recognise
-  // was treated as a unit, and a later part ending in a street type was
-  // joined on. Such a part is now the whole street line, unless a certain
-  // street follows it (then it's a shop or building).
-  it("keeps a numbered first part #234 didn't recognise as a street on its own (#247)", () => {
-    expect(streetLine("Shop 12 Sample Mall, Sample Arcade, Sampleville SA 5000")).toBe("Shop 12 Sample Mall");
-    expect(streetLine("Shop 4 Sample Quay, Sample Walk, Sampleville NSW 2000")).toBe("Shop 4 Sample Quay");
-    expect(streetLine("Shop 12 Sample Mall, 2 Sample Estate, Sampleville VIC 3000")).toBe("Shop 12 Sample Mall");
-    expect(streetLine("Highway 1, Wattle Grove, Sampleville VIC 3000")).toBe("Highway 1");
-    expect(streetLine("State Route 20, Sample Grove, Sampleville VIC 3000")).toBe("State Route 20");
-    expect(streetLine("M1 Motorway, Sample Grove, Sampleville VIC 3000")).toBe("M1 Motorway");
-    expect(streetLine("Sample Rd (Lot 7), Sample Vale Road, Sampleville VIC 3000")).toBe("Sample Rd (Lot 7)");
-    expect(streetLine("Sample Street 12, Sample Grove, Sampleville VIC 3000")).toBe("Sample Street 12");
-    expect(streetLine("Cnr Sample Rd & Highway 31, Sample Park Drive, Sampleville VIC 3000")).toBe("Cnr Sample Rd & Highway 31");
-    expect(streetLine("100A-B Sample Mall, Sample Walk, Sampleville VIC 3000")).toBe("100A-B Sample Mall");
+  // A first part that might be the street itself, not a unit in front of it
+  // ("Highway 1", "Shop 12 Sample Mall"), may also be a unit in a named
+  // complex ("Sample Court (Unit 3)"), and the text can't tell them apart. So
+  // it maps exactly as #234 maps it, even where #234 joins on a part that
+  // isn't the street ("Shop 12 Sample Mall, Sample Arcade"): no #247 change
+  // reaches it, and its Baseline doesn't move.
+  it("maps a first part that might be the street exactly as #234 does (#247)", () => {
+    expect(streetLine("Shop 12 Sample Mall, Sample Arcade, Sampleville SA 5000")).toBe("Shop 12 Sample Mall, Sample Arcade");
+    expect(streetLine("Shop 4 Sample Quay, Sample Walk, Sampleville NSW 2000")).toBe("Shop 4 Sample Quay, Sample Walk");
+    expect(streetLine("Shop 12 Sample Mall, 2 Sample Estate, Sampleville VIC 3000")).toBe("Shop 12 Sample Mall, 2 Sample Estate");
+    expect(streetLine("Highway 1, Wattle Grove, Sampleville VIC 3000")).toBe("Highway 1, Wattle Grove");
+    expect(streetLine("M1 Motorway, Sample Grove, Sampleville VIC 3000")).toBe("M1 Motorway, Sample Grove");
+    expect(streetLine("Sample Rd (Lot 7), Sample Vale Road, Sampleville VIC 3000")).toBe("Sample Rd (Lot 7), Sample Vale Road");
+    expect(streetLine("Sample Street 12, Sample Grove, Sampleville VIC 3000")).toBe("Sample Street 12, Sample Grove");
+    expect(streetLine("Cnr Sample Rd & Highway 31, Sample Park Drive, Sampleville VIC 3000")).toBe("Cnr Sample Rd & Highway 31, Sample Park Drive");
+    expect(streetLine("Sample Court (Unit 3), Sample Road, Sampleville VIC 3000")).toBe("Sample Court (Unit 3), Sample Road");
+    expect(streetLine("Sample Grove 12, Sample Road, Sampleville VIC 3000")).toBe("Sample Grove 12, Sample Road");
+    // None of #247's wider readings reaches such a first part: an extra street
+    // type, a locality written another way, or a certain street after a building name
+    expect(streetLine("Highway 1, Sample Mall, Sampleville VIC 3000")).toBe("Highway 1");
+    expect(streetLine("Shop 12 Sample Mall, Sample Arcade, Sampleville 3000")).toBe("Shop 12 Sample Mall");
+    expect(streetLine("Highway 1, Sample Court, 100 Sample Street, Sampleville VIC 3000")).toBe("Highway 1, Sample Court");
+    expect(streetLine("Sample Street 12-14, Sample Mall, Sampleville VIC 3000")).toBe("Sample Street 12-14");
   });
 
   // Each new form above could misfire on a street line #234 already gets
