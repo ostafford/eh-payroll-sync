@@ -965,18 +965,20 @@ What to do after `update.sh` for a given release, beyond the update itself.
   behaviour until it's saved again. A deployment whose Payroll ID comes from
   a field holding EH Employee IDs follows "Switching the Payroll ID source to
   the CT User ID" instead.
-- **#234 (the street line keeps a unit or level):** an address that starts
-  with a unit or level, then the street ("Unit 3, 100 Sample Street, …",
+- **#234 (the street line keeps a unit or level):** read this **before**
+  running `update.sh`, since one check below is easier done first. An
+  address that starts with a unit or level, then the street ("Unit 3, 100 Sample Street, …",
   "Level 2, Sample Tower, 100 Sample Street, …"), was sent as that first
   part only ("Unit 3"). It now maps to the full street line, which differs
   from the person's Baseline:
   - A **Linked employee** has their residential address sent to EH once, at
     their next sync. That waits for their next edit in Connecteam. It's an
-    ordinary edit, so no Success message. The send **overwrites EH's
-    address** with Connecteam's: if you fixed a Linked employee's address by
-    hand in EH and their Connecteam address starts with a unit or level,
-    make the same fix in Connecteam before you deploy, or their next edit
-    puts Connecteam's back.
+    ordinary edit, so no Success message. The send is the whole residential
+    address (street, suburb, state and postcode), so it **overwrites EH's
+    address** with Connecteam's. If EH holds a different, newer address for
+    a Linked employee whose Connecteam address starts with a unit or level
+    (fixed by hand in EH, say), update Connecteam to match before you
+    deploy, or their next edit puts Connecteam's back.
   - A **waiting pair** (confirmed, not yet linked) with a stored Baseline has
     the whole residential address sent at the link, and the Link notice
     names it as sent from Connecteam. That happens **even if you chose Keep
@@ -1004,7 +1006,7 @@ What to do after `update.sh` for a given release, beyond the update itself.
   - A postal box first ("PO Box 12, 100 Sample Street, …") now maps to
     "PO Box 12, 100 Sample Street", and is resent the same way.
 
-  #247 tracks closing both.
+  #247 tracks closing the last two.
 
 ### If `update.sh` stops at `git pull` (clones from before the field map left git)
 

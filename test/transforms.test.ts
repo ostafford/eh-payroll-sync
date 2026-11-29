@@ -197,6 +197,13 @@ describe("locationField", () => {
     expect(streetLine("Sample Mall, 100 Sample Street, Sampleville VIC 3000")).toBe("Sample Mall");
   });
 
+  // Known gaps, pinned so the RUNBOOK's #234 upgrade note stays true. When
+  // #247 closes one, change its expectation here and that note together.
+  it("joins a later part onto a postal box or an unrecognised numbered street (known gaps, #247)", () => {
+    expect(streetLine("PO Box 12, 100 Sample Street, Sampleville VIC 3000")).toBe("PO Box 12, 100 Sample Street");
+    expect(streetLine("Shop 12 Sample Mall, Sample Arcade, Sampleville SA 5000")).toBe("Shop 12 Sample Mall, Sample Arcade");
+  });
+
   it("rejects a location object with no address", () => {
     expect(() => locationField({ latitude: 1, longitude: 2 }, "full")).toThrow(TransformError);
     expect(() => locationField(null, "full")).toThrow(TransformError);
