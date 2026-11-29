@@ -262,14 +262,14 @@ describe("differingDetails against EH's real formats (#232)", () => {
     expect(detailsAgainst({}, { jobTitle: { name: "Chef" } })).toEqual([]);
   });
 
+  const unitStreetLine = locationField({ address: "Unit 3, 100 Sample Street, Sampleville VIC 3000" }, "streetLine");
+
   it("doesn't list a unit street address the field map now keeps whole (#234)", () => {
-    const streetLine = locationField({ address: "Unit 3, 100 Sample Street, Sampleville VIC 3000" }, "streetLine");
-    expect(detailsAgainst({ residentialStreetAddress: streetLine }, { residentialStreetAddress: "Unit 3, 100 Sample Street" })).toEqual([]);
+    expect(detailsAgainst({ residentialStreetAddress: unitStreetLine }, { residentialStreetAddress: "Unit 3, 100 Sample Street" })).toEqual([]);
   });
 
   it("still lists a street address that really differs", () => {
-    const streetLine = locationField({ address: "Unit 3, 100 Sample Street, Sampleville VIC 3000" }, "streetLine");
-    expect(detailsAgainst({ residentialStreetAddress: streetLine }, { residentialStreetAddress: "Unit 4, 100 Sample Street" })).toEqual(residentialAddress("Street address"));
+    expect(detailsAgainst({ residentialStreetAddress: unitStreetLine }, { residentialStreetAddress: "Unit 4, 100 Sample Street" })).toEqual(residentialAddress("Street address"));
   });
 
   it("doesn't list a phone number sent as +61 when EH holds it spaced, from 0", () => {

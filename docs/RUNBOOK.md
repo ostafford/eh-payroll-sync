@@ -965,19 +965,33 @@ What to do after `update.sh` for a given release, beyond the update itself.
   behaviour until it's saved again. A deployment whose Payroll ID comes from
   a field holding EH Employee IDs follows "Switching the Payroll ID source to
   the CT User ID" instead.
-- **#234 (the street line keeps a unit, level or building):** nothing to do.
-  An address whose first part isn't a street ("Unit 3, 100 Sample Street,
-  …", "Level 2, Sample Tower, 100 Sample Street, …") was sent as that first
+- **#234 (the street line keeps a unit or level):** an address that starts
+  with a unit or level, then the street ("Unit 3, 100 Sample Street, …",
+  "Level 2, Sample Tower, 100 Sample Street, …"), was sent as that first
   part only ("Unit 3"). It now maps to the full street line, which differs
   from the person's Baseline:
   - A **Linked employee** has their residential address sent to EH once, at
     their next sync. That waits for their next edit in Connecteam. It's an
     ordinary edit, so no Success message.
-  - A **waiting pair** (confirmed, not yet linked) has it sent at the link,
-    and the Link notice names it as sent from Connecteam.
+  - A **waiting pair** (confirmed, not yet linked) with a stored Baseline has
+    the whole residential address sent at the link, and the Link notice
+    names it as sent from Connecteam. That happens **even if you chose Keep
+    EH's** for it at confirmation, because the cut street line was what you
+    kept. Re-running the link stage keeps the stored Baseline, so it doesn't
+    stop the send. Open that pair in the link stage's Edit pop-up to check:
+    - Residential address **isn't listed**: Connecteam's address now matches
+      EH's, so the send changes nothing in EH.
+    - It **is listed**: something in the address still differs. Pick Keep
+      EH's there if EH's is right. That takes the Baseline again, so other
+      changes since confirmation are decided in the pop-up too.
 
-  An address whose first part is a street maps exactly as it did, so nothing
-  else is resent.
+    A pair confirmed before #225 and never saved has no stored Baseline: it
+    takes one at the link, and nothing is sent for it.
+
+  Every other address maps to the same street line as before, so nothing
+  else is resent. (One exception, harmless: an address with a leading comma,
+  ", 100 Sample Street, …", now maps to "100 Sample Street" instead of a
+  blank street line.)
 
 ### If `update.sh` stops at `git pull` (clones from before the field map left git)
 
