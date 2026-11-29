@@ -94,6 +94,60 @@ describe("locationField", () => {
     expect(locationField(loc, "full")).toBe("425 Smith St, Fitzroy VIC 3065, Australia");
     expect(locationField(loc, "streetLine")).toBe("425 Smith St");
   });
+  // #234: the street line kept only the text before the first comma, so a
+  // unit or level written before the street ("Unit 3, 100 Sample Street")
+  // lost the street itself.
+  it("keeps a unit or level prefix written before the street", () => {
+    const streetLine = (address: string) => locationField({ address }, "streetLine");
+    expect(streetLine("Unit 3, 100 Sample Street, Sampleville VIC 3000")).toBe("Unit 3, 100 Sample Street");
+    expect(streetLine("Unit 3, 100 Sample Street, Sampleville VIC 3000, Australia")).toBe("Unit 3, 100 Sample Street");
+    expect(streetLine("Level 2, 100 Sample Street, Sampleville VIC 3000, Australia")).toBe("Level 2, 100 Sample Street");
+    expect(streetLine("Suite 5, Level 2, 100 Sample Street, Sampleville VIC 3000")).toBe("Suite 5, Level 2, 100 Sample Street");
+    expect(streetLine("Apt 4B, 100 Sample Street, Sampleville NSW 2000")).toBe("Apt 4B, 100 Sample Street");
+    expect(streetLine("Shop 1, 100 Sample Street, Sampleville QLD 4000")).toBe("Shop 1, 100 Sample Street");
+    expect(streetLine("Flat 2, 100 Sample Street, Sampleville WA 6000")).toBe("Flat 2, 100 Sample Street");
+    expect(streetLine("Lot 7, 100 Sample Road, Sampleville SA 5000")).toBe("Lot 7, 100 Sample Road");
+    expect(streetLine("Ground Floor, 100 Sample Street, Sampleville TAS 7000")).toBe("Ground Floor, 100 Sample Street");
+    expect(streetLine("U 3, 100 Sample Street, Sampleville VIC 3000")).toBe("U 3, 100 Sample Street");
+    expect(streetLine("L2, 100 Sample Street, Sampleville VIC 3000")).toBe("L2, 100 Sample Street");
+    expect(streetLine("unit 3, 100 Sample Street, Sampleville VIC 3000")).toBe("unit 3, 100 Sample Street");
+    expect(streetLine("3, 100 Sample Street, Sampleville VIC 3000")).toBe("3, 100 Sample Street");
+  });
+
+  // An address that maps correctly today must map to exactly the same value,
+  // or every Linked employee holding one would see their Baseline move and a
+  // sync would resend their residential address.
+  it("maps the demo's form, and any address without a unit or level prefix, as it did before", () => {
+    const streetLine = (address: string) => locationField({ address }, "streetLine");
+    // Demo form: "<number> <street>, <suburb> <state> <postcode>, <country>"
+    expect(streetLine("425 Smith St, Fitzroy VIC 3065, Australia")).toBe("425 Smith St");
+    expect(streetLine("12 Example Rd, Coburg VIC 3058, Australia")).toBe("12 Example Rd");
+    // Other forms whose first part is already the whole street line
+    expect(streetLine("3/100 Sample Street, Sampleville VIC 3000, Australia")).toBe("3/100 Sample Street");
+    expect(streetLine("Unit 3 100 Sample Street, Sampleville VIC 3000")).toBe("Unit 3 100 Sample Street");
+    expect(streetLine("Level 2 100 Sample Street, Sampleville VIC 3000")).toBe("Level 2 100 Sample Street");
+    expect(streetLine("100 Sample Street, Sampleville, VIC 3000, Australia")).toBe("100 Sample Street");
+    expect(streetLine("100 Sample Street, Sampleville")).toBe("100 Sample Street");
+    expect(streetLine("100 Sample Street")).toBe("100 Sample Street");
+    expect(streetLine("  100 Sample Street ,  Sampleville VIC 3000 ")).toBe("100 Sample Street");
+    // A street or place whose name merely starts like a prefix word
+    expect(streetLine("Level Crossing Road, Sampleville VIC 3000")).toBe("Level Crossing Road");
+    expect(streetLine("Shop Lane, Sampleville VIC 3000")).toBe("Shop Lane");
+    expect(streetLine("Lot Street, Sampleville VIC 3000")).toBe("Lot Street");
+    expect(streetLine("Sample Shopping Centre, Sampleville VIC 3000")).toBe("Sample Shopping Centre");
+    expect(streetLine("PO Box 12, Sampleville VIC 3000")).toBe("PO Box 12");
+  });
+
+  it("doesn't join the suburb onto a prefix when no numbered street follows it", () => {
+    // Joining only a part that starts with a street number keeps the suburb,
+    // state and postcode out of the street line; with no such part the
+    // prefix alone is kept, as before.
+    const streetLine = (address: string) => locationField({ address }, "streetLine");
+    expect(streetLine("Unit 3, Sampleville VIC 3000, Australia")).toBe("Unit 3");
+    expect(streetLine("Unit 3, Sample Plaza, Sampleville VIC 3000")).toBe("Unit 3");
+    expect(streetLine("Unit 3")).toBe("Unit 3");
+  });
+
   it("rejects a location object with no address", () => {
     expect(() => locationField({ latitude: 1, longitude: 2 }, "full")).toThrow(TransformError);
     expect(() => locationField(null, "full")).toThrow(TransformError);

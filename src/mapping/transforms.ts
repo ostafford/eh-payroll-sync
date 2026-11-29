@@ -128,8 +128,42 @@ export function locationField(v: unknown, part: "full" | "streetLine"): string {
   const address = ((v as { address: string }).address).trim();
   if (address === "") throw new TransformError("location `address` is blank");
   if (part === "full") return address;
-  const [streetLine] = address.split(",");
-  return (streetLine ?? address).trim();
+  return streetLineOf(address);
+}
+
+/**
+ * A comma-separated part that is only a unit, level or similar ("Unit 3",
+ * "Level 2", "Apt 4B", "L2", "Ground Floor", a bare "3"): the start of a
+ * street line, never the whole of one.
+ */
+const UNIT_OR_LEVEL_PREFIX =
+  /^(?:(?:unit|u|apartment|apt|flat|suite|ste|shop|office|level|lvl|l|floor|fl|lot|villa|townhouse|room|rm)\.?\s*(?:\d[\w/-]*|[a-z])|ground(?: floor)?|basement|mezzanine|\d+[a-z]?)$/i;
+
+/**
+ * The street line of a Connecteam location `address`: its first
+ * comma-separated part, plus any parts after a unit or level prefix up to and
+ * including the numbered street (#234). "Unit 3, 100 Sample Street,
+ * Sampleville VIC 3000" keeps "Unit 3, 100 Sample Street".
+ *
+ * Only an address whose first part is a bare prefix maps differently from the
+ * original first-comma cut, so a street line that mapped correctly before
+ * maps the same, and no Linked employee's Baseline moves for it. A prefix
+ * followed by anything that doesn't start with a street number (a suburb, a
+ * building name) is left as it was.
+ */
+function streetLineOf(address: string): string {
+  const parts = address.split(",").map((part) => part.trim());
+  let end = 1;
+  while (
+    end < parts.length &&
+    UNIT_OR_LEVEL_PREFIX.test(parts[end - 1]!) &&
+    (/^\d/.test(parts[end]!) || UNIT_OR_LEVEL_PREFIX.test(parts[end]!))
+  ) {
+    end++;
+  }
+  // A run of prefixes with no numbered street after it keeps only the first.
+  if (end > 1 && UNIT_OR_LEVEL_PREFIX.test(parts[end - 1]!)) end = 1;
+  return parts.slice(0, end).join(", ");
 }
 
 export function phoneAu(v: unknown): string {
