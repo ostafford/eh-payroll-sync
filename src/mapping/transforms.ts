@@ -300,11 +300,11 @@ const FLOOR_NAME = /^(?:(?:lower|upper)\s+)?(?:ground|basement|mezzanine|lobby|p
 /** Words for a unit, level, lot or rural mail box written before the street: "Unit", "Shop", "Lot", "RMB". */
 const UNIT_WORDS = [
   "Unit|U|Apartment|Apt|Flat|Level|Lvl|L|Suite|Ste",
-  "Shop|Lot|Factory|Warehouse|Office|Villa|Townhouse|RMB|RSD",
+  "Units|Shops|Shop|Lot|Factory|Warehouse|Office|Villa|Townhouse|RMB|RSD",
 ].join("|");
 
-/** A unit's number: "3", "4B", "G12", "T-12", "1.02", "#3". */
-const UNIT_NUMBER = "#?\\s*[a-z]?-?\\d+(?:\\.\\d+)?[a-z]?";
+/** A unit's number, or two of them: "3", "4B", "G12", "T-12", "1.02", "#3", "3/4", "1-3", "101 - 102". */
+const UNIT_NUMBER = "#?\\s*[a-z]?-?\\d+(?:\\.\\d+)?[a-z]?(?:\\s*[/-]\\s*[a-z]?\\d+[a-z]?)?";
 
 /**
  * A first part that is plainly a unit or level, and nothing else: a unit
@@ -319,7 +319,7 @@ const PLAIN_UNIT = new RegExp(
     `(?:${UNIT_WORDS})\\.?\\s*${UNIT_NUMBER}`,
     "\\d+[a-z]?",
     "\\d+(?:st|nd|rd|th)\\s+(?:Floor|Level)",
-    FLOOR_NAME.source.slice(1, -1),
+    FLOOR_NAME.source.slice(1, -1), // FLOOR_NAME without its ^ and $
     "[a-z]",
   ]
     .map((form) => `^(?:${form})$`)
@@ -330,8 +330,8 @@ const PLAIN_UNIT = new RegExp(
 /**
  * #234's test for a first part to run on past: it holds a number, is a named
  * floor, or is a single letter. #247 changes the street line only for the
- * {@link PLAIN_UNIT} ones; the rest ("Lot 5 Sample Cr", "Highway 1") might be
- * the street itself and keep #234's value. A first part with no number could
+ * {@link PLAIN_UNIT} and {@link POSTAL_BOX} ones; the rest ("Lot 5 Sample
+ * Cr", "Highway 1") might be the street itself and keep #234's value. A first part with no number could
  * be an unnumbered street the street-type list doesn't know ("Broadway", "The
  * Strand"), so #234 doesn't run on past it.
  */
@@ -439,8 +439,8 @@ function firstPartKind(part: string): "unit" | "postal box" | "building" | "mayb
  *   and no comma, or postcode first. These are read only when no part ends
  *   in a state and postcode as #234 reads one.
  * - The street is found by {@link findStreetIndex}: "Unit 3, Sample Court,
- *   100 Sample Street" keeps all three, and "Unit 3, Sample Mall, …" keeps
- *   the mall.
+ *   100 Sample Street" keeps all three. After a unit only, a street in any
+ *   form counts too: "Unit 3, Sample Mall, …" keeps the mall.
  * - A building named first ("Sample Shopping Centre") has a certain street
  *   after it joined on.
  * - A postal box first ("PO Box 12") is dropped when a street #234 reads, or

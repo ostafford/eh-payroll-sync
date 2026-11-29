@@ -207,6 +207,11 @@ describe("locationField", () => {
     expect(streetLine("Unit 3, 100 Sample Street, Sampleville Vic. 3000")).toBe("Unit 3, 100 Sample Street");
     expect(streetLine("Unit 3, 100 Sample Street, Sampleville N.S.W. 2000")).toBe("Unit 3, 100 Sample Street");
     expect(streetLine("Unit 3, 100 Sample Street, Sampleville 3000 VIC")).toBe("Unit 3, 100 Sample Street");
+    // A unit number written as two numbers, or a range
+    expect(streetLine("Unit 3/4, 100 Sample Street, Sampleville, VIC, 3000")).toBe("Unit 3/4, 100 Sample Street");
+    expect(streetLine("Shop 1-3, 100 Sample Street, Sampleville 3000")).toBe("Shop 1-3, 100 Sample Street");
+    expect(streetLine("Suite 101 - 102, 100 Sample Street, Sampleville Vic. 3000")).toBe("Suite 101 - 102, 100 Sample Street");
+    expect(streetLine("Shops 3-4, Sample Mall, Sampleville VIC 3000")).toBe("Shops 3-4, Sample Mall");
     // The suburb in its own part is still never the street
     expect(streetLine("Unit 3, Sample Road, Wattle Grove, VIC, 3000")).toBe("Unit 3, Sample Road");
     expect(streetLine("Unit 3, Sample Road, Wattle Grove, 3000")).toBe("Unit 3, Sample Road");
