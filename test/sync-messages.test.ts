@@ -379,8 +379,27 @@ describe("linkBlockedMessage (Can't-link alert, #227)", () => {
     expect(linkBlockedMessage(sam, "40213", { kind: "different_external_id" }, userId)).toBe(
       "Can't link Sam Rivera (Connecteam user 17760356) to EH employee 40213.\n\n" +
         "That EH employee already has a different **EH External ID** from their **Connecteam User ID**. " +
-        "Re-run the link stage to replace it, or pick a different EH employee. Their Connecteam edits will be sent once they link.",
+        "Re-run the link stage to replace it, or pick a different EH employee. Re-confirming shows which of their details differ, so you choose what's sent.",
     );
+  });
+
+  it("says their edits will be sent only where the fix keeps the pair; where it changes it, the re-confirm decides", () => {
+    const keeps: LinkBlock[] = [{ kind: "external_id_rejected" }, { kind: "replace_unconfirmed" }];
+    const changes: LinkBlock[] = [
+      { kind: "different_external_id" },
+      { kind: "replace_changed" },
+      { kind: "linked_in_sync", otherCtUserId: 555 },
+      { kind: "external_id_elsewhere", ehEmployeeId: "40500" },
+    ];
+    for (const block of keeps) {
+      expect(linkBlockedMessage(sam, "40213", block, userId)).toMatch(/Their Connecteam edits will be sent once they link\.$/);
+      expect(linkBlockedMessage(sam, "40213", block, { ...userId, pair: "before_baseline" })).toMatch(/Re-run the link stage so their edits are sent when they link\.$/);
+    }
+    for (const block of changes) {
+      for (const pair of ["with_baseline", "before_baseline"] as const) {
+        expect(linkBlockedMessage(sam, "40213", block, { ...userId, pair }).endsWith("Re-confirming shows which of their details differ, so you choose what's sent.")).toBe(true);
+      }
+    }
   });
 
   it("says nothing about edits once their EH employee is gone: picking another makes a new pair, confirmed afresh", () => {

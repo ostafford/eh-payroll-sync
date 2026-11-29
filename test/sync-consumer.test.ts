@@ -669,8 +669,8 @@ describe("runSyncJob - link on first approval (#150, ADR-0009)", () => {
     expect(ct.channels[0]!.text).toContain(
       "Can't link Sam Rivera (Connecteam user 17760356) to EH employee 40213.\n\nThat EH employee already has a different **EH External ID** from their **Connecteam User ID**.",
     );
-    // Confirmed before #230 stored a Baseline: only a re-run takes one.
-    expect(ct.channels[0]!.text).toContain("Re-run the link stage so their edits are sent when they link.");
+    // Its fix changes the pair, so a re-confirm takes a new Baseline either way.
+    expect(ct.channels[0]!.text).toContain("Re-confirming shows which of their details differ, so you choose what's sent.");
     expect(ct.channels[0]!.text).not.toContain("99999");
   });
 
@@ -1129,8 +1129,10 @@ describe("runSyncJob - link with the Baseline taken at confirmation (#230)", () 
     expect(store.log.map((l) => l.detail)).toEqual(["linked: Payroll ID, then sending jobTitle", "synced"]);
   });
 
-  it("tells the admin a blocked person's edits will be sent once they link, when the pair has a Baseline (#227)", async () => {
+  it("tells the admin a blocked person's edits will be sent once they link, when the pair has a Baseline and the fix keeps it (#227)", async () => {
     const store = await confirmedWhile(cloneUser());
+    // Replace chosen, but no check agrees: the fix is to check EH and re-run, keeping the pair.
+    store.pending.set(ME, { ...store.pending.get(ME)!, externalIdToReplace: "99999" });
     const eh = handEntered();
     eh.getEmployee = async () => ({ outcome: "ok", data: { id: Number(TARGET), externalId: "99999", status: "Active" } });
     const ct = fakeCt(editJobTitle("Team Lead"));
@@ -1139,6 +1141,17 @@ describe("runSyncJob - link with the Baseline taken at confirmation (#230)", () 
     expect(ct.channels).toHaveLength(1);
     expect(ct.channels[0]!.text).toMatch(/Their Connecteam edits will be sent once they link\.$/);
     expect(ct.channels[0]!.text).not.toContain("99999");
+  });
+
+  it("says re-confirming lets the admin choose what's sent, when the fix changes the pair: a new Baseline is taken (#227)", async () => {
+    const store = await confirmedWhile(cloneUser());
+    const eh = handEntered();
+    eh.getEmployee = async () => ({ outcome: "ok", data: { id: Number(TARGET), externalId: "99999", status: "Active" } });
+    const ct = fakeCt(editJobTitle("Team Lead"));
+
+    expect(await runSyncJob(job(), deps({ store, eh: eh as unknown as SyncDeps["eh"], ct }))).toMatchObject({ status: "collision" });
+    expect(ct.channels[0]!.text).toContain("Re-run the link stage to replace it, or pick a different EH employee. Re-confirming shows which of their details differ, so you choose what's sent.");
+    expect(ct.channels[0]!.text).not.toContain("will be sent once they link");
   });
 
   it("posts the Link notice again for a pair re-confirmed after an undo, within the de-dup window", async () => {
@@ -1179,7 +1192,13 @@ describe("runSyncJob - link with the Baseline taken at confirmation (#230)", () 
   it("asks for a re-run when the pair's Baseline was made under another BASELINE_KEY: the link stage takes a new one (#227)", async () => {
     const store = fakeGateway();
     const mapped = applyFieldMap(cloneUser(), fieldMap);
-    store.pending.set(ME, { ctUserId: ME, ehEmployeeId: TARGET, confirmedAt: 1, baseline: await baselineAtConfirm(mapped.payload, fieldMap, "another-key") });
+    store.pending.set(ME, {
+      ctUserId: ME,
+      ehEmployeeId: TARGET,
+      confirmedAt: 1,
+      baseline: await baselineAtConfirm(mapped.payload, fieldMap, "another-key"),
+      externalIdToReplace: "99999",
+    });
     const eh = handEntered();
     eh.getEmployee = async () => ({ outcome: "ok", data: { id: Number(TARGET), externalId: "99999", status: "Active" } });
     const ct = fakeCt(editJobTitle("Team Lead"));

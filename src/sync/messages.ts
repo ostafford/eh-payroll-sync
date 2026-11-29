@@ -563,19 +563,40 @@ function alertPersonLabel(ref: PersonRef): string {
 }
 
 /**
- * What happens to their edits (#218), or "" when nothing true can be said:
- * a link by a copied External ID has no pair to re-run, and once their EH
+ * What happens to their edits (#218), or "" when nothing true can be said: a
+ * link by a copied External ID has no pair to re-run, and once their EH
  * employee is gone the fix is a new pair, whose own confirmation decides.
+ * Where the fix changes the pair, a re-confirm takes a new Baseline either
+ * way, so edits made while blocked are sent only if the admin picks them in
+ * the Edit pop-up: the alert says so, not that they'll be sent.
  */
 function linkBlockEdits(block: LinkBlock, pair: LinkBlockContext["pair"]): string {
-  if (block.kind === "not_found") return "";
-  switch (pair) {
-    case "with_baseline":
-      return "Their Connecteam edits will be sent once they link.";
-    case "before_baseline":
-      return "Re-run the link stage so their edits are sent when they link.";
+  if (pair === "none") return "";
+  switch (linkBlockFix(block)) {
     case "none":
       return "";
+    case "changes_pair":
+      return "Re-confirming shows which of their details differ, so you choose what's sent.";
+    case "keeps_pair":
+      return pair === "with_baseline"
+        ? "Their Connecteam edits will be sent once they link."
+        : "Re-run the link stage so their edits are sent when they link.";
+  }
+}
+
+/** Whether the fix a reason suggests keeps the pair as saved, changes it, or (gone from EH) starts over. */
+function linkBlockFix(block: LinkBlock): "keeps_pair" | "changes_pair" | "none" {
+  switch (block.kind) {
+    case "external_id_rejected":
+    case "replace_unconfirmed":
+      return "keeps_pair";
+    case "different_external_id":
+    case "replace_changed":
+    case "linked_in_sync":
+    case "external_id_elsewhere":
+      return "changes_pair";
+    case "not_found":
+      return "none";
   }
 }
 
