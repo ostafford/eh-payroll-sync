@@ -1083,7 +1083,8 @@ What to do for a given release, beyond the update itself: usually after
   Gardens, …". Each might be the street itself, or a unit in a named
   complex, and the text can't tell which. So #234's rare join of a later
   part onto a first part that is the street ("Shop 12 Sample Mall, Sample
-  Arcade, …" maps to "Shop 12 Sample Mall, Sample Arcade") stays as it is.
+  Arcade, …" maps to "Shop 12 Sample Mall, Sample Arcade") stays as it is
+  (#256).
 
   In step 3, open each waiting pair whose Connecteam address takes one of
   these forms. Every other address maps as #234 does.
