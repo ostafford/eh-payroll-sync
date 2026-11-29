@@ -50,7 +50,7 @@ const FIELD_LABEL: Record<string, string> = {
   bankAccount1_BSB: "BSB",
   bankAccount1_AccountNumber: "Account number",
   // EH's screen says "Product Code"; payroll admins know it as the USI.
-  superFund1_ProductCode: "Product code (USI)",
+  superFund1_ProductCode: "Product code / USI",
   superFund1_FundName: "Fund name",
   superFund1_MemberNumber: "Member number",
   superFund1_EmployerNominatedFund: "Employer nominated fund",
