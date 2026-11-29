@@ -139,6 +139,9 @@ export function locationField(v: unknown, part: "full" | "streetLine"): string {
 const STATE_AND_POSTCODE =
   /\b(?:NSW|VIC|QLD|SA|WA|TAS|NT|ACT|New South Wales|Victoria|Queensland|South Australia|Western Australia|Tasmania|Northern Territory|Australian Capital Territory)\s+\d{4}$/i;
 
+/** A part holding only a state or territory and a postcode ("VIC 3000"), with the suburb in the part before it. */
+const STATE_AND_POSTCODE_ONLY = new RegExp(`^${STATE_AND_POSTCODE.source}`, "i");
+
 /**
  * A street number followed by a name: "100 Sample Street", "3/100 Sample
  * Street", "100-102 Sample Street", "1A Sample Street". Not a floor ordinal
@@ -154,9 +157,6 @@ const ENDS_IN_STREET_TYPE =
 function isStreetPart(part: string): boolean {
   return STREET_NUMBER_AND_NAME.test(part) || ENDS_IN_STREET_TYPE.test(part);
 }
-
-/** A part holding only a state or territory and a postcode ("VIC 3000"), with the suburb in the part before it. */
-const STATE_AND_POSTCODE_ONLY = new RegExp(`^${STATE_AND_POSTCODE.source}`, "i");
 
 /** A floor named without a number: "Ground Floor", "Lower Ground", "Basement", "Mezzanine Level". */
 const FLOOR_NAME = /^(?:(?:lower|upper)\s+)?(?:ground|basement|mezzanine|lobby|penthouse)(?:\s+(?:floor|level))?$/i;
@@ -174,21 +174,24 @@ function isUnitOrLevel(part: string): boolean {
 
 /**
  * The street line of a Connecteam location `address` (#234). When the first
- * comma-separated part is a unit or level ("Unit 3", "Level 2"), the street
- * line runs on to the first street part before the part that holds the state
- * and postcode: "Unit 3, 100 Sample Street, Sampleville VIC 3000" keeps
- * "Unit 3, 100 Sample Street", and "Level 2, Sample Tower, 100 Sample
- * Street, …" keeps all three. A suburb in its own part, just before a part
- * holding only the state and postcode, is never taken for the street. In
- * every other case it's the first part, as it always was: a first part that
- * is a street, or isn't a unit or level; no state-and-postcode part; or no
- * street part before it. Empty parts (a doubled or leading comma) are
- * skipped.
+ * comma-separated part is a unit or level ("Unit 3", "Level 2") and not
+ * itself a street, the street line runs on to the first street part before
+ * the part that holds the state and postcode: "Unit 3, 100 Sample Street,
+ * Sampleville VIC 3000" keeps "Unit 3, 100 Sample Street", and "Level 2,
+ * Sample Tower, 100 Sample Street, …" keeps all three. A suburb in its own
+ * part, just before a part holding only the state and postcode, is never
+ * taken for the street.
  *
- * Only an address that starts with a unit or level, then a street, maps to
- * something new; its first part was never a correct street line. For a
- * person already in EH, the new value differs from their Baseline, so their
- * residential address is sent to EH once, with the street line in full.
+ * Otherwise it's the first part, as the first-comma cut always gave: a first
+ * part that is a street, or isn't a unit or level; no state-and-postcode
+ * part; or no street part before it. The one change there is that empty
+ * parts (a doubled or leading comma) are skipped, so ", 100 Sample Street"
+ * gives "100 Sample Street", not a blank street line.
+ *
+ * A first part that holds a number but is a street this doesn't recognise
+ * ("Shop 12 Sample Mall", "Highway 1") can still have a later part joined on
+ * when that part ends in a street type; #247 tracks widening the street
+ * types to close it.
  */
 function streetLineOf(address: string): string {
   const parts = address.split(",").map((part) => part.trim()).filter((part) => part !== "");
@@ -197,14 +200,14 @@ function streetLineOf(address: string): string {
   const localityIndex = parts.findIndex((part, i) => i > 0 && STATE_AND_POSTCODE.test(part));
   if (localityIndex === -1) return firstPart;
   // With only the state and postcode in the locality part, the part before
-  // it is the suburb ("Wattle Grove"), unless it's a numbered street.
-  const suburbIndex =
-    STATE_AND_POSTCODE_ONLY.test(parts[localityIndex]!) && !STREET_NUMBER_AND_NAME.test(parts[localityIndex - 1]!)
-      ? localityIndex - 1
-      : localityIndex;
-  const streetIndex = parts.slice(1, suburbIndex).findIndex(isStreetPart);
+  // it is the suburb ("Wattle Grove"), unless it's a numbered street, so the
+  // search for the street stops before it.
+  const suburbOnItsOwn =
+    STATE_AND_POSTCODE_ONLY.test(parts[localityIndex]!) && !STREET_NUMBER_AND_NAME.test(parts[localityIndex - 1]!);
+  const streetSearchEnd = suburbOnItsOwn ? localityIndex - 1 : localityIndex;
+  const streetIndex = parts.findIndex((part, i) => i > 0 && i < streetSearchEnd && isStreetPart(part));
   if (streetIndex === -1) return firstPart;
-  return parts.slice(0, streetIndex + 2).join(", ");
+  return parts.slice(0, streetIndex + 1).join(", ");
 }
 
 export function phoneAu(v: unknown): string {

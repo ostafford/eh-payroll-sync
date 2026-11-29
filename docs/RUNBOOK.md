@@ -988,10 +988,16 @@ What to do after `update.sh` for a given release, beyond the update itself.
     A pair confirmed before #225 and never saved has no stored Baseline: it
     takes one at the link, and nothing is sent for it.
 
-  Every other address maps to the same street line as before, so nothing
-  else is resent. (One exception, harmless: an address with a leading comma,
-  ", 100 Sample Street, …", now maps to "100 Sample Street" instead of a
-  blank street line.)
+  Almost every other address maps to the same street line as before, so
+  nothing is resent for it. The exceptions:
+  - An address with a leading comma (", 100 Sample Street, …") now maps to
+    "100 Sample Street" instead of a blank street line.
+  - Rarely, a first part that holds a number but is a street the mapping
+    doesn't recognise (a shop on a mall or quay, "Highway 1") can have the
+    next part joined on when that part ends in a street type: "Shop 12
+    Sample Mall, Sample Arcade, …" maps to "Shop 12 Sample Mall, Sample
+    Arcade". That person's address is resent the same way as above. #247
+    tracks closing it.
 
 ### If `update.sh` stops at `git pull` (clones from before the field map left git)
 
