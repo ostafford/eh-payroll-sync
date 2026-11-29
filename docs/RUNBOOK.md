@@ -866,6 +866,14 @@ edit. Until then the alerts are known and harmless; tell the client so.
 and the **integrator** pauses and resumes the queue and reads `/health`. Allow
 about 30 minutes, plus a few seconds per waiting pair in step 5.
 
+**Before the call**, the payroll admin checks each **Linked employee** whose
+Connecteam address starts with a unit or level ("Unit 3, 100 Sample Street,
+…"), or takes another form #234's upgrade note lists. This release sends
+their full street line, so at their next edit their whole residential address
+goes from Connecteam once, overwriting EH's. Where EH holds a different, newer
+address, update Connecteam to match first (#234's step 4). The rest of #234's
+upgrade note is folded into the steps below.
+
 0. **Take the counts** (read-only, counts only, no names or ids):
 
    ```sh
@@ -882,9 +890,25 @@ about 30 minutes, plus a few seconds per waiting pair in step 5.
    `other_external_id` already synced or linked under a copied value. They keep
    working, since a stored Payroll ID wins (ADR-0011), so leave them alone. If
    any turn up, raise a follow-up issue.
+
+   Then check whether any waiting pair already has a stored Baseline:
+
+   ```sh
+   npx wrangler d1 execute eh-payroll-sync --remote --config wrangler.deploy.json --command "SELECT COUNT(*) AS with_baseline FROM pending_link WHERE baseline IS NOT NULL"
+   ```
+
+   `no such column: baseline` means the deployment is from before this
+   release, so none has: carry on. A count above `0` means it's already on
+   #225–#229. Then do #234's upgrade note, steps 1–3, before step 1 here, so
+   those pairs' stored Baselines are taken again with the new street line.
 1. **Update:** `./scripts/update.sh`, with the field map unchanged. It deploys
    this release and its migrations. People stay blocked, and nothing is lost,
-   because they have no Baseline yet.
+   because they have no Baseline yet. Updating before the link stage is safe
+   here, though #234's upgrade note runs its link-stage check first. That
+   order protects a stored Baseline, and step 0 found none. Blocked pairs
+   can't link until step 6, and step 5 takes their Baselines with the new
+   street line. A pair that links before then (EH held no External ID) takes
+   its Baseline at the link, so nothing is sent for it.
 2. **Switch the field map locally** (nothing live changes yet). First copy
    `clients/self/field-map.json` and `clients/self/field-picks.json` aside,
    to back out with.
@@ -910,7 +934,10 @@ about 30 minutes, plus a few seconds per waiting pair in step 5.
    a detail changed while they were blocked (Keep EH's / Use Connecteam's), or
    an EH External ID that isn't their Connecteam User ID (Link and replace, or
    pick a different EH employee). The hint suggests the EH employee where it
-   can. Save even when nothing needed a choice. It takes a Baseline for each
+   can. This is #234's link-stage check too: a Residential address still
+   listed for someone whose address starts with a unit or level really
+   differs, so pick Keep EH's if EH's is right. Save even when nothing needed
+   a choice. It takes a Baseline for each
    pair that has none yet (shown as **re-confirmed**), and lets the sweep
    retry every pair already approved (#229). A pair confirmed before this
    release has no Baseline, and falls back to the old behaviour unless it's
@@ -967,7 +994,9 @@ What to do for a given release, beyond the update itself: usually after
   a field holding EH Employee IDs follows "Switching the Payroll ID source to
   the CT User ID" instead.
 - **#234 (the street line keeps a unit or level):** do this one **before**
-  `update.sh`, in the order below. An address that starts with a unit or
+  `update.sh`, in the order below. A deployment switching its Payroll ID
+  source on the same call follows "Switching the Payroll ID source to the CT
+  User ID" instead, which fits these steps in. An address that starts with a unit or
   level, then the street ("Unit 3, 100 Sample Street, …", "Level 2, Sample
   Tower, 100 Sample Street, …"), was sent as that first part only ("Unit
   3"). It now maps to the full street line. A few rarer forms change too
