@@ -12,11 +12,16 @@
  * Each side is put in the form EH's bulk list (`/employee/unstructured`)
  * holds it in before comparing (#232), so a detail that differs only in
  * format isn't asked about. The forms come from the demo's list.
+ *
+ * The bulk list leaves out a super fund with no USI product (#236), so for
+ * someone it shows no fund for, EH's fund list is read and filled in first
+ * ({@link withSuperFunds}).
  */
 import { UNIT, unitsOf } from "../../src/sync/baseline.js";
 import { fieldLabel, groupLabel } from "../../src/sync/labels.js";
 import type { FieldMap } from "../../src/mapping/schema.js";
 import { readPhoneAu, type PhoneReading } from "../../src/mapping/transforms.js";
+import type { EhSuperFund } from "../../src/eh/types.js";
 
 export interface DifferingDetail {
   /** The unit the choice is for: a group's name, or the EH field's own. */
@@ -211,5 +216,77 @@ export function differingDetails(
     if (differing.length === 0) continue;
     out.push({ unit, label: groupLabel(unit) ?? fieldLabel(unit), fields: differing.map(fieldLabel) });
   }
+  return out;
+}
+
+/** The super fund slots EH's bulk list holds: `superFund1_…` to `superFund3_…`. */
+const SUPER_SLOTS = 3;
+const SUPER_FIELD = /^superFund\d_/;
+
+const blankValue = (v: unknown) => v === undefined || v === null || String(v).trim() === "";
+
+/**
+ * Whether EH's bulk-list record shows no super fund at all (#236). The list
+ * leaves out a fund with no USI product entirely, name and member number
+ * too, so such a record may still have a fund: {@link readSuperFunds} reads
+ * it.
+ */
+export function bulkShowsNoFund(record: Record<string, unknown>): boolean {
+  return Object.entries(record).every(([k, v]) => !/^superFund\d_(FundName|ProductCode|MemberNumber)$/.test(k) || blankValue(v));
+}
+
+/**
+ * EH's bulk-list record with the funds `/employee/{id}/superfund` returned
+ * for it filled in, in its own field forms, so they compare like any other
+ * detail (#236). A fund with no USI then differs only in its USI, a real
+ * difference. `null` (the funds couldn't be read) takes the record's super
+ * fields out, so the Super fund isn't asked about: it stays EH's and nothing
+ * is sent, rather than claiming EH has none. A record the bulk list already
+ * shows a fund on is returned as it is. Never changes `record`.
+ */
+export function withSuperFunds(record: Record<string, unknown>, funds: readonly EhSuperFund[] | null): Record<string, unknown> {
+  if (!bulkShowsNoFund(record)) return record;
+  if (funds === null) return Object.fromEntries(Object.entries(record).filter(([k]) => !SUPER_FIELD.test(k)));
+  const out = { ...record };
+  funds.slice(0, SUPER_SLOTS).forEach((f, i) => {
+    const slot = `superFund${i + 1}_`;
+    out[`${slot}FundName`] = f.name;
+    out[`${slot}ProductCode`] = f.superProduct?.productCode ?? null;
+    out[`${slot}MemberNumber`] = f.memberNumber;
+    out[`${slot}AllocatedPercentage`] = f.allocatedPercentage;
+    out[`${slot}FixedAmount`] = f.fixedAmount;
+    out[`${slot}EmployerNominatedFund`] = f.isEmployerNominatedFund;
+  });
+  return out;
+}
+
+/** One EH employee's funds as read for the link stage: `null` when they couldn't be read. */
+export interface EhSuperFundsRead {
+  ehEmployeeId: string;
+  funds: readonly EhSuperFund[] | null;
+}
+
+/**
+ * Reads the super funds of every EH employee the bulk list shows no fund
+ * for (#236), `concurrency` at a time, in list order. `read` returns `null`
+ * for a fund list it couldn't get: that person's Super fund is then left out
+ * of the comparison (see {@link withSuperFunds}). Nothing from a fund is
+ * printed or stored.
+ */
+export async function readSuperFunds(
+  records: readonly Record<string, unknown>[],
+  read: (ehEmployeeId: string) => Promise<readonly EhSuperFund[] | null>,
+  concurrency: number,
+): Promise<EhSuperFundsRead[]> {
+  const ids = records.filter(bulkShowsNoFund).map((r) => String(r.id));
+  const out: EhSuperFundsRead[] = new Array(ids.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < ids.length) {
+      const i = next++;
+      out[i] = { ehEmployeeId: ids[i]!, funds: await read(ids[i]!) };
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, ids.length) }, worker));
   return out;
 }

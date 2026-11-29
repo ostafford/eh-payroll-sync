@@ -11,11 +11,12 @@
  *  - POST .../employee/unstructured                 -> 201 { id, status, detailedStatus, operationType }
  *  - PUT  .../employee/unstructured/{id}            -> 200 same envelope
  *  - validation failures are HTTP 400 with { message: "Field: reason\n..." }
+ *  - GET .../employee/{id}/superfund                -> 200 [funds], one employee's (#236)
  *  - DELETE .../employee/{id}                       -> 200  (test cleanup only)
  */
 import { httpJson, type HttpResponse } from "../http/json.js";
 import { parseValidationBody, type EhFieldError } from "./errors.js";
-import type { EhEmployee, EhEmployeePayload, EhWriteResult } from "./types.js";
+import type { EhEmployee, EhEmployeePayload, EhSuperFund, EhWriteResult } from "./types.js";
 
 export type EhResult<T> =
   | { outcome: "ok"; data: T }
@@ -111,6 +112,17 @@ export class EhPayrollClient {
       out.push(...page);
       if (page.length < LIST_PAGE) return { outcome: "ok", data: out };
     }
+  }
+
+  /**
+   * One employee's super funds (#236). The bulk list leaves out a fund with
+   * no USI product, name and member number too; this list holds it. For the
+   * link stage, read-only.
+   */
+  async listSuperFunds(employeeId: string): Promise<EhResult<EhSuperFund[]>> {
+    const r = await this.#get(`/employee/${encodeURIComponent(employeeId)}/superfund`);
+    if (r.kind === "success") return { outcome: "ok", data: Array.isArray(r.body) ? (r.body as EhSuperFund[]) : [] };
+    return toResult(r);
   }
 
   /**

@@ -101,6 +101,22 @@ describe("EhPayrollClient.listEmployees", () => {
   });
 });
 
+describe("EhPayrollClient.listSuperFunds (#236)", () => {
+  const FUND = { id: 1, employeeId: 987, name: "Sample Fund", memberNumber: "100", allocatedPercentage: 100, superProduct: { productCode: null } };
+
+  it("returns the employee's super funds, which the bulk list can leave out", async () => {
+    const f = fakeFetch({ "GET /employee/987/superfund": { status: 200, body: [FUND] } });
+    expect(await new EhPayrollClient(cfg(f)).listSuperFunds("987")).toEqual({ outcome: "ok", data: [FUND] });
+    const [url] = (f as unknown as ReturnType<typeof vi.fn>).mock.calls[0]!;
+    expect(String(url)).toBe("https://eh.test/api/v2/business/555455/employee/987/superfund");
+  });
+
+  it("returns a failed read's outcome", async () => {
+    const f = fakeFetch({ "GET /employee/987/superfund": { status: 429, body: "slow down" } });
+    expect(await new EhPayrollClient(cfg(f)).listSuperFunds("987")).toMatchObject({ outcome: "retryable", status: 429 });
+  });
+});
+
 describe("EhPayrollClient.getEmployee", () => {
   it("returns the employee by EH id, or null on 404", async () => {
     const f = fakeFetch({

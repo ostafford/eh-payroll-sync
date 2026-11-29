@@ -53,6 +53,7 @@ const FIELD_LABEL: Record<string, string> = {
   superFund1_FundName: "Fund name",
   superFund1_MemberNumber: "Member number",
   superFund1_EmployerNominatedFund: "Employer nominated fund",
+  superFund1_AllocatedPercentage: "Allocated percentage",
 };
 
 /** EH's on-screen label for one of its fields; one not listed shows its API name. */

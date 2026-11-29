@@ -12,7 +12,7 @@ import { baselineAtConfirm } from "../../src/sync/baseline.js";
 import type { EhEmployeePayload } from "../../src/eh/types.js";
 import { compareKeys, type MatchKey } from "../../src/sync/precheck.js";
 import { clearLinkBlockedSql, linkChanges, pendingLinkSql, requeueLinksSql, type LinkChanges, type LinkUpsert } from "./link-changes.js";
-import { differingDetails, type DifferingDetail } from "./link-details.js";
+import { differingDetails, withSuperFunds, type DifferingDetail } from "./link-details.js";
 import { linkListInput, type LinkStageData } from "./link-input.js";
 import { buildLinkList, type LinkPendingRow } from "./link-list.js";
 import { createLinkScreen, linkScreenPeople, type LinkScreen } from "./link-screen.js";
@@ -62,13 +62,20 @@ function whenTheySync(print: (line: string) => void): void {
 
 /**
  * Each pair's details compared (#225): the mapped pack against EH's
- * bulk-list record, in memory only, with no per-person call. TFN and date
- * of birth are read here and never shown, logged or stored: only the names
- * of the details that differ leave it.
+ * bulk-list record, in memory only. The record has the super funds read for
+ * it filled in first (#236), the one per-person read. TFN and date of birth
+ * are read here and never shown, logged or stored: only the names of the
+ * details that differ leave it.
  */
 function detailsLookup(data: LinkStageData, fieldMap: FieldMap) {
   const users = new Map<number, ConnecteamUser>(data.ctUsers.map((u) => [u.userId, u]));
-  const ehById = new Map(data.ehEmployees.map((e) => [String(e.id), e]));
+  const funds = new Map((data.ehSuperFunds ?? []).map((r) => [r.ehEmployeeId, r.funds]));
+  const ehById = new Map(
+    data.ehEmployees.map((e) => {
+      const id = String(e.id);
+      return [id, funds.has(id) ? withSuperFunds(e, funds.get(id)!) : e];
+    }),
+  );
   const mapped = new Map<number, ReturnType<typeof applyFieldMap>>();
   const cache = new Map<string, readonly DifferingDetail[]>();
   const mappedOf = (u: ConnecteamUser) => mapped.get(u.userId) ?? mapped.set(u.userId, applyFieldMap(u, fieldMap)).get(u.userId)!;

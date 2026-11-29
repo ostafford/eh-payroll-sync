@@ -234,6 +234,39 @@ describe("the Baseline, taken when a pair is confirmed (#230)", () => {
     expect(await sentAtLinkUnchanged(storedBaseline(sql, 101)!, mia!)).toEqual(["surname"]);
   });
 
+  it("compares a super fund EH's bulk list leaves out against the fund list read for it (#236)", async () => {
+    // Jack's pack maps an APRA fund; EH's bulk record for him shows none.
+    const withFund = (u: ConnecteamUser): ConnecteamUser => ({
+      ...withNames(u),
+      customFields: [
+        ...withNames(u).customFields,
+        { customFieldId: 42920803, value: "00000000000001", type: "str", name: "Super Fund USI" },
+        { customFieldId: 42920782, value: "Sample Super Fund", type: "str", name: "Super Fund Name" },
+        { customFieldId: 42920804, value: "100000001", type: "str", name: "Member Number" },
+      ],
+    });
+    const jack = withFund(data().ctUsers[0]!);
+    // A real bulk record carries every super field, blank when its only fund has no USI.
+    const noFundInList = { superFund1_FundName: null, superFund1_ProductCode: null, superFund1_MemberNumber: null, superFund1_AllocatedPercentage: null };
+    const sameFund = { id: 1, employeeId: 40213, name: "Sample Super Fund", memberNumber: "100000001", allocatedPercentage: 100, fixedAmount: null, isEmployerNominatedFund: false };
+    const jackStatus = async (over: Partial<LinkStageData>) => {
+      let table = "";
+      const s = stage([], {
+        load: async () => data({ ...named(), ctUsers: [jack], ehEmployees: [{ ...data().ehEmployees[0]!, ...noFundInList }], ...over }),
+        drive: async (screen) => ((table = screen.table({ columns: 200, color: false }).join("\n")), "cancel"),
+        baseline: { secret: KEY, fieldMap },
+      });
+      await s.run();
+      return table.split("\n").find((l) => l.includes("Mitchell")) ?? "";
+    };
+    expect(await jackStatus({})).toContain("1 detail differs");
+    const read = (productCode: string | null) => ({ ehSuperFunds: [{ ehEmployeeId: "40213", funds: [{ ...sameFund, superProduct: { productCode } }] }] });
+    expect(await jackStatus(read("00000000000001"))).not.toContain("differ");
+    // EH's fund has no USI: still one detail (the USI), now a real difference.
+    expect(await jackStatus(read(null))).toContain("1 detail differs");
+    expect(await jackStatus({ ehSuperFunds: [{ ehEmployeeId: "40213", funds: null }] })).not.toContain("differ");
+  });
+
   it("keeps EH's for every detail the admin doesn't pick", async () => {
     const s = stage(["<return>", "<escape>"], { load: async () => named(), baseline: { secret: KEY, fieldMap } });
     await s.run();

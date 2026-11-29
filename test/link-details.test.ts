@@ -1,5 +1,6 @@
-import { describe, it, expect } from "vitest";
-import { differingDetails } from "../scripts/lib/link-details.js";
+import { describe, it, expect, vi } from "vitest";
+import { bulkShowsNoFund, differingDetails, readSuperFunds, withSuperFunds } from "../scripts/lib/link-details.js";
+import type { EhSuperFund } from "../src/eh/types.js";
 import { applyFieldMap } from "../src/mapping/apply.js";
 import { parseFieldMap } from "../src/mapping/schema.js";
 import { locationField } from "../src/mapping/transforms.js";
@@ -338,5 +339,117 @@ describe("differingDetails against EH's real formats (#232)", () => {
       expect(detailsAgainst({ bankAccount1_BSB: "000-001" }, { bankAccount1_BSB: 1 })).toEqual([]);
       expect(detailsAgainst({ bankAccount1_BSB: "012-345" }, { bankAccount1_BSB: "12345" })).toEqual([]);
     });
+  });
+});
+
+describe("a super fund EH's bulk list leaves out (#236)", () => {
+  /** A fund as `/employee/{id}/superfund` returns it: shapes from the demo, made-up values. */
+  const fund = (over: Partial<EhSuperFund> = {}): EhSuperFund => ({
+    id: 1,
+    employeeId: 40213,
+    name: "Sample Super Fund",
+    memberNumber: "100000001",
+    allocatedPercentage: 100,
+    fixedAmount: null,
+    isEmployerNominatedFund: false,
+    superProduct: { productCode: null },
+    ...over,
+  });
+  /** EH's bulk record for someone whose only fund has no USI: the list holds none of it. */
+  const noFundInList: Record<string, unknown> = {
+    id: 40213,
+    superFund1_FundName: null,
+    superFund1_ProductCode: null,
+    superFund1_MemberNumber: null,
+    superFund1_AllocatedPercentage: null,
+    superFund1_FixedAmount: null,
+    superFund1_EmployerNominatedFund: false,
+    superFund2_FundName: null,
+    superFund2_ProductCode: null,
+    superFund2_MemberNumber: null,
+  };
+  /** The demo field map's super fund, mapped from a pack with a USI. */
+  const ctFund = {
+    superFund1_ProductCode: "00 000 000 000 001",
+    superFund1_FundName: "Sample Super Fund",
+    superFund1_MemberNumber: "100000001",
+    superFund1_AllocatedPercentage: 100,
+  };
+  const superFund = (...fields: string[]) => [{ unit: "super", label: "Super fund", fields }];
+
+  it("asks only about the USI when EH holds the same fund without one", () => {
+    expect(differingDetails(ctFund, withSuperFunds(noFundInList, [fund()]), map)).toEqual(superFund("USI"));
+  });
+
+  it("lists a fund name or member number that really differs, with EH's on-screen labels", () => {
+    expect(differingDetails(ctFund, withSuperFunds(noFundInList, [fund({ name: "Another Fund", memberNumber: "9" })]), map)).toEqual(
+      superFund("USI", "Fund name", "Member number"),
+    );
+  });
+
+  it("asks about nothing when EH's fund matches, its USI included", () => {
+    const withUsi = fund({ superProduct: { productCode: "00000000000001" } });
+    expect(differingDetails(ctFund, withSuperFunds(noFundInList, [withUsi]), map)).toEqual([]);
+  });
+
+  it("still asks about every field when EH really holds no fund", () => {
+    expect(differingDetails(ctFund, withSuperFunds(noFundInList, []), map)).toEqual(
+      superFund("USI", "Fund name", "Member number", "Allocated percentage"),
+    );
+  });
+
+  it("leaves the Super fund out when EH's funds couldn't be read: Keep EH's, so nothing is sent", () => {
+    const record = withSuperFunds(noFundInList, null);
+    expect(differingDetails(ctFund, record, map)).toEqual([]);
+    expect(Object.keys(record).filter((k) => k.startsWith("superFund"))).toEqual([]);
+    expect(record.id).toBe(40213);
+  });
+
+  it("fills a second and third fund in order, and ignores any past the bulk list's three", () => {
+    const funds = [fund(), fund({ name: "Second" }), fund({ name: "Third" }), fund({ name: "Fourth" })];
+    const record = withSuperFunds(noFundInList, funds);
+    expect([record.superFund1_FundName, record.superFund2_FundName, record.superFund3_FundName]).toEqual(["Sample Super Fund", "Second", "Third"]);
+    expect(Object.values(record)).not.toContain("Fourth");
+  });
+
+  it("leaves a record the bulk list already shows a fund on as it is", () => {
+    const shown = { ...noFundInList, superFund1_FundName: "Listed Fund" };
+    expect(withSuperFunds(shown, [fund()])).toBe(shown);
+    expect(bulkShowsNoFund(shown)).toBe(false);
+    expect(bulkShowsNoFund(noFundInList)).toBe(true);
+    expect(bulkShowsNoFund(ehRecord)).toBe(false);
+  });
+
+  it("never changes the record it's given", () => {
+    const before = structuredClone(noFundInList);
+    withSuperFunds(noFundInList, [fund()]);
+    withSuperFunds(noFundInList, null);
+    expect(noFundInList).toEqual(before);
+  });
+});
+
+describe("readSuperFunds: who the link stage reads super funds for (#236)", () => {
+  const rec = (id: number, fundName: string | null) => ({ id, superFund1_FundName: fundName });
+
+  it("reads only the EH employees the bulk list shows no fund for, a few at a time", async () => {
+    let inFlight = 0;
+    let most = 0;
+    const read = vi.fn(async (id: string) => {
+      most = Math.max(most, ++inFlight);
+      await new Promise((r) => setTimeout(r, 1));
+      inFlight--;
+      return id === "3" ? null : [];
+    });
+    const records = [rec(1, "Listed"), rec(2, null), rec(3, null), rec(4, null), rec(5, null), rec(6, null)];
+    const out = await readSuperFunds(records, read, 2);
+    expect(read.mock.calls.map(([id]) => id).sort()).toEqual(["2", "3", "4", "5", "6"]);
+    expect(most).toBe(2);
+    expect(out).toEqual([
+      { ehEmployeeId: "2", funds: [] },
+      { ehEmployeeId: "3", funds: null },
+      { ehEmployeeId: "4", funds: [] },
+      { ehEmployeeId: "5", funds: [] },
+      { ehEmployeeId: "6", funds: [] },
+    ]);
   });
 });

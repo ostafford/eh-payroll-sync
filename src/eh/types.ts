@@ -16,6 +16,24 @@ export interface EhEmployee {
 }
 
 /**
+ * One of an employee's super funds, as GET .../employee/{id}/superfund
+ * returns it (#236). The bulk list leaves out a fund with no USI product
+ * entirely; this list holds it. Shapes confirmed on the demo, read-only.
+ */
+export interface EhSuperFund {
+  id: number;
+  employeeId: number;
+  name: string | null;
+  memberNumber: string | null;
+  allocatedPercentage: number | null;
+  fixedAmount: number | null;
+  isEmployerNominatedFund: boolean;
+  /** The fund's product; `productCode` is its USI, blank for a fund entered by name only. */
+  superProduct?: { productCode?: string | null } | null;
+  [key: string]: unknown;
+}
+
+/**
  * What a create/update returns - an outcome envelope, NOT the employee.
  * POST create -> 201, PUT update -> 200, both with this shape.
  */
