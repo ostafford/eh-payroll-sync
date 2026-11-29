@@ -383,23 +383,25 @@ describe("linkBlockedMessage (Can't-link alert, #227)", () => {
     );
   });
 
-  it("says their edits will be sent only where the fix keeps the pair; where it changes it, the re-confirm decides", () => {
-    const keeps: LinkBlock[] = [{ kind: "external_id_rejected" }, { kind: "replace_unconfirmed" }];
-    const changes: LinkBlock[] = [
-      { kind: "different_external_id" },
-      { kind: "replace_changed" },
-      { kind: "linked_in_sync", otherCtUserId: 555 },
-      { kind: "external_id_elsewhere", ehEmployeeId: "40500" },
-    ];
-    for (const block of keeps) {
-      expect(linkBlockedMessage(sam, "40213", block, userId)).toMatch(/Their Connecteam edits will be sent once they link\.$/);
-      expect(linkBlockedMessage(sam, "40213", block, { ...userId, pair: "before_baseline" })).toMatch(/Re-run the link stage so their edits are sent when they link\.$/);
+  it("says what happens to their edits by whether the fix keeps the pair, changes it, or could do either", () => {
+    const keeps: LinkBlock[] = [{ kind: "external_id_rejected" }];
+    const either: LinkBlock[] = [{ kind: "replace_unconfirmed" }, { kind: "external_id_elsewhere", ehEmployeeId: "40500" }];
+    const changes: LinkBlock[] = [{ kind: "different_external_id" }, { kind: "replace_changed" }, { kind: "linked_in_sync", otherCtUserId: 555 }];
+    const before = { ...userId, pair: "before_baseline" } as const;
+    for (const block of keeps) expect(linkBlockedMessage(sam, "40213", block, userId)).toMatch(/Their Connecteam edits will be sent once they link\.$/);
+    for (const block of either) expect(linkBlockedMessage(sam, "40213", block, userId).endsWith("If you keep this pair, their Connecteam edits will be sent once they link; if you change it, re-confirming shows which details differ.")).toBe(true);
+    for (const block of [...keeps, ...either]) {
+      expect(linkBlockedMessage(sam, "40213", block, before)).toMatch(/Re-run the link stage so their edits are sent when they link\.$/);
     }
     for (const block of changes) {
-      for (const pair of ["with_baseline", "before_baseline"] as const) {
-        expect(linkBlockedMessage(sam, "40213", block, { ...userId, pair }).endsWith("Re-confirming shows which of their details differ, so you choose what's sent.")).toBe(true);
-      }
+      for (const ctx of [userId, before]) expect(linkBlockedMessage(sam, "40213", block, ctx).endsWith("Re-confirming shows which of their details differ, so you choose what's sent.")).toBe(true);
     }
+  });
+
+  it("tells the admin to make a check agree when a replace had none: otherwise the link stage drops the replace", () => {
+    expect(linkBlockedMessage(sam, "40213", { kind: "replace_unconfirmed" }, userId)).toContain(
+      "Make one of them match in EH, then re-run the link stage, or pick a different EH employee.",
+    );
   });
 
   it("says nothing about edits once their EH employee is gone: picking another makes a new pair, confirmed afresh", () => {

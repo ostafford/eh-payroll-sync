@@ -528,7 +528,7 @@ function linkBlockReason(ehEmployeeId: string, b: LinkBlock, ctx: LinkBlockConte
     case "replace_changed":
       return `You chose to replace EH employee ${ehEmployeeId}'s **EH External ID**, but it changed after you confirmed, so it wasn't replaced. Re-run the link stage to check it and confirm again, or pick a different EH employee.`;
     case "replace_unconfirmed":
-      return `You chose to replace EH employee ${ehEmployeeId}'s **EH External ID**, but none of email, TFN, or name and date of birth agrees with that record, so it wasn't replaced. Check it's the same person in EH, then re-run the link stage, or pick a different EH employee.`;
+      return `You chose to replace EH employee ${ehEmployeeId}'s **EH External ID**, but none of email, TFN, or name and date of birth agrees with that record, so it wasn't replaced. Make one of them match in EH, then re-run the link stage, or pick a different EH employee.`;
   }
 }
 
@@ -571,29 +571,49 @@ function alertPersonLabel(ref: PersonRef): string {
  * the Edit pop-up: the alert says so, not that they'll be sent.
  */
 function linkBlockEdits(block: LinkBlock, pair: LinkBlockContext["pair"]): string {
-  if (pair === "none") return "";
-  switch (linkBlockFix(block)) {
+  switch (pair) {
     case "none":
       return "";
-    case "changes_pair":
-      return "Re-confirming shows which of their details differ, so you choose what's sent.";
-    case "keeps_pair":
-      return pair === "with_baseline"
-        ? "Their Connecteam edits will be sent once they link."
-        : "Re-run the link stage so their edits are sent when they link.";
+    case "before_baseline":
+      // Any re-run takes one; a changed pair then asks in the Edit pop-up.
+      switch (linkBlockFix(block)) {
+        case "none":
+          return "";
+        case "changes_pair":
+          return "Re-confirming shows which of their details differ, so you choose what's sent.";
+        case "keeps_pair":
+        case "either":
+          return "Re-run the link stage so their edits are sent when they link.";
+      }
+    case "with_baseline":
+      switch (linkBlockFix(block)) {
+        case "none":
+          return "";
+        case "keeps_pair":
+          return "Their Connecteam edits will be sent once they link.";
+        case "changes_pair":
+          return "Re-confirming shows which of their details differ, so you choose what's sent.";
+        case "either":
+          return "If you keep this pair, their Connecteam edits will be sent once they link; if you change it, re-confirming shows which details differ.";
+      }
   }
 }
 
-/** Whether the fix a reason suggests keeps the pair as saved, changes it, or (gone from EH) starts over. */
-function linkBlockFix(block: LinkBlock): "keeps_pair" | "changes_pair" | "none" {
+/**
+ * Whether the fix a reason suggests keeps the pair as saved (its Baseline
+ * kept), changes it (a new Baseline at re-confirmation), offers both, or
+ * (gone from EH) starts over.
+ */
+function linkBlockFix(block: LinkBlock): "keeps_pair" | "changes_pair" | "either" | "none" {
   switch (block.kind) {
     case "external_id_rejected":
-    case "replace_unconfirmed":
       return "keeps_pair";
+    case "replace_unconfirmed":
+    case "external_id_elsewhere":
+      return "either";
     case "different_external_id":
     case "replace_changed":
     case "linked_in_sync":
-    case "external_id_elsewhere":
       return "changes_pair";
     case "not_found":
       return "none";

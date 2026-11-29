@@ -1129,7 +1129,7 @@ describe("runSyncJob - link with the Baseline taken at confirmation (#230)", () 
     expect(store.log.map((l) => l.detail)).toEqual(["linked: Payroll ID, then sending jobTitle", "synced"]);
   });
 
-  it("tells the admin a blocked person's edits will be sent once they link, when the pair has a Baseline and the fix keeps it (#227)", async () => {
+  it("tells the admin their edits will be sent if they keep the pair, when it has a Baseline and a check could still agree (#227)", async () => {
     const store = await confirmedWhile(cloneUser());
     // Replace chosen, but no check agrees: the fix is to check EH and re-run, keeping the pair.
     store.pending.set(ME, { ...store.pending.get(ME)!, externalIdToReplace: "99999" });
@@ -1139,7 +1139,7 @@ describe("runSyncJob - link with the Baseline taken at confirmation (#230)", () 
 
     expect(await runSyncJob(job(), deps({ store, eh: eh as unknown as SyncDeps["eh"], ct }))).toMatchObject({ status: "collision" });
     expect(ct.channels).toHaveLength(1);
-    expect(ct.channels[0]!.text).toMatch(/Their Connecteam edits will be sent once they link\.$/);
+    expect(ct.channels[0]!.text).toMatch(/If you keep this pair, their Connecteam edits will be sent once they link; if you change it, re-confirming shows which details differ\.$/);
     expect(ct.channels[0]!.text).not.toContain("99999");
   });
 

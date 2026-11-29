@@ -265,7 +265,11 @@ describe("releasing Can't-link claims for a large Link list (#227)", () => {
     const outside = await noticeKey("link_blocked", 7000, ["can't link: EH employee 3 is gone from EH"]);
     for (const key of [first, last, outside]) expect(await shouldPostNotice(store, key, week, 1_000)).toBe(true);
 
-    for (const sql of clearLinkBlockedSql(ids, 2_000)!.split("\n")) await env.DB.prepare(sql).run();
+    // As the link stage sends it: the pending-link statement, then the release, in one string.
+    const { pendingLinkSql } = await import("../../scripts/lib/link-changes.js");
+    const upsert = ids.map((ctUserId) => ({ ctUserId, ehEmployeeId: String(ctUserId) }));
+    await env.DB.exec(`${pendingLinkSql({ upsert, remove: [] }, 2_000)}\n${clearLinkBlockedSql(ids, 2_000)}`);
+    expect(await store.getPendingLink(6999)).toMatchObject({ ehEmployeeId: "6999", confirmedAt: 2_000 });
 
     expect(await shouldPostNotice(store, first, week, 3_000)).toBe(true);
     expect(await shouldPostNotice(store, last, week, 3_000)).toBe(true);
