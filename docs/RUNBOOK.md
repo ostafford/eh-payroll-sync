@@ -965,6 +965,12 @@ What to do after `update.sh` for a given release, beyond the update itself.
   behaviour until it's saved again. A deployment whose Payroll ID comes from
   a field holding EH Employee IDs follows "Switching the Payroll ID source to
   the CT User ID" instead.
+- **#234 (the street line keeps a unit or level):** nothing to do. A Linked
+  employee whose Connecteam address starts with a unit or level on its own
+  ("Unit 3, 100 Sample Street, …") was sent only "Unit 3" before. Their next
+  sync sends their residential address to EH once, with the full street line
+  (an ordinary edit: no Success message). Every other address maps as it
+  did, so nothing else is resent.
 
 ### If `update.sh` stops at `git pull` (clones from before the field map left git)
 
