@@ -972,7 +972,11 @@ What to do after `update.sh` for a given release, beyond the update itself.
   from the person's Baseline:
   - A **Linked employee** has their residential address sent to EH once, at
     their next sync. That waits for their next edit in Connecteam. It's an
-    ordinary edit, so no Success message.
+    ordinary edit, so no Success message. The send **overwrites EH's
+    address** with Connecteam's: if you fixed a Linked employee's address by
+    hand in EH and their Connecteam address starts with a unit or level,
+    make the same fix in Connecteam before you deploy, or their next edit
+    puts Connecteam's back.
   - A **waiting pair** (confirmed, not yet linked) with a stored Baseline has
     the whole residential address sent at the link, and the Link notice
     names it as sent from Connecteam. That happens **even if you chose Keep
@@ -993,11 +997,14 @@ What to do after `update.sh` for a given release, beyond the update itself.
   - An address with a leading comma (", 100 Sample Street, …") now maps to
     "100 Sample Street" instead of a blank street line.
   - Rarely, a first part that holds a number but is a street the mapping
-    doesn't recognise (a shop on a mall or quay, "Highway 1") can have the
-    next part joined on when that part is numbered or ends in a street type:
+    doesn't recognise (a shop on a mall or quay, "Highway 1") has later
+    parts joined on, up to one that is numbered or ends in a street type:
     "Shop 12 Sample Mall, Sample Arcade, …" maps to "Shop 12 Sample Mall,
     Sample Arcade". That person's address is resent the same way as above.
-    #247 tracks closing it.
+  - A postal box first ("PO Box 12, 100 Sample Street, …") now maps to
+    "PO Box 12, 100 Sample Street", and is resent the same way.
+
+  #247 tracks closing both.
 
 ### If `update.sh` stops at `git pull` (clones from before the field map left git)
 

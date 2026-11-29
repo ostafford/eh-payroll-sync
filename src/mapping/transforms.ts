@@ -166,7 +166,7 @@ const FLOOR_NAME = /^(?:(?:lower|upper)\s+)?(?:ground|basement|mezzanine|lobby|p
  * a number ("Unit 3", "Level 2", "1st Floor", "Shop G12", "3"), is a named
  * floor, or is a single letter ("G"). A first part with no number could be an
  * unnumbered street the street-type list doesn't know ("Broadway", "The
- * Strand"), so it isn't treated as one.
+ * Strand"), so it isn't treated as a unit or level.
  */
 function isUnitOrLevel(part: string): boolean {
   return /\d/.test(part) || FLOOR_NAME.test(part) || /^[a-z]$/i.test(part);
@@ -190,8 +190,8 @@ function isUnitOrLevel(part: string): boolean {
  *
  * A first part that holds a number but is a street this doesn't recognise
  * ("Shop 12 Sample Mall", "Highway 1", "Sample Street 12") can still have a
- * later part joined on when that part is numbered or ends in a street type;
- * #247 tracks closing it.
+ * later part joined on when that part is numbered or ends in a street type.
+ * So can a postal box ("PO Box 12, 100 Sample Street"). #247 tracks both.
  */
 function streetLineOf(address: string): string {
   const parts = address.split(",").map((part) => part.trim()).filter((part) => part !== "");

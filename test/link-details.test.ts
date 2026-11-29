@@ -264,7 +264,7 @@ describe("differingDetails against EH's real formats (#232)", () => {
 
   const unitStreetLine = locationField({ address: "Unit 3, 100 Sample Street, Sampleville VIC 3000" }, "streetLine");
 
-  it("doesn't list a unit street address the field map now keeps whole (#234)", () => {
+  it("doesn't list a street address that starts with a unit, mapped in full (#234)", () => {
     expect(detailsAgainst({ residentialStreetAddress: unitStreetLine }, { residentialStreetAddress: "Unit 3, 100 Sample Street" })).toEqual([]);
   });
 
