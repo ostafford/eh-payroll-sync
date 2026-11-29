@@ -49,11 +49,13 @@ const FIELD_LABEL: Record<string, string> = {
   bankAccount1_AccountName: "Account name",
   bankAccount1_BSB: "BSB",
   bankAccount1_AccountNumber: "Account number",
-  superFund1_ProductCode: "USI",
+  // EH's screen says "Product Code"; payroll admins know it as the USI.
+  superFund1_ProductCode: "Product code (USI)",
   superFund1_FundName: "Fund name",
   superFund1_MemberNumber: "Member number",
   superFund1_EmployerNominatedFund: "Employer nominated fund",
-  superFund1_AllocatedPercentage: "Allocated percentage",
+  // The Super Funds table's column: "The entire balance", a percentage or a fixed amount.
+  superFund1_AllocatedPercentage: "Pay into this fund",
 };
 
 /** EH's on-screen label for one of its fields; one not listed shows its API name. */
