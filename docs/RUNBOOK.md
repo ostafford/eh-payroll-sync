@@ -1050,7 +1050,37 @@ What to do for a given release, beyond the update itself: usually after
   - A postal box first ("PO Box 12, 100 Sample Street, …") now maps to
     "PO Box 12, 100 Sample Street".
 
-  #247 tracks closing the last two.
+  #247 changes the last two again (see its note). Taking both releases in
+  one update, those two addresses map as they did before #234 ("Shop 12
+  Sample Mall"), or to the street alone ("100 Sample Street").
+- **#247 (more street-address forms):** do this one **before** `update.sh`,
+  with the same steps as #234's note (1 to 5), and on the same call if both
+  are new to this deployment. It changes the street line of these forms
+  only, and each person whose street line changes has their residential
+  address sent from Connecteam once, as #234's note describes:
+  - A unit or level first, then the street, where #234 still sent only the
+    first part: the locality written with no state ("Sampleville 3000"),
+    split over parts ("Sampleville, VIC, 3000"), dotted ("Vic.", "N.S.W."),
+    postcode first ("Sampleville 3000 VIC") or with "Australia" and no
+    comma; or the street ending in a type #234's list left out (Mall, Quay,
+    Plaza, Broadway, Glen, Heights, a "Highway 1" route, and others). Now
+    the full street line.
+  - A unit, then a building name ending in a street type, then a numbered
+    street ("Unit 3, Sample Court, 100 Sample Street, …"): was "Unit 3,
+    Sample Court", now all three.
+  - A building first, then a numbered street ("Sample Shopping Centre, 100
+    Sample Street, …"): was the building alone, now both.
+  - A postal box first, then a street ("PO Box 12, 100 Sample Street, …"):
+    was "PO Box 12, 100 Sample Street" under #234, now "100 Sample Street".
+  - A first part that is a street #234 didn't recognise, holding a number,
+    then a part that isn't certainly a street ("Shop 12 Sample Mall, Sample
+    Arcade, …", "Highway 1, Wattle Grove, …", "Sample Rd (Lot 7), Sample
+    Vale Road, …"): #234 joined the two, now the first part alone, as before
+    #234. With a numbered street after it ("Shop 3 Sample Plaza, 100 Sample
+    Street, …") it's still joined.
+
+  In step 3, open each waiting pair whose Connecteam address takes one of
+  these forms. Every other address maps as #234 does.
 
 ### If `update.sh` stops at `git pull` (clones from before the field map left git)
 

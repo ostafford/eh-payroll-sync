@@ -136,8 +136,9 @@ export function locationField(v: unknown, part: "full" | "streetLine"): string {
  * postcode ("Sampleville VIC 3000", "VIC 3000", "Sampleville Victoria 3000"):
  * where the locality starts, so the street line ends before it.
  */
-const STATE_AND_POSTCODE =
-  /\b(?:NSW|VIC|QLD|SA|WA|TAS|NT|ACT|New South Wales|Victoria|Queensland|South Australia|Western Australia|Tasmania|Northern Territory|Australian Capital Territory)\s+\d{4}$/i;
+const STATES =
+  "NSW|VIC|QLD|SA|WA|TAS|NT|ACT|New South Wales|Victoria|Queensland|South Australia|Western Australia|Tasmania|Northern Territory|Australian Capital Territory";
+const STATE_AND_POSTCODE = new RegExp(`\\b(?:${STATES})\\s+\\d{4}$`, "i");
 
 /** A part holding only a state or territory and a postcode ("VIC 3000"), with the suburb in the part before it. */
 const STATE_AND_POSTCODE_ONLY = new RegExp(`^${STATE_AND_POSTCODE.source}`, "i");
@@ -150,13 +151,75 @@ const STATE_AND_POSTCODE_ONLY = new RegExp(`^${STATE_AND_POSTCODE.source}`, "i")
 const STREET_NUMBER_AND_NAME = /^\d+[a-z]?(?:[/-]\d+[a-z]?)*\s+\S/i;
 
 /** A part ending in a street type, with or without a number: "Sample Road", "Lot 5 Sample Road". */
-const ENDS_IN_STREET_TYPE =
-  /\b(?:Street|St|Road|Rd|Avenue|Ave|Av|Lane|Ln|Drive|Dr|Highway|Hwy|Court|Ct|Place|Pl|Crescent|Cres|Way|Parade|Pde|Boulevard|Blvd|Bvd|Close|Cl|Terrace|Tce|Circuit|Cct|Grove|Gr|Square|Sq|Esplanade|Esp|Track|Trail|Rise|Row|Mews|Walk|Promenade|Loop|Alley|Arcade|Freeway|Fwy|Parkway|Pkwy)\.?(?:\s+(?:North|South|East|West|N|S|E|W))?$/i;
+const STREET_TYPES =
+  "Street|St|Road|Rd|Avenue|Ave|Av|Lane|Ln|Drive|Dr|Highway|Hwy|Court|Ct|Place|Pl|Crescent|Cres|Way|Parade|Pde|Boulevard|Blvd|Bvd|Close|Cl|Terrace|Tce|Circuit|Cct|Grove|Gr|Square|Sq|Esplanade|Esp|Track|Trail|Rise|Row|Mews|Walk|Promenade|Loop|Alley|Arcade|Freeway|Fwy|Parkway|Pkwy";
+const ENDS_IN_STREET_TYPE = new RegExp(`\\b(?:${STREET_TYPES})\\.?(?:\\s+(?:North|South|East|West|N|S|E|W))?$`, "i");
 
-/** A comma-separated part that holds a street: a numbered street, or one ending in a street type. */
+/**
+ * A comma-separated part that holds a street as #234 recognised one: a
+ * numbered street, or one ending in a street type. Left as #234 wrote it, so
+ * every address #234 maps keeps its street line; #247's wider forms are
+ * {@link isOtherStreetPart}.
+ */
 function isStreetPart(part: string): boolean {
   return STREET_NUMBER_AND_NAME.test(part) || ENDS_IN_STREET_TYPE.test(part);
 }
+
+/** Street types #234's list left out. Plaza, Mall and Concourse also name shopping centres. */
+const OTHER_STREET_TYPES = "Mall|Quay|Wharf|Plaza|Broadway|Motorway|Glen|Vista|Heights|Ridge|Point|Bend|Chase|Corso|Concourse|Boardwalk|Strand";
+const ALL_STREET_TYPES = `${STREET_TYPES}|${OTHER_STREET_TYPES}`;
+
+/** A part ending in any street type, with any direction: "Sample Mall", "Sample Way Nth". */
+const ENDS_IN_ANY_STREET_TYPE = new RegExp(
+  `\\b(?:${ALL_STREET_TYPES})\\.?(?:\\s+(?:North|South|East|West|Nth|Sth|Est|Wst|N|S|E|W))?$`,
+  "i",
+);
+
+/** A part ending in a street type that names a shopping centre as often as a street. */
+const ENDS_IN_CENTRE_STREET_TYPE = /\b(?:Plaza|Mall|Concourse)$/i;
+
+/**
+ * A street type followed by more of the street: a bracket ("Sample Rd (Lot
+ * 7)"), a corner ("Cnr Sample Rd & Highway 31") or a house number written
+ * after the name ("Sample Street 12").
+ */
+const STREET_TYPE_THEN_MORE = new RegExp(`\\b(?:${ALL_STREET_TYPES})\\.?\\s*(?:\\(|&|\\d+[a-z]?$)`, "i");
+
+/** A numbered route: "Highway 1", "State Route 20", "Freeway A2". */
+const NUMBERED_ROUTE = /^(?:(?:State|National|Tourist|Metro)\s+)?(?:Route|Highway|Hwy|Freeway|Fwy|Motorway)\s+[a-z]?\d{1,3}[a-z]?$/i;
+
+/**
+ * A street number followed by a name, in any of the forms #234's
+ * {@link STREET_NUMBER_AND_NAME} reads, plus "No. 12 …", "#12 …" and
+ * "100A-B …".
+ */
+const ANY_STREET_NUMBER_AND_NAME = /^(?:No\.?\s*|#\s*)?\d+[a-z]?(?:[/-](?:\d+[a-z]?|[a-z]))*\s+\S/i;
+
+/** A street #234 didn't recognise: a street type it didn't list, a numbered route, or a number form it didn't read. */
+function isOtherStreetPart(part: string): boolean {
+  return (
+    ENDS_IN_ANY_STREET_TYPE.test(part) ||
+    STREET_TYPE_THEN_MORE.test(part) ||
+    NUMBERED_ROUTE.test(part) ||
+    ANY_STREET_NUMBER_AND_NAME.test(part)
+  );
+}
+
+/**
+ * A part that is certainly a street, not a building or estate: a street type
+ * with a number ("100 Sample Street", "Lot 5 Sample Road", "12 Sample Mall"),
+ * a corner ("Cnr Sample St & Other Rd") or a numbered route ("Highway 1").
+ * "Sample Court" could name a building, and "2 Sample Estate" an estate.
+ */
+function isCertainStreetPart(part: string): boolean {
+  return NUMBERED_ROUTE.test(part) || (ENDS_IN_ANY_STREET_TYPE.test(part) && /\d|&/.test(part));
+}
+
+/** A postal box: "PO Box 12", "P.O. Box 12", "GPO Box 12", "Locked Bag 5", "CMB 12". Not a rural mail box (RMB, RSD), which is a residential address. */
+const POSTAL_BOX = /^(?:(?:G\.?\s*)?P\.?\s*O\.?\s*Box|Post\s+Office\s+Box|Locked\s+Bag|Private\s+Bag|CMB|CMA)\b/i;
+
+/** A building named first: "Sample Shopping Centre", "Sample Tower", "Sample House". */
+const BUILDING_NAME = /\b(?:Centre|Center|Tower|Towers|House|Building|Complex|Chambers|Apartments|Residences)$/i;
 
 /** A floor named without a number: "Ground Floor", "Lower Ground", "Basement", "Mezzanine Level". */
 const FLOOR_NAME = /^(?:(?:lower|upper)\s+)?(?:ground|basement|mezzanine|lobby|penthouse)(?:\s+(?:floor|level))?$/i;
@@ -188,26 +251,94 @@ function isUnitOrLevel(part: string): boolean {
  * parts (a doubled or leading comma) are skipped, so ", 100 Sample Street"
  * gives "100 Sample Street", not a blank street line.
  *
- * A first part that holds a number but is a street this doesn't recognise
- * ("Shop 12 Sample Mall", "Highway 1", "Sample Street 12") can still have a
- * later part joined on when that part is numbered or ends in a street type.
- * So can a postal box ("PO Box 12, 100 Sample Street"). #247 tracks both.
+ * #247 widens this, changing only street lines #234 gets wrong:
+ * - The locality can be written without a state, with the state or postcode
+ *   in its own part, with dots ("Vic.", "N.S.W."), with "Australia" after it
+ *   and no comma, or postcode first. These are read only when no part ends
+ *   in a state and postcode as #234 reads one.
+ * - After a unit, the street is the part #234 finds, unless that part isn't
+ *   certainly a street (a street type with a number, a corner, a numbered
+ *   route) and one that is comes later: "Unit 3, Sample Court, 100 Sample
+ *   Street" keeps all three. When #234 finds none, it's a street type or form
+ *   #234's list left out, a shopping-centre type (Plaza, Mall) last.
+ * - A first part holding a number that is a street #234 didn't recognise
+ *   ("Shop 12 Sample Mall", "Highway 1", "Sample Rd (Lot 7)") is the whole
+ *   street line, unless a part that is certainly a street follows it: then
+ *   it's a shop or building, and that street is joined on as #234 did.
+ * - A building named first ("Sample Shopping Centre") has a part that is
+ *   certainly a street after it joined on.
+ * - A postal box first ("PO Box 12") is dropped when a street follows it.
  */
 function streetLineOf(address: string): string {
   const parts = address.split(",").map((part) => part.trim()).filter((part) => part !== "");
   const firstPart = parts[0] ?? "";
-  if (isStreetPart(firstPart) || !isUnitOrLevel(firstPart)) return firstPart;
-  const localityIndex = parts.findIndex((part, i) => i > 0 && STATE_AND_POSTCODE.test(part));
-  if (localityIndex === -1) return firstPart;
-  // With only the state and postcode in the locality part, the part before
-  // it is the suburb ("Wattle Grove"), unless it's a numbered street, so the
-  // search for the street stops before it.
-  const suburbOnItsOwn =
-    STATE_AND_POSTCODE_ONLY.test(parts[localityIndex]!) && !STREET_NUMBER_AND_NAME.test(parts[localityIndex - 1]!);
-  const streetSearchEnd = suburbOnItsOwn ? localityIndex - 1 : localityIndex;
-  const streetIndex = parts.findIndex((part, i) => i > 0 && i < streetSearchEnd && isStreetPart(part));
+  if (isStreetPart(firstPart)) return firstPart;
+  let first: "unit" | "postal box" | "other street" | "building";
+  if (isUnitOrLevel(firstPart)) {
+    first = POSTAL_BOX.test(firstPart) ? "postal box" : isOtherStreetPart(firstPart) ? "other street" : "unit";
+  } else if (BUILDING_NAME.test(firstPart)) {
+    first = "building";
+  } else {
+    return firstPart;
+  }
+  const searchEnd = streetSearchEnd(parts);
+  if (searchEnd === -1) return firstPart;
+  const find = (from: number, test: (part: string) => boolean) =>
+    parts.findIndex((part, i) => i > from && i < searchEnd && test(part));
+  // The street #234 finds, unless it's not certainly a street and one that
+  // is comes after it ("Unit 3, Sample Court, 100 Sample Street")
+  let streetIndex = find(0, isStreetPart);
+  if (streetIndex !== -1) {
+    const certain = isCertainStreetPart(parts[streetIndex]!) ? -1 : find(streetIndex, isCertainStreetPart);
+    if (certain !== -1) streetIndex = certain;
+  } else {
+    streetIndex = find(0, isCertainStreetPart);
+    if (streetIndex === -1) streetIndex = find(0, (part) => isOtherStreetPart(part) && !ENDS_IN_CENTRE_STREET_TYPE.test(part));
+    if (streetIndex === -1) streetIndex = find(0, isOtherStreetPart);
+  }
   if (streetIndex === -1) return firstPart;
-  return parts.slice(0, streetIndex + 1).join(", ");
+  // A first part that may be the street itself, or a building, takes only a certain street
+  if ((first === "other street" || first === "building") && !isCertainStreetPart(parts[streetIndex]!)) return firstPart;
+  return parts.slice(first === "postal box" ? 1 : 0, streetIndex + 1).join(", ");
+}
+
+/** A part holding only a state or territory. */
+const STATE_ONLY = new RegExp(`^(?:${STATES})$`, "i");
+
+/** A part holding only a postcode. */
+const POSTCODE_ONLY = /^\d{4}$/;
+
+/** A locality written another way: no state ("Sampleville 3000"), or postcode first ("Sampleville 3000 VIC", "3000 VIC"). */
+const OTHER_LOCALITY = new RegExp(`^(?:[^\\d]*[a-z][^\\d]*\\s+\\d{4}|(?:[^\\d]*\\s+)?\\d{4}\\s+(?:${STATES}))$`, "i");
+
+/** A locality part holding no suburb: only a state, a postcode, or both, in either order. */
+const NO_SUBURB = new RegExp(`^(?:(?:${STATES})(?:\\s+\\d{4})?|\\d{4}(?:\\s+(?:${STATES}))?)$`, "i");
+
+/** A part as {@link OTHER_LOCALITY} reads it: no dots ("Vic.", "N.S.W."), and no "Australia" after it. */
+function localityText(part: string): string {
+  return part.replace(/\./g, "").replace(/\s+Australia$/i, "").trim();
+}
+
+/**
+ * Where the search for the street stops: at the locality part, or at the
+ * suburb before it when the locality part holds no suburb ("VIC 3000"), as
+ * long as that part isn't a numbered street. -1 when there's no locality.
+ */
+function streetSearchEnd(parts: string[]): number {
+  const localityIndex = parts.findIndex((part, i) => i > 0 && STATE_AND_POSTCODE.test(part));
+  if (localityIndex !== -1) {
+    // #234's reading, unchanged
+    const suburbOnItsOwn =
+      STATE_AND_POSTCODE_ONLY.test(parts[localityIndex]!) && !STREET_NUMBER_AND_NAME.test(parts[localityIndex - 1]!);
+    return suburbOnItsOwn ? localityIndex - 1 : localityIndex;
+  }
+  const text = parts.map(localityText);
+  let start = text.findIndex((part, i) => i > 0 && (POSTCODE_ONLY.test(part) || OTHER_LOCALITY.test(part)));
+  if (start === -1) return -1;
+  // "…, Sampleville, VIC, 3000": the state in its own part before the postcode
+  if (POSTCODE_ONLY.test(text[start]!) && start > 1 && STATE_ONLY.test(text[start - 1]!)) start -= 1;
+  const suburbOnItsOwn = NO_SUBURB.test(text[start]!) && !ANY_STREET_NUMBER_AND_NAME.test(parts[start - 1]!);
+  return suburbOnItsOwn ? start - 1 : start;
 }
 
 export function phoneAu(v: unknown): string {
