@@ -21,36 +21,63 @@ The client needs, ready to sign in to:
 
 The integrator needs the repo cloned and `npm` working.
 
+> **EH External ID vs EH Employee ID**
+>
+> Employment Hero shows two IDs side by side on an employee's General
+> settings, and they're easy to mix up:
+>
+> - **External ID**: the ID the sync looks each person up by (its
+>   Payroll ID). By default it's their **Connecteam User ID**, which the sync
+>   writes into EH itself, so nothing needs copying into Connecteam.
+> - **Employee ID**: EH's own number for the record, also in its URL. The
+>   sync never matches on it or writes it.
+>
+> Only pick a Connecteam field for the EH External ID (stage 8) if another
+> system, such as an old payroll or an HR system, already set the External
+> IDs in EH and the client copied them into Connecteam. The field check
+> compares the field with EH's data first: one that holds EH Employee IDs
+> isn't taken, but can be kept only to suggest links in the link stage (the
+> EH Employee ID hint).
+
 **If the client's staff are already in Employment Hero,** the wizard shows
 what each person's approval will do at the end of the Field map stage (stage 9).
 It's read-only and covers everyone in the onboarding pack, approved or not. Each
 person is one of:
 
-- **Found: will be linked.** Their Payroll ID finds one EH employee and their
+- **Found: will be linked.** Their EH External ID finds one EH employee and their
   email, TFN or name + date of birth also agrees. Approval links them with no
   EH write.
 - **Found, but nothing else agrees: will be held.** Usually a typo in the
-  Payroll ID field. Fix it in Connecteam.
+  copied EH External ID field. Fix it in Connecteam.
 - **Not found: will be created,** or **will be held** if someone in EH has the
   same email, TFN or name + date of birth (the Pre-create check). Someone whose
   pack answers don't map yet is marked `details incomplete`: the sync asks them
   to finish first, then goes ahead. The same mark shows on anyone the sync would
   update (not a Linked employee, who gets only their changes).
-- **Payroll ID used twice.** Two Connecteam people share one, EH holds it on
+- **Payroll ID used twice.** Two Connecteam people share one EH External ID, EH holds it on
   two records, or the EH record it finds already belongs to someone else the
   sync has synced (approval would write over that person's record, then post
   an alert). Fix it before either is approved.
 - **Link will be blocked.** Approval tries a link (from the Link list, or by a
-  copied Payroll ID that agrees), but the link step would refuse it with a
-  System alert. The reason is shown: the EH record is already someone else's,
-  their Payroll ID is on a different EH record, the EH employee no longer
-  exists, or it has a different Payroll ID.
-- **No Payroll ID:** the client's Payroll ID field is set but blank for them,
-  so they get their Connecteam ID. Always listed; it needs a look only when
+  copied EH External ID that agrees), but the link step would refuse it,
+  write nothing, and post a Can't-link alert. The reason is shown: the EH
+  record is already someone else's, their External ID is on a different EH
+  record, the EH employee no longer exists, or it has a different EH External
+  ID. To fix: re-run the link stage, and replace the EH External ID or pick a
+  different EH employee. The wizard says how many, and carrying on needs a
+  typed `yes`, not just Enter; it doesn't stop the setup.
+- **No Payroll ID:** the client's EH External ID field is set but blank for them,
+  so they get their Connecteam User ID. Always listed; it needs a look only when
   they'd also be held.
-- **On the Link list: will be linked,** to the EH employee confirmed in the
-  link stage (a "New hire, not this person" row is created instead).
-- **In EH under this Payroll ID, but never synced.** EH holds their Payroll ID
+- **On the Link list: links, no EH write.** The EH employee confirmed in the
+  link stage already holds their EH External ID, so approval only links them.
+  This is the expected case when EH's External IDs already are the Connecteam
+  User IDs.
+- **On the Link list: links, writes External ID.** Approval links them and
+  writes only their EH External ID: EH had none, or the admin chose to replace
+  it (marked `replaces EH's External ID`). A Link list row saying "New hire,
+  not this person" shows under "Not found: will be created" instead.
+- **In EH under this Payroll ID, but never synced.** EH holds their EH External ID
   but the sync has no record of them (for example, after a reset). Approval
   writes their Connecteam details over that EH record, so check it's the same
   person.
@@ -59,11 +86,12 @@ person is one of:
 
 A terminated EH employee is marked `terminated`. On a live deployment the check
 also reads the sync's database (who has synced or is linked, their stored
-Payroll ID, and the Link list). At stage 9 of a first setup there's no database
+EH External ID, and the Link list). At stage 9 of a first setup there's no database
 yet, and it says so; once `.dev.vars` names one, a failed read stops the check.
 
 It prints Connecteam and EH ids and the names of the keys that agree, never a
-name or detail. It doesn't block: the wizard asks before carrying on.
+name or detail. It doesn't block: the wizard asks before carrying on (a typed
+`yes` when a link will be blocked).
 `--stage link` on a live deployment runs it again first, when the database and
 the Link list exist. Re-run it
 any time, before approving the packs, with:
@@ -87,7 +115,7 @@ webhook, longer for linking a large headcount, and up to 15 for Cloudflare to st
 | 5 | Connecteam: onboarding pack | Picks the pack from the list | A webhook secret is created (or kept, on a re-run) | 1 min |
 | 6 | Employment Hero: API key | Creates a key, pastes it (hidden) | — | 1–2 min |
 | 7 | Award classifications | Says whether they pay under an award; confirms it's installed in EH | The classifications imported into the "EH Pay Rate Template" dropdown (or "Nothing to do" on a re-run) | 1 min |
-| 8 | Connecteam field check | Confirms the matched fields (one "y"), picks any it asks about; reads the table; creates missing fields if offered; **attaches new fields to the onboarding pack** by hand | `28 ok · 0 required missing or wrong · 0 warnings` when everything is in place | 1–5 min |
+| 8 | Connecteam field check | Confirms the matched fields (one "y"), picks any it asks about; reads the table; creates missing fields if offered; **attaches new fields to the onboarding pack** by hand. The **EH External ID** row starts as "(Connecteam User ID) default"; change it only if another system already set EH's External IDs (see the box above) | `29 ok · 0 required to fix · 0 to check` when everything is in place | 1–5 min |
 | 9 | Field map | Nothing, unless their fields changed since a previous run; then reads the check before go-live and confirms to carry on | A new client: "Built your field map from your Connecteam fields". A re-run: "Nothing to change", or the differences to copy across. Then each pack person's outcome, problems first | 1–5 min |
 | 10 | Pay-run settings | Picks pay schedule, location and primary pay category from their EH lists, then the pay rate source | "Saved to …", then the tests pass | 1–2 min |
 | 11 | Provision Cloudflare resources | Confirms (the only question in this stage) | ✓ Database created · ✓ Database set up (4 steps) · ✓ Queues ready | 1 min |

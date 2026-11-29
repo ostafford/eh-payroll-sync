@@ -12,8 +12,8 @@ const OPTIONS: Record<string, string[]> = {
   "Australian resident for tax purposes?": ["Yes", "No"],
   "Have a HELP/STSL study debt?": ["Yes", "No"],
 };
-// Without its "Employee ID", which the check asks about as a possible EH
-// Payroll ID (#167): those tests add it back.
+// Without its "Employee ID", a candidate for the EH External ID row (#167,
+// #228): those tests add it back.
 const demoRaw = () =>
   DEMO_CUSTOM_FIELDS.filter((f) => f.name !== "Employee ID").map((f) => ({
     id: f.customFieldId,
@@ -30,15 +30,16 @@ const row = (rows: ReturnType<typeof checkFields>, name: string) => rows.find((r
 describe("checkFields", () => {
   it("passes the demo account: everything found but the optional hours field it doesn't have", () => {
     const rows = checkFields(demoRaw());
-    expect(rows.filter((r) => r.result.status !== "found").map((r) => r.name)).toEqual(["EH Payroll ID", "Standard hours per week"]);
-    expect(summarise(rows)).toEqual({ ok: 28, blocking: 0, warnings: 0, skipped: 2, toCreate: 0 });
+    expect(rows.filter((r) => r.result.status !== "found").map((r) => r.name)).toEqual(["EH External ID", "Standard hours per week"]);
+    expect(row(rows, "EH External ID").result.status).toBe("userId");
+    expect(summarise(rows)).toEqual({ ok: 29, blocking: 0, warnings: 0, skipped: 1, toCreate: 0 });
   });
 
   it("a missing required field blocks; a missing recommended one only warns", () => {
     const rows = checkFields(without("TFN").filter((f) => f.name !== "Suburb"));
     expect(row(rows, "TFN")).toMatchObject({ level: "required", blocking: true, result: { status: "missing" } });
     expect(row(rows, "Suburb")).toMatchObject({ level: "recommended", blocking: false, result: { status: "missing" } });
-    expect(summarise(rows)).toEqual({ ok: 26, blocking: 1, warnings: 1, skipped: 2, toCreate: 0 });
+    expect(summarise(rows)).toEqual({ ok: 27, blocking: 1, warnings: 1, skipped: 1, toCreate: 0 });
   });
 
   it("flags a wrong type, and blocks when the field is required", () => {
@@ -112,47 +113,57 @@ describe("checkFields", () => {
   it("a skipped recommended field is neither missing nor a warning", () => {
     const rows = checkFields(without("Suburb"), { Suburb: { skip: true } });
     expect(row(rows, "Suburb")).toMatchObject({ blocking: false, result: { status: "skipped" } });
-    expect(summarise(rows)).toEqual({ ok: 27, blocking: 0, warnings: 0, skipped: 3, toCreate: 0 });
+    expect(summarise(rows)).toEqual({ ok: 28, blocking: 0, warnings: 0, skipped: 2, toCreate: 0 });
     expect(renderFieldCheck(rows, { color: false }).trim().split("\n").at(-1)).toBe(
-      "27 ok · 0 required to fix · 0 to check · 3 not used",
+      "28 ok · 0 required to fix · 0 to check · 2 not used",
     );
   });
 
-  describe("EH Payroll ID: a client's own Payroll IDs (#167, ADR-0011)", () => {
+  describe("EH External ID: a client's own External IDs (#167, ADR-0011, #228)", () => {
     const text = { id: 910034, name: "Employee ID", type: "str", isEditableForUsers: false, dropdownOptions: [] };
+    const plainRow = (rows: ReturnType<typeof checkFields>) =>
+      renderFieldCheck(rows, { color: false }).split("\n").find((l) => l.includes("EH External ID"))!;
 
-    it("isn't needed: a client without one uses the Connecteam user id", () => {
-      expect(row(checkFields(demoRaw()), "EH Payroll ID")).toMatchObject({ level: "optional", blocking: false, result: { status: "missing" } });
+    it("starts from the Connecteam User ID: nothing to fix, and shown as the default", () => {
+      const rows = checkFields(demoRaw());
+      expect(row(rows, "EH External ID")).toMatchObject({ level: "optional", blocking: false, result: { status: "userId" } });
+      expect(plainRow(rows)).toMatch(/\[ok\] EH External ID\s+\(Connecteam User ID\)\s+default$/);
+      expect(row(checkFields(demoRaw(), { "EH External ID": { skip: true } }), "EH External ID").result).toEqual({ status: "userId" });
+    });
+
+    it("shows a kept EH Employee ID hint, and warns once its field is deleted", () => {
+      const kept = checkFields([...demoRaw(), text], { "EH External ID": { skip: true, hint: 910034 } });
+      expect(row(kept, "EH External ID").result).toEqual({ status: "userId", hint: { id: 910034, name: "Employee ID" } });
+      expect(plainRow(kept)).toMatch(/\[ok\] EH External ID\s+\(Connecteam User ID\)\s+default; hint "Employee ID"$/);
+
+      const gone = checkFields(demoRaw(), { "EH External ID": { skip: true, hint: 910034 } });
+      expect(row(gone, "EH External ID")).toMatchObject({ blocking: false, result: { status: "userId", hint: { id: 910034 } } });
+      expect(plainRow(gone)).toMatch(/\[!\] EH External ID\s+\(Connecteam User ID\)\s+hint field deleted$/);
+      expect(summarise(gone).warnings).toBe(1);
     });
 
     it("accepts a picked text field", () => {
-      const rows = checkFields([...demoRaw(), text], { "EH Payroll ID": { id: 910034 } });
-      expect(row(rows, "EH Payroll ID")).toMatchObject({ blocking: false, field: { id: 910034 }, result: { status: "found" } });
+      const rows = checkFields([...demoRaw(), text], { "EH External ID": { id: 910034 } });
+      expect(row(rows, "EH External ID")).toMatchObject({ blocking: false, field: { id: 910034 }, result: { status: "found" } });
     });
 
     it("blocks a number field, which can drop leading zeros", () => {
-      const rows = checkFields([...demoRaw(), { ...text, type: "number" }], { "EH Payroll ID": { id: 910034 } });
-      expect(row(rows, "EH Payroll ID")).toMatchObject({ blocking: true, result: { status: "wrongType", got: "number", want: "str" } });
+      const rows = checkFields([...demoRaw(), { ...text, type: "number" }], { "EH External ID": { id: 910034 } });
+      expect(row(rows, "EH External ID")).toMatchObject({ blocking: true, result: { status: "wrongType", got: "number", want: "str" } });
       expect(renderFieldCheck(rows, { color: false }).replace(/\n {8}(?![\[WF])/g, " ")).toContain("leading zeros");
     });
 
     it("blocks a picked field that was since deleted: everyone would quietly fall back to the user id", () => {
-      const rows = checkFields(demoRaw(), { "EH Payroll ID": { id: 910034 } });
-      expect(row(rows, "EH Payroll ID")).toMatchObject({ blocking: true, result: { status: "stalePick", id: 910034 } });
+      const rows = checkFields(demoRaw(), { "EH External ID": { id: 910034 } });
+      expect(row(rows, "EH External ID")).toMatchObject({ blocking: true, result: { status: "stalePick", id: 910034 } });
     });
 
-    it("never takes a field by name alone: an ID-like field waits for the human to decide", () => {
-      const rows = checkFields([...demoRaw(), text]);
-      expect(row(rows, "EH Payroll ID")).toMatchObject({ blocking: false, result: { status: "toAsk" } });
-      expect(row(rows, "EH Payroll ID").field).toBeUndefined();
-      expect(row(checkFields([...demoRaw(), text], { "EH Payroll ID": { skip: true } }), "EH Payroll ID").result.status).toBe("skipped");
-    });
-
-    it("asks even about a field named \"Payroll ID\": switching everyone's key needs a human", () => {
-      const named = { ...text, name: "Payroll ID" };
-      expect(row(checkFields([...demoRaw(), named]), "EH Payroll ID")).toMatchObject({
-        result: { status: "toAsk", candidates: [{ id: 910034, name: "Payroll ID" }] },
-      });
+    it("never takes or suggests a field by name, even \"External ID\" or an ID-like one", () => {
+      for (const name of ["Employee ID", "External ID", "Payroll ID"]) {
+        const rows = checkFields([...demoRaw(), { ...text, name }]);
+        expect(row(rows, "EH External ID")).toMatchObject({ blocking: false, result: { status: "userId" } });
+        expect(row(rows, "EH External ID").field).toBeUndefined();
+      }
     });
   });
 
@@ -316,7 +327,7 @@ describe("renderFieldCheck: the combined table", () => {
   });
 
   it("ends with a summary", () => {
-    expect(plain().trim().split("\n").at(-1)).toBe("27 ok · 1 required to fix · 0 to check · 2 not used");
+    expect(plain().trim().split("\n").at(-1)).toBe("28 ok · 1 required to fix · 0 to check · 1 not used");
   });
 
   it("fits a 100-column terminal, numbered or not", () => {

@@ -253,6 +253,32 @@ describe("classifyAll", () => {
       expect(one(person(), [eh({ id: 12, externalId: "e0042" })], { records: list }).outcome).toBe("on-link-list");
     });
 
+    describe("tells 'links, no EH write' from 'links, writes External ID' (#228, #221)", () => {
+      const list = records({ pendingLinks: [{ ctUserId: 100, ehEmployeeId: "12" }] });
+      const render = (r: ReturnType<typeof one>) => renderPreflight([r], 1, { recordsRead: true });
+
+      it("no EH write when the target already holds their External ID", () => {
+        const r = one(person(), [eh({ id: 12, externalId: "e0042 " })], { records: list });
+        expect(r).toMatchObject({ outcome: "on-link-list", externalIdWrite: "none" });
+        expect(render(r)).toContain("✅ On the Link list: links, no EH write (1)");
+        expect(render(r)).not.toContain("writes External ID");
+      });
+
+      it("writes their External ID when the target has none", () => {
+        const r = one(person(), [eh({ id: 12 })], { records: list });
+        expect(r).toMatchObject({ outcome: "on-link-list", externalIdWrite: "blank" });
+        expect(render(r)).toContain("✅ On the Link list: links, writes External ID (1)");
+        expect(render(r)).toContain("Connecteam 100 -> EH 12\n");
+      });
+
+      it("writes it, saying so, when the admin chose to replace EH's", () => {
+        const replacing = records({ pendingLinks: [{ ctUserId: 100, ehEmployeeId: "12", externalIdToReplace: "OTHER-1" }] });
+        const r = one(person({ payload: { emailAddress: "jack@example.com" } as any }), [eh({ id: 12, externalId: "OTHER-1", emailAddress: "jack@example.com" })], { records: replacing });
+        expect(r).toMatchObject({ outcome: "on-link-list", externalIdWrite: "replace" });
+        expect(render(r)).toContain("Connecteam 100 -> EH 12 [replaces EH's External ID]");
+      });
+    });
+
     describe("blocked by the link step, in its order", () => {
       const list = records({ pendingLinks: [{ ctUserId: 100, ehEmployeeId: "12" }] });
       const blocked = (records: PreflightRecords, list: PreflightEhEmployee[]) => one(person(), list, { records });
@@ -346,7 +372,7 @@ describe("renderPreflight", () => {
   it("shows the Link list's rows", () => {
     const linked = records({ pendingLinks: [{ ctUserId: 21, ehEmployeeId: "5" }, { ctUserId: 22, ehEmployeeId: null }] });
     const out = renderPreflight(classifyAll([person({ ctUserId: 21 }), person({ ctUserId: 22, payrollId: "E0100" })], [eh({ id: 5 })], opts({ records: linked })), 1, { recordsRead: true });
-    expect(out).toContain("On the Link list: will be linked (1)");
+    expect(out).toContain("On the Link list: links, writes External ID (1)");
     expect(out).toContain("Connecteam 21 -> EH 5");
     expect(out).toContain("Connecteam 22 [Link list: new hire]");
   });

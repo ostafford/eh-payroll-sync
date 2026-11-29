@@ -7,13 +7,14 @@
  *     "Title": { "skip": true }, "BSB": { "create": true } }
  *
  * `create` is a choice still waiting on create-fields, which replaces it with
- * the new field's ID.
+ * the new field's ID. The EH External ID row's skip may keep a field as the
+ * EH Employee ID hint (#228): `{ "skip": true, "hint": 42920893 }`.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { FieldPicks } from "./field-resolve.js";
-import { FIELD_SPEC, requiredForSync } from "./field-spec.js";
+import { EXTERNAL_ID_ROW, FIELD_SPEC, LEGACY_EXTERNAL_ID_ROW, requiredForSync } from "./field-spec.js";
 
 export const fieldPicksPath = (client: string): string =>
   join(dirname(fileURLToPath(import.meta.url)), "..", "..", "clients", client, "field-picks.json");
@@ -23,6 +24,11 @@ export function loadFieldPicks(path: string): FieldPicks {
   if (!existsSync(path)) return {};
   const raw = JSON.parse(readFileSync(path, "utf8"));
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error(`${path}: expected an object of { "<field>": { "id": <number> } }`);
+  // Saved before the row was renamed (#228): read under its new name, and saved so on the next change.
+  if (LEGACY_EXTERNAL_ID_ROW in raw) {
+    if (!(EXTERNAL_ID_ROW in raw)) raw[EXTERNAL_ID_ROW] = raw[LEGACY_EXTERNAL_ID_ROW];
+    delete raw[LEGACY_EXTERNAL_ID_ROW];
+  }
   for (const [name, pick] of Object.entries(raw)) {
     const spec = FIELD_SPEC.find((s) => s.name === name);
     if (!spec) throw new Error(`${path}: "${name}" is not a field the sync needs`);
@@ -33,6 +39,11 @@ export function loadFieldPicks(path: string): FieldPicks {
     }
     if ((pick as any)?.skip === true) {
       if (requiredForSync(spec)) throw new Error(`${path}: "${name}" is required, so it can't be skipped`);
+      const hint = (pick as any).hint;
+      if (hint !== undefined) {
+        if (spec.target.kind !== "payrollId") throw new Error(`${path}: only "${EXTERNAL_ID_ROW}" can keep an EH Employee ID hint`);
+        if (!Number.isInteger(hint) || hint <= 0) throw new Error(`${path}: "${name}".hint must be a Connecteam field id`);
+      }
       continue;
     }
     const id = (pick as any)?.id;

@@ -51,7 +51,11 @@ export type FieldPick =
       /** Answers that leave the employee out of the sync entirely (rules.exclude); each is also `null` in `options`. */
       exclude?: string[];
     }
-  | { skip: true }
+  /**
+   * Not used. On the EH External ID row (#228) that means their Connecteam
+   * User ID, and `hint` is the field kept only as the EH Employee ID hint.
+   */
+  | { skip: true; hint?: number }
   | { create: true }
   | { profile: true };
 
@@ -69,7 +73,7 @@ export const syncedOptions = (options: OptionMap): Record<string, string> =>
 /** A pick's option map, if it has one. */
 export const optionsOf = (pick: FieldPick | undefined): OptionMap | undefined => (pick && "id" in pick ? pick.options : undefined);
 
-/** `identity.externalIdFrom` for the picked field, with its name for the notices (ADR-0011). */
+/** `identity.externalIdFrom` for the picked field, with its name for the notices (ADR-0011). Also names the EH Employee ID hint's field (#228). */
 export function payrollIdFrom(
   fields: readonly CustomFieldDefinition[],
   id: number | undefined,
@@ -105,3 +109,6 @@ export function resolveField(spec: FieldSpec, fields: FieldDef[], picks: FieldPi
   if (more.length) return { status: "ambiguous", candidates: current };
   return { status: "matched", field: only, picked: false };
 }
+
+/** The EH Employee ID hint the EH External ID row's pick keeps (#228), or undefined. */
+export const hintOf = (pick: FieldPick | undefined): number | undefined => (pick && "skip" in pick ? pick.hint : undefined);

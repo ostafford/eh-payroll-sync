@@ -120,8 +120,9 @@ Each scenario's expected result is what passes. Anything else fails it.
 
 Run with `identity.externalIdFrom: { "customFieldId": <id> }` set in
 `clients/self/field-map.json`, the field being a Connecteam **text** field
-holding each fixture's EH Payroll ID. Follow the RUNBOOK rollout's "Payroll IDs
-from a Connecteam field" steps.
+holding each fixture's EH External ID. Follow the RUNBOOK rollout's "Payroll IDs
+from a Connecteam field" steps. Scenario 6 is the exception: it checks that the
+field check refuses a field holding EH Employee IDs, before anything is set.
 
 1. **Copied ID matches and a key agrees.**
    - [ ] Linked, with no EH write: the diff exits `0` with no changes at all.
@@ -133,6 +134,25 @@ from a Connecteam field" steps.
    - [ ] Held, and the notice says "Copy their EH Payroll ID into **‹field›** in Connecteam."
 5. **ID edited in Connecteam after the link.**
    - [ ] One admin alert; the stored key keeps working and nobody is re-keyed.
+6. **The wrong way round: a copied field holding EH Employee IDs** (#219, #228).
+   Fill a second Connecteam text field with each fixture's EH **Employee ID**
+   (EH's own record number, beside the External ID in General settings), not
+   its External ID. Run `npm run field-check`, change the **EH External ID**
+   row, answer `y` to "Does another system … already set the EH External ID",
+   and pick that field.
+   - [ ] The check prints counts only, mostly "an EH Employee ID", and doesn't
+         take the field: "holds EH Employee IDs, not EH External IDs".
+   - [ ] Answering `y` to "Use it only to suggest links in the link stage?"
+         saves `{ "skip": true, "hint": <id> }` in `field-picks.json`, and the
+         row reads `default; hint "<field>"`.
+   - [ ] After the Field map stage, `field-map.json` has
+         `identity.ehEmployeeIdHint` for that field, and `externalIdFrom` is
+         unchanged.
+   - [ ] In `--stage link`, a fixture whose EH External ID isn't their
+         Connecteam User ID gets that EH employee as a suggestion, just below
+         an email match.
+   - [ ] Put `field-picks.json` and `field-map.json` back afterwards if `self`
+         shouldn't keep the hint.
 
 ## Cleanup
 

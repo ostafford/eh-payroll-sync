@@ -24,9 +24,14 @@ export type Target =
     }
   | { kind: "taxDeclaration"; key: string }
   | { kind: "super"; key: string }
-  /** `identity.externalIdFrom`: the client's own Payroll IDs (ADR-0011). */
+  /** `identity.externalIdFrom`: the client's own EH External IDs (ADR-0011), and the EH Employee ID hint (#228). */
   | { kind: "payrollId" }
   | { kind: "none" };
+
+/** The field check's row for `identity.externalIdFrom` (#228). Saved picks may still carry its old name. */
+export const EXTERNAL_ID_ROW = "EH External ID";
+/** The row's name before #228, as older field-picks.json files have it. */
+export const LEGACY_EXTERNAL_ID_ROW = "EH Payroll ID";
 
 export interface FieldSpec {
   /** The name a created field gets. */
@@ -97,11 +102,13 @@ export const FIELD_SPEC: FieldSpec[] = [
   { name: "Gender", match: /^gender/i, group: "Identity", create: true,
     ct: { type: "dropdown", options: ["Male", "Female", "Other"], ...employee(PERSONAL) },
     target: { kind: "field", eh: "gender", transform: "dropdownValue", map: { Male: "Male", Female: "Female", Other: "Indeterminate" } } },
-  // Optional (ADR-0011): never taken by name, even "Payroll ID". The check asks
-  // about any ID-like field ("Employee ID"): the wrong one would re-key everyone.
-  { name: "EH Payroll ID", match: /payroll\s*id/i, group: "Identity", create: false,
-    about: "The Payroll ID each employee already has in Employment Hero, copied into Connecteam. Skip to use their Connecteam user ID.",
-    ct: { type: "str", numberNote: "A number field drops leading zeros, so a Payroll ID like 007421 would no longer match EH.", ...adminSet(PERSONAL) },
+  // Optional (ADR-0011): never taken by name, and starts from the Connecteam
+  // User ID (#228). A field is only picked once the admin says another system
+  // already set EH's External IDs, and then checked against EH's data: the
+  // wrong one (often the EH Employee ID) would re-key everyone.
+  { name: EXTERNAL_ID_ROW, match: /external\s*id/i, group: "Identity", create: false,
+    about: "The EH External ID each employee already has, set by another system and copied into Connecteam. Skip to use their Connecteam User ID.",
+    ct: { type: "str", numberNote: "A number field drops leading zeros, so an External ID like 007421 would no longer match EH.", ...adminSet(PERSONAL) },
     target: { kind: "payrollId" } },
 
   // --- Address
