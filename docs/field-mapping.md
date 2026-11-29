@@ -38,7 +38,7 @@ fills them in but nothing reads them.
 | Gender | 25145119 | `gender` | Male/Female → EH enum; Other → `Indeterminate`, which EH stores as **blank** (see below) |
 | `email` (top-level) | — | `emailAddress` | |
 | `phoneNumber` (top-level) | — | `mobilePhone` | `phoneAu` → E.164: a local `0…` gets `+61`; Australia's code in brackets (`(+61)`, `(61)`) reads as `+61`; its trunk 0 after `+61` (`(0)` or not) is dropped; `0011` / `0014`/`15`/`18`/`19` and `0061` read as `+` (#235), with or without a `+` typed before them (#238). Another country's `(0)` is kept (Italy dials it). A 13/1300/1800 number, a `00…` that isn't one of those prefixes, or a number with a `+` or dial-out prefix then a 0 (`+0412…`, `0011 0412…`: no country code starts with 0, #238), is a mapping issue, not sent |
-| Street Address | 25145120 | `residentialStreetAddress` | `.address` up to first comma; fragile — candidate for a dedicated "line 1" field |
+| Street Address | 25145120 | `residentialStreetAddress` | `.address` up to the first comma, except when that first part is a unit or level (holds a number, is a named floor, or is a single letter) and not itself a street: then on to the first street part (numbered, or ending in a street type) before the part ending in state + postcode. "Unit 3, 100 Sample St, Sampleville VIC 3000" → "Unit 3, 100 Sample St" (#234). A suburb in its own part before a state + postcode-only part is never the street. Empty parts are skipped. Known gaps: #247 |
 | Suburb | 42920715 | `residentialSuburb` | |
 | State | 42920838 | `residentialState` | direct; INTERNATIONAL → hold + correction message |
 | Postcode | 42923224 | `residentialPostCode` | string; zero-pad to 4 |

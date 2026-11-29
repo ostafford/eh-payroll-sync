@@ -955,7 +955,8 @@ this unaided.
 
 ### Upgrade notes
 
-What to do after `update.sh` for a given release, beyond the update itself.
+What to do for a given release, beyond the update itself: usually after
+`update.sh`, but a note that says "before" comes first.
 
 - **#225–#229 (Link list Baselines, Link and replace External ID, the
   Can't-link alert, the EH External ID setup check, a saved pair retried by
@@ -965,6 +966,62 @@ What to do after `update.sh` for a given release, beyond the update itself.
   behaviour until it's saved again. A deployment whose Payroll ID comes from
   a field holding EH Employee IDs follows "Switching the Payroll ID source to
   the CT User ID" instead.
+- **#234 (the street line keeps a unit or level):** do this one **before**
+  `update.sh`, in the order below. An address that starts with a unit or
+  level, then the street ("Unit 3, 100 Sample Street, …", "Level 2, Sample
+  Tower, 100 Sample Street, …"), was sent as that first part only ("Unit
+  3"). It now maps to the full street line. A few rarer forms change too
+  (listed at the end). For each person whose street line changes, the new
+  value differs from their Baseline, so their whole residential address
+  (street, suburb, state and postcode) is sent from Connecteam once,
+  **overwriting EH's**:
+  - A **Linked employee**: at their next sync, which waits for their next
+    edit in Connecteam. It's an ordinary edit, so no Success message.
+  - A **waiting pair** (confirmed, not yet linked) with a stored Baseline: at
+    the link, which can come as soon as the new code is live (the sweep
+    checks for approvals every minute). The Link notice names it as sent
+    from Connecteam. That happens **even if you chose Keep EH's** for it at
+    confirmation, because the cut street line was what you kept, and
+    re-running the link stage keeps the stored Baseline. A pair confirmed
+    before #225 and never saved has no stored Baseline: it takes one at the
+    link, and nothing is sent for it.
+
+  The link stage on your machine has to have the new mapping, and its
+  database has to be migrated, before it can show the right answer, while
+  the live Worker is still on the old code. So:
+
+  1. `git pull && npm ci`, then `npm run deploy:config` to rebuild
+     `wrangler.deploy.json`.
+  2. Apply any new migrations:
+     `npx wrangler d1 migrations apply eh-payroll-sync --remote --config wrangler.deploy.json`.
+     #234 adds none. The one a deployment from before #226 is missing
+     (`0010`) only adds a column, which the live Worker ignores. Without it
+     the link stage stops with `no such column: external_id_to_replace`.
+  3. `npm run link`. Open each waiting pair whose Connecteam address starts
+     with a unit or level (or matches a form at the end) in the Edit pop-up:
+     - Residential address **isn't listed**: Connecteam's address now
+       matches EH's, so the send changes nothing in EH.
+     - It **is listed**: something in the address still differs. Pick Keep
+       EH's there if EH's is right. That takes the Baseline again, so other
+       changes since confirmation are decided in the pop-up too.
+  4. For each **Linked employee** whose street line changes: if EH holds a
+     different, newer address (fixed by hand in EH, say), update Connecteam
+     to match, or their next edit puts Connecteam's back.
+  5. `./scripts/update.sh`. Its migrations step finds nothing left to apply.
+
+  Every other address maps to the same street line as before, so nothing is
+  sent for it. The rarer forms that change, each sent the same way:
+  - An address with a leading comma (", 100 Sample Street, …") now maps to
+    "100 Sample Street" instead of a blank street line.
+  - Rarely, a first part that holds a number but is a street the mapping
+    doesn't recognise (a shop on a mall or quay, "Highway 1") has later
+    parts joined on, up to one that is numbered or ends in a street type:
+    "Shop 12 Sample Mall, Sample Arcade, …" maps to "Shop 12 Sample Mall,
+    Sample Arcade".
+  - A postal box first ("PO Box 12, 100 Sample Street, …") now maps to
+    "PO Box 12, 100 Sample Street".
+
+  #247 tracks closing the last two.
 
 ### If `update.sh` stops at `git pull` (clones from before the field map left git)
 
