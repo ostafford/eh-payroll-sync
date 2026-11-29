@@ -44,15 +44,19 @@ live("Connecteam client (live account, read-only)", () => {
 
     // Some assignments point at users that no longer exist - getUser must
     // return null for those, and a real ConnecteamUser for a live one.
+    // The list comes back oldest first, and the demo's oldest assignments
+    // belong to users deleted since (past test runs), so the first few alone
+    // can miss every live user. Check both ends: the oldest few take the
+    // deleted-user path, the newest few find a live one.
+    const ends = [...new Set([...list.data.slice(0, 4), ...list.data.slice(-4)])];
     let sawLive = false;
-    for (const a of list.data.slice(0, 8)) {
+    for (const a of ends) {
       const r = await client.getUser(a.userId);
       expect(r.outcome).toBe("ok");
       if (r.outcome === "ok" && r.data) {
         sawLive = true;
         expect(r.data.userId).toBe(a.userId);
         expect(Array.isArray(r.data.customFields)).toBe(true);
-        break;
       }
     }
     expect(sawLive).toBe(true);
