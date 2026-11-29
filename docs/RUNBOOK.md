@@ -847,6 +847,92 @@ Back up `.dev.vars` afterwards.
 
 ---
 
+### Switching the Payroll ID source to the CT User ID
+
+For a live deployment whose field map reads the Payroll ID from a Connecteam
+field (`identity.externalIdFrom: { "customFieldId": … }`, ADR-0011), when
+EH's External IDs are really the Connecteam User IDs. The usual cause is a
+field holding each person's **EH Employee ID**, which EH shows right beside
+the External ID (#219). The symptom: repeated **Can't-link alerts** ("a
+different EH External ID") and `/health` `ops.pendingLinks` that never drops.
+
+**Not before this release** (#225–#229). An earlier build takes each pair's
+Baseline at the link, so edits made while someone was blocked would be lost,
+and a blocked person already approved isn't retried until their next profile
+edit. Until then the alerts are known and harmless; tell the client so.
+
+**On one call:** the client's **technical person** runs the commands, their
+**payroll admin** makes the Keep EH's / Use Connecteam's choices in step 5,
+and the **integrator** pauses and resumes the queue and reads `/health`. Allow
+about 30 minutes, plus a few seconds per waiting pair in step 5.
+
+0. **Take the counts** (read-only, counts only, no names or ids):
+
+   ```sh
+   npm run deploy:config
+   npx wrangler d1 execute eh-payroll-sync --remote --config wrangler.deploy.json --command "SELECT
+     (SELECT COUNT(*) FROM pending_link) AS waiting,
+     (SELECT COUNT(*) FROM pending_link WHERE NOT EXISTS (SELECT 1 FROM onboarding_state o WHERE o.ct_user_id = pending_link.ct_user_id AND o.status = 'completed')) AS not_yet_approved,
+     (SELECT COUNT(*) FROM employee_map WHERE linked_at IS NOT NULL) AS linked,
+     (SELECT COUNT(*) FROM employee_map WHERE external_id IS NOT NULL AND external_id <> CAST(ct_user_id AS TEXT)) AS other_external_id"
+   ```
+
+   `waiting` is the Link list (the same number as `ops.pendingLinks`), and
+   `not_yet_approved` is what it should drop to in step 7. People counted in
+   `other_external_id` already synced or linked under a copied value. They keep
+   working, since a stored Payroll ID wins (ADR-0011), so leave them alone. If
+   any turn up, raise a follow-up issue.
+1. **Update:** `./scripts/update.sh`, with the field map unchanged. It deploys
+   this release and its migrations. People stay blocked, and nothing is lost,
+   because they have no Baseline yet.
+2. **Switch the field map locally** (nothing live changes yet). First copy
+   `clients/self/field-map.json` and `clients/self/field-picks.json` aside,
+   to back out with.
+   1. `npm run field-check`, then type the **EH External ID** row's number.
+      Answer `y` to "Does another system … already set the EH External ID",
+      and pick the field in use now. The data check should say it holds EH
+      Employee IDs and refuse it. Answer `y` to "Use it only to suggest links
+      in the link stage?", so it becomes the **EH Employee ID hint**.
+      **Stop here** if the check says the field mostly holds EH External IDs:
+      it's the right field, and this procedure isn't the fix.
+   2. `npm run discover -- --client self` writes both into the kept
+      `clients/self/field-map.json`: `externalIdFrom: "userId"` and
+      `ehEmployeeIdHint`. Then `npm run validate-field-map`.
+3. **Go / no-go:** `npm run preflight` (read-only), which reads the local
+   field map. Every waiting person should be **On the Link list: links, no
+   EH write**: that proves EH already holds their Connecteam User ID. **links,
+   writes External ID** is fine too (EH had none, so the sync writes it). A
+   **Link will be blocked** row is dealt with in step 5.
+4. **Pause the queue** (see "Emergency stop"):
+   `npx wrangler queues pause-delivery eh-payroll-sync-queue`.
+5. **Re-run the link stage for every waiting pair:** `npm run link`, with the
+   payroll admin. **To review** lists only the pairs with something to decide:
+   a detail changed while they were blocked (Keep EH's / Use Connecteam's), or
+   an EH External ID that isn't their Connecteam User ID (Link and replace, or
+   pick a different EH employee). The hint suggests the EH employee where it
+   can. Save even when nothing needed a choice. It takes a Baseline for each
+   pair that has none yet (shown as **re-confirmed**), and lets the sweep
+   retry every pair already approved (#229). A pair confirmed before this
+   release has no Baseline, and falls back to the old behaviour unless it's
+   saved here.
+6. **Deploy the new field map:** `npm run deploy`.
+7. **Resume:** `npx wrangler queues resume-delivery eh-payroll-sync-queue`.
+   Approved people are re-queued by the 1-minute sweep and link within
+   minutes; the rest link at approval. Check that `/health` `ops.pendingLinks`
+   drops to step 0's `not_yet_approved`, `ops.queueBacklog` drains to `0`, and
+   the Can't-link alerts stop.
+
+**Why the pause matters:** everything queued during steps 5 and 6 must be
+handled by the Worker that uses the Connecteam User ID. Without the pause,
+saving the Link list first lets the old Worker re-queue and re-block everyone.
+Deploying first lets a profile edit in the gap link someone before step 5
+took their Baseline, so their edits made while blocked are lost.
+
+**To back out** before step 6: resume the queue and put `field-map.json` and
+`field-picks.json` back. Nothing live used them. After step 6, deploy the old
+field map again. Pairs keep the Baselines step 5 took, and anyone already
+linked stays linked under their Connecteam User ID.
+
 ## Updating the deployment
 
 ```bash
@@ -866,6 +952,19 @@ Linked employee ("Rotating keys"). Fails loudly on any step; the check
 stops it before anything on Cloudflare changes. Run by the client's
 IT, or by the integrator on a support call. A non-technical owner should not run
 this unaided.
+
+### Upgrade notes
+
+What to do after `update.sh` for a given release, beyond the update itself.
+
+- **#225–#229 (Link list Baselines, Link and replace External ID, the
+  Can't-link alert, the EH External ID setup check, a saved pair retried by
+  the sweep):** re-run the link stage
+  (`npm run link`) and save, for **every** waiting pair, so each takes its
+  Baseline. A pair confirmed before this release falls back to the old
+  behaviour until it's saved again. A deployment whose Payroll ID comes from
+  a field holding EH Employee IDs follows "Switching the Payroll ID source to
+  the CT User ID" instead.
 
 ### If `update.sh` stops at `git pull` (clones from before the field map left git)
 
@@ -947,8 +1046,9 @@ normal throughout.
    save (Keep EH's unless picked), counted as **re-confirmed**. stderr shows
    how long each load step took.
 
-   Anyone already approved but never synced (an old dead-letter, say) is
-   linked by the sweep within a minute of saving, with no profile edit.
+   Anyone already approved but never synced (an old dead-letter, or a link
+   that was blocked) is linked by the sweep within a minute of saving, with no
+   profile edit: every save lets the sweep retry each pair on the list.
 3. **Release the held approvals:**
    1. **Canary.** Pick 3–5 people from the Link list. Snapshot their EH records
       (`npm run eh-diff -- snapshot <EH id>...`), have the admin approve them,

@@ -217,6 +217,33 @@ describe("pending links the sweep picks up (#155)", () => {
   });
 });
 
+describe("a saved pair is retried by the sweep (#229)", () => {
+  const approve = (ctUserId: number) =>
+    store.writeOnboardingState([{ id: ctUserId + 1000, userId: ctUserId, status: "completed", isWaitingApproval: false }], 1);
+
+  it("the link stage's save clears the queued marker, changed or not, so an approved pair is queued again", async () => {
+    const { pendingLinkSql, requeueLinksSql } = await import("../../scripts/lib/link-changes.js");
+    await approve(1);
+    await approve(2);
+    await store.savePendingLink({ ctUserId: 1, ehEmployeeId: "40213", confirmedAt: 100 });
+    await store.savePendingLink({ ctUserId: 2, ehEmployeeId: "40377", confirmedAt: 100 });
+    await store.markLinksQueued([1, 2]); // both tried, and blocked
+    expect(await store.listUnsyncedLinks()).toEqual([]);
+
+    // Pair 1 re-saved (a new Baseline), pair 2 unchanged: both are on the list.
+    const sql = pendingLinkSql({ upsert: [{ ctUserId: 1, ehEmployeeId: "40213", baseline: null }], remove: [], replaceChoiceOnly: [] }, 200);
+    await env.DB.exec(`${sql}\n${requeueLinksSql([1, 2])}`);
+    expect((await store.listUnsyncedLinks()).sort()).toEqual([1, 2]);
+  });
+
+  it("works for 2,000 pairs in one statement", async () => {
+    const { requeueLinksSql } = await import("../../scripts/lib/link-changes.js");
+    const ids = Array.from({ length: 2000 }, (_, i) => 5000 + i);
+    await env.DB.prepare(requeueLinksSql(ids)!).run();
+    expect(requeueLinksSql([])).toBeNull();
+  });
+});
+
 describe("Held employees the daily recheck re-queues (#155)", () => {
   const row = (ctUserId: number, lastOutcome: string, updatedAt: number) =>
     env.DB.prepare("INSERT INTO employee_map (ct_user_id, last_outcome, updated_at) VALUES (?, ?, ?)")
