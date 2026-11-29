@@ -180,7 +180,7 @@ function isUnitOrLevel(part: string): boolean {
  * Sampleville VIC 3000" keeps "Unit 3, 100 Sample Street", and "Level 2,
  * Sample Tower, 100 Sample Street, …" keeps all three. A suburb in its own
  * part, just before a part holding only the state and postcode, is never
- * taken for the street.
+ * taken for the street (unless it's a numbered street).
  *
  * Otherwise it's the first part, as the first-comma cut always gave: a first
  * part that is a street, or isn't a unit or level; no state-and-postcode
