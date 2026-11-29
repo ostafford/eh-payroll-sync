@@ -1057,8 +1057,7 @@ What to do for a given release, beyond the update itself: usually after
   are new to this deployment. It changes the street line only where the
   first part is plainly a unit or level (a unit word and its number, like
   "Unit 3", "Unit 3/4", "Shop 1-3" or "Lot 7"; a bare number; or a floor),
-  a postal box,
-  or a building, in these forms. Each person whose street line changes has
+  a postal box, or a building, in these forms. Each person whose street line changes has
   their residential address sent from Connecteam once, as #234's note
   describes:
   - A unit or level first, then the street, where #234 still sent only the
