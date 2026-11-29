@@ -1054,34 +1054,36 @@ What to do for a given release, beyond the update itself: usually after
   Street"; see its note). The shop on a mall keeps #234's value.
 - **#247 (more street-address forms):** do this one **before** `update.sh`,
   with the same steps as #234's note (1 to 5), and on the same call if both
-  are new to this deployment. It changes the street line of these forms
-  only, and each person whose street line changes has their residential
-  address sent from Connecteam once, as #234's note describes:
+  are new to this deployment. It changes the street line only where the
+  first part is plainly a unit or level (a unit word and its number, like
+  "Unit 3", "Shop G12" or "Lot 7"; a bare number; or a floor), a postal box,
+  or a building, in these forms. Each person whose street line changes has
+  their residential address sent from Connecteam once, as #234's note
+  describes:
   - A unit or level first, then the street, where #234 still sent only the
     first part: the locality written with no state ("Sampleville 3000"),
     split over parts ("Sampleville, VIC, 3000"), dotted ("Vic.", "N.S.W."),
     postcode first ("Sampleville 3000 VIC") or with "Australia" and no
-    comma; or the street ending in a type #234's list left out (Mall, Quay,
-    Plaza, Broadway, Glen, Heights, a "Highway 1" route, and others). Now
-    the full street line.
+    comma; or a street #234 didn't read: a type its list left out (Mall,
+    Quay, Plaza, Broadway, Glen, Heights and others), or a numbered route
+    ("Highway 1"). Now the full street line.
   - A unit, then a building or estate name ("Sample Court", "2 Sample
     Estate"), then a certain street (a street type with a number, a corner,
     or a numbered route): "Unit 3, Sample Court, 100 Sample Street, …" was
     "Unit 3, Sample Court", now all three.
   - A building first, then a certain street ("Sample Shopping Centre, 100
     Sample Street, …"): was the building alone, now both.
-  - A postal box first, then a street ("PO Box 12, 100 Sample Street, …"):
-    was "PO Box 12, 100 Sample Street" under #234, now "100 Sample Street".
+  - A postal box first, then a street #234 reads or a certain street ("PO
+    Box 12, 100 Sample Street, …"): was "PO Box 12, 100 Sample Street"
+    under #234, now "100 Sample Street".
 
-  A first part that might be the street itself maps exactly as #234 maps
-  it, so nothing is sent for it: one holding a street type or a numbered
-  route ("Shop 12 Sample Mall, …", "Highway 1, …", "Sample Rd (Lot 7), …",
-  "Unit 4 Sample Heights, …", "Sample Court (Unit 3), …"), or a numbered
-  street name ("#12 Sample Gardens, …"). These can be a unit in a named
-  complex, which the text can't tell apart from a street. So #234's rare
-  join of a later part onto a first part that is the street ("Shop 12
-  Sample Mall, Sample Arcade, …" maps to "Shop 12 Sample Mall, Sample
-  Arcade") stays as it is.
+  Any other first part maps exactly as #234 maps it, so nothing is sent
+  for it: "Lot 5 Sample Cr, …", "Shop 12 Sample Mall, …", "Highway 1, …",
+  "Unit 4 Sample Heights, …", "Sample Court (Unit 3), …", "#12 Sample
+  Gardens, …". Each might be the street itself, or a unit in a named
+  complex, and the text can't tell which. So #234's rare join of a later
+  part onto a first part that is the street ("Shop 12 Sample Mall, Sample
+  Arcade, …" maps to "Shop 12 Sample Mall, Sample Arcade") stays as it is.
 
   In step 3, open each waiting pair whose Connecteam address takes one of
   these forms. Every other address maps as #234 does.
