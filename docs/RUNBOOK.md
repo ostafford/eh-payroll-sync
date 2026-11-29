@@ -1078,9 +1078,10 @@ What to do for a given release, beyond the update itself: usually after
     Mall, Sample Arcade, …", "Highway 1, Wattle Grove, …", "Sample Rd (Lot
     7), Sample Vale Road, …"): #234 joined the two, now the first part
     alone, as before #234. With a certain street after it ("Shop 12 Sample
-    Mall, 100 Sample Street, …") it's still joined. A unit in a named
-    complex ("Unit 4 Sample Heights, Sample Road, …") isn't one of these:
-    it maps as #234 does.
+    Mall, 100 Sample Street, …") it's still joined. A unit, lot or
+    numbered building in a named complex ("Unit 4 Sample Heights, Sample
+    Road, …", "Lot 12 Sample Ridge, Sample Road, …", "#12 Sample Gardens,
+    Sample Road, …") isn't one of these: it maps as #234 does.
 
   In step 3, open each waiting pair whose Connecteam address takes one of
   these forms. Every other address maps as #234 does.
