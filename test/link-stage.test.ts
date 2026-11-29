@@ -331,6 +331,17 @@ describe("Link and replace External ID, and the EH Employee ID hint (#226)", () 
     expect(s.execute.mock.calls[0]?.[0] ?? "").not.toMatch(/\(101,/);
   });
 
+  it("keeps a confirmed pair's Baseline when the admin only chooses Replace on a re-run, so their saved picks and edits made since stay (#227)", async () => {
+    const load = async () =>
+      data({ ...wrongWayRound(), pendingLinks: [{ ctUserId: 101, ehEmployeeId: "40377", hasBaseline: true, confirmedAt: 1762000000000 }] });
+    // Mia, whose EH External ID differs, is the first row: e opens her Edit pop-up; ↓ Enter on Replace, y to confirm.
+    const s = stage(["e", "<down>", "<return>", "y", "<escape>"], { load, baseline: { secret: KEY, fieldMap } });
+    await s.run();
+    const sql = s.execute.mock.calls[0]![0];
+    expect(sql).toContain("UPDATE pending_link SET external_id_to_replace = '40377' WHERE ct_user_id = 101;");
+    expect(sql).not.toMatch(/\(101,/);
+  });
+
   it("suggests the EH employee their EH Employee ID hint names, for the admin to confirm", async () => {
     const hinted = data({
       ctUsers: [{ ...ctUser(102, "Omar", "Haddad", "omar@example.com"), customFields: [{ customFieldId: 50000002, value: "40500", type: "str", name: "Employee ID" }] }],

@@ -562,57 +562,66 @@ function alertPersonLabel(ref: PersonRef): string {
   return name ? `${name} (Connecteam user ${ref.ctUserId})` : `Connecteam user ${ref.ctUserId}`;
 }
 
+const EDITS_SENT = "Their Connecteam edits will be sent once they link.";
+const EDITS_ON_RERUN = "Re-run the link stage so their edits are sent when they link.";
+const EDITS_CHOSEN = "Re-confirming shows which of their details differ, so you choose what's sent.";
+const EDITS_EITHER =
+  "If you keep this pair, their Connecteam edits will be sent once they link; if you change it, re-confirming shows which details differ.";
+
 /**
- * What happens to their edits (#218), or "" when nothing true can be said: a
- * link by a copied External ID has no pair to re-run, and once their EH
- * employee is gone the fix is a new pair, whose own confirmation decides.
- * Where the fix changes the pair, a re-confirm takes a new Baseline either
- * way, so edits made while blocked are sent only if the admin picks them in
- * the Edit pop-up: the alert says so, not that they'll be sent.
+ * What happens to their edits (#218), by the pending link and by what the
+ * reason's fix does to the pair (`linkBlockFix`). A pair saved unchanged, or
+ * with only its replace choice changed, keeps its Baseline, so edits made
+ * while blocked are sent once they link. A pair changed otherwise takes a new
+ * Baseline at re-confirmation, so they're sent only if the admin picks them
+ * in the Edit pop-up. A fix that could go either way says both. Without a
+ * Baseline, any re-run takes one. Nothing for a link by a copied External ID
+ * (no pair to re-run) or an EH employee gone from EH (a new pair, confirmed
+ * afresh).
  */
 function linkBlockEdits(block: LinkBlock, pair: LinkBlockContext["pair"]): string {
+  const fix = linkBlockFix(block);
   switch (pair) {
     case "none":
       return "";
     case "before_baseline":
-      // Any re-run takes one; a changed pair then asks in the Edit pop-up.
-      switch (linkBlockFix(block)) {
+      switch (fix) {
         case "none":
           return "";
         case "changes_pair":
-          return "Re-confirming shows which of their details differ, so you choose what's sent.";
+          return EDITS_CHOSEN;
         case "keeps_pair":
         case "either":
-          return "Re-run the link stage so their edits are sent when they link.";
+          return EDITS_ON_RERUN;
       }
     case "with_baseline":
-      switch (linkBlockFix(block)) {
+      switch (fix) {
         case "none":
           return "";
         case "keeps_pair":
-          return "Their Connecteam edits will be sent once they link.";
+          return EDITS_SENT;
         case "changes_pair":
-          return "Re-confirming shows which of their details differ, so you choose what's sent.";
+          return EDITS_CHOSEN;
         case "either":
-          return "If you keep this pair, their Connecteam edits will be sent once they link; if you change it, re-confirming shows which details differ.";
+          return EDITS_EITHER;
       }
   }
 }
 
 /**
- * Whether the fix a reason suggests keeps the pair as saved (its Baseline
- * kept), changes it (a new Baseline at re-confirmation), offers both, or
- * (gone from EH) starts over.
+ * Whether the fix a reason suggests keeps the pair (fix EH, or re-choose the
+ * replace on the same EH employee: its Baseline stays), changes it (another
+ * EH employee: a new Baseline), offers both, or (gone from EH) starts over.
  */
 function linkBlockFix(block: LinkBlock): "keeps_pair" | "changes_pair" | "either" | "none" {
   switch (block.kind) {
     case "external_id_rejected":
       return "keeps_pair";
+    case "different_external_id":
+    case "replace_changed":
     case "replace_unconfirmed":
     case "external_id_elsewhere":
       return "either";
-    case "different_external_id":
-    case "replace_changed":
     case "linked_in_sync":
       return "changes_pair";
     case "not_found":

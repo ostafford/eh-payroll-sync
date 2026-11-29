@@ -133,7 +133,7 @@ async function withBaselines(
     const replace = row.externalIdToReplace === undefined ? {} : { externalIdToReplace: row.externalIdToReplace };
     upsert.push({ ctUserId: row.ctUserId, ehEmployeeId: row.ehEmployeeId, baseline, ...replace });
   }
-  return { changes: { upsert, remove: changes.remove }, reconfirmed };
+  return { changes: { upsert, remove: changes.remove, replace: changes.replace }, reconfirmed };
 }
 
 /** Each load step's elapsed time, for stderr (#224): "Connecteam users 3.1 s · EH employees 4.0 s". */
@@ -182,7 +182,7 @@ export async function runLinkStage(deps: LinkStageDeps): Promise<LinkStageOutcom
     whenTheySync(deps.print);
     return rehearsed ? "rehearsed" : "unchanged";
   }
-  const changed = changes.upsert.length - reconfirmed;
+  const changed = changes.upsert.length - reconfirmed + changes.replace.length;
   const parts = [
     ...(changed || !reconfirmed ? [`${changed} link${changed === 1 ? "" : "s"} added or changed`] : []),
     ...(reconfirmed ? [`${reconfirmed} re-confirmed with a Baseline`] : []),

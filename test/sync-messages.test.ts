@@ -379,14 +379,20 @@ describe("linkBlockedMessage (Can't-link alert, #227)", () => {
     expect(linkBlockedMessage(sam, "40213", { kind: "different_external_id" }, userId)).toBe(
       "Can't link Sam Rivera (Connecteam user 17760356) to EH employee 40213.\n\n" +
         "That EH employee already has a different **EH External ID** from their **Connecteam User ID**. " +
-        "Re-run the link stage to replace it, or pick a different EH employee. Re-confirming shows which of their details differ, so you choose what's sent.",
+        "Re-run the link stage to replace it, or pick a different EH employee. If you keep this pair, their Connecteam edits will be sent once they link; if you change it, re-confirming shows which details differ.",
     );
   });
 
   it("says what happens to their edits by whether the fix keeps the pair, changes it, or could do either", () => {
     const keeps: LinkBlock[] = [{ kind: "external_id_rejected" }];
-    const either: LinkBlock[] = [{ kind: "replace_unconfirmed" }, { kind: "external_id_elsewhere", ehEmployeeId: "40500" }];
-    const changes: LinkBlock[] = [{ kind: "different_external_id" }, { kind: "replace_changed" }, { kind: "linked_in_sync", otherCtUserId: 555 }];
+    // A replace re-chosen on the same EH employee keeps the pair's Baseline, so replacing counts as keeping it.
+    const either: LinkBlock[] = [
+      { kind: "replace_unconfirmed" },
+      { kind: "external_id_elsewhere", ehEmployeeId: "40500" },
+      { kind: "different_external_id" },
+      { kind: "replace_changed" },
+    ];
+    const changes: LinkBlock[] = [{ kind: "linked_in_sync", otherCtUserId: 555 }];
     const before = { ...userId, pair: "before_baseline" } as const;
     for (const block of keeps) expect(linkBlockedMessage(sam, "40213", block, userId)).toMatch(/Their Connecteam edits will be sent once they link\.$/);
     for (const block of either) expect(linkBlockedMessage(sam, "40213", block, userId).endsWith("If you keep this pair, their Connecteam edits will be sent once they link; if you change it, re-confirming shows which details differ.")).toBe(true);
@@ -474,7 +480,7 @@ describe("linkBlockedMessage (Can't-link alert, #227)", () => {
       b.kind === "external_id_elsewhere" ? { ...b, ehEmployeeId: "1234567891" } : b.kind === "linked_in_sync" ? { ...b, otherCtUserId: 1234567892 } : b,
     );
     for (const block of wide) {
-      for (const ctx of [userId, { pair: "before_baseline", withUserId: false } as const]) {
+      for (const ctx of [userId, { pair: "with_baseline", withUserId: false } as const, { pair: "before_baseline", withUserId: false } as const]) {
         const text = linkBlockedMessage(long, "1234567890", block, ctx);
         expect(text.length).toBeLessThanOrEqual(500);
         expect(text).toMatch(/\.$/);

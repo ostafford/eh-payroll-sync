@@ -669,8 +669,8 @@ describe("runSyncJob - link on first approval (#150, ADR-0009)", () => {
     expect(ct.channels[0]!.text).toContain(
       "Can't link Sam Rivera (Connecteam user 17760356) to EH employee 40213.\n\nThat EH employee already has a different **EH External ID** from their **Connecteam User ID**.",
     );
-    // Its fix changes the pair, so a re-confirm takes a new Baseline either way.
-    expect(ct.channels[0]!.text).toContain("Re-confirming shows which of their details differ, so you choose what's sent.");
+    // Confirmed before #230 stored a Baseline: any re-run takes one.
+    expect(ct.channels[0]!.text).toContain("Re-run the link stage so their edits are sent when they link.");
     expect(ct.channels[0]!.text).not.toContain("99999");
   });
 
@@ -1143,15 +1143,14 @@ describe("runSyncJob - link with the Baseline taken at confirmation (#230)", () 
     expect(ct.channels[0]!.text).not.toContain("99999");
   });
 
-  it("says re-confirming lets the admin choose what's sent, when the fix changes the pair: a new Baseline is taken (#227)", async () => {
+  it("says what happens to their edits on each route when the fix could keep the pair (replace) or change it (#227)", async () => {
     const store = await confirmedWhile(cloneUser());
     const eh = handEntered();
     eh.getEmployee = async () => ({ outcome: "ok", data: { id: Number(TARGET), externalId: "99999", status: "Active" } });
     const ct = fakeCt(editJobTitle("Team Lead"));
 
     expect(await runSyncJob(job(), deps({ store, eh: eh as unknown as SyncDeps["eh"], ct }))).toMatchObject({ status: "collision" });
-    expect(ct.channels[0]!.text).toContain("Re-run the link stage to replace it, or pick a different EH employee. Re-confirming shows which of their details differ, so you choose what's sent.");
-    expect(ct.channels[0]!.text).not.toContain("will be sent once they link");
+    expect(ct.channels[0]!.text).toContain("Re-run the link stage to replace it, or pick a different EH employee. If you keep this pair, their Connecteam edits will be sent once they link; if you change it, re-confirming shows which details differ.");
   });
 
   it("posts the Link notice again for a pair re-confirmed after an undo, within the de-dup window", async () => {
