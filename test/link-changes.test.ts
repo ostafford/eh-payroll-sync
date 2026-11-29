@@ -61,17 +61,16 @@ describe("pendingLinkSql", () => {
 describe("clearLinkBlockedSql (#227)", () => {
   it("releases each saved pair's Can't-link alert claims, so a re-run that still blocks posts again", () => {
     expect(clearLinkBlockedSql([100, 104], 1762790400000)).toBe(
-      "UPDATE sync_meta SET num = 0, updated_at = 1762790400000 WHERE num > 0 AND " +
-        "(key GLOB 'notice:link_blocked:100:*' OR key GLOB 'notice:link_blocked:104:*');",
+      "UPDATE sync_meta SET num = 0, updated_at = 1762790400000 WHERE num > 0 AND key GLOB 'notice:link_blocked:*' " +
+        "AND substr(key, 21, instr(substr(key, 21), ':') - 1) IN ('100', '104');",
     );
   });
 
-  it("matches the key the sync claims the alert under, and no one else's", async () => {
-    const glob = (id: number) => new RegExp(`^${clearLinkBlockedSql([id], 0)!.match(/GLOB '([^']+)'/)![1]!.replace("*", ".*")}$`);
+  it("reads the user id from exactly where the sync's claim key puts it", async () => {
     const key = await noticeKey("link_blocked", 100, ["can't link: EH employee 40213 is gone from EH", "1"]);
-    expect(key).toMatch(glob(100));
-    expect(key).not.toMatch(glob(10));
-    expect(await noticeKey("link", 100, ["40213"])).not.toMatch(glob(100));
+    const from = 21;
+    const rest = key.slice(from - 1);
+    expect(rest.slice(0, rest.indexOf(":"))).toBe("100");
   });
 
   it("is null with no pair saved", () => {

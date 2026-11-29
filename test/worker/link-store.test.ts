@@ -253,3 +253,22 @@ describe("releasing a saved pair's Can't-link alert claims (#227)", () => {
     expect(await shouldPostNotice(store, otherKind, week, 3_000)).toBe(false);
   });
 });
+
+describe("releasing Can't-link claims for a large Link list (#227)", () => {
+  it("works for 2,000 pairs: D1 caps an expression's depth at 100, so it can't be one OR per pair", async () => {
+    const { clearLinkBlockedSql } = await import("../../scripts/lib/link-changes.js");
+    const { noticeKey, shouldPostNotice, HELD_NOTICE_DEDUPE_MS } = await import("../../src/sync/notices.js");
+    const week = HELD_NOTICE_DEDUPE_MS;
+    const ids = Array.from({ length: 2000 }, (_, i) => 5000 + i);
+    const first = await noticeKey("link_blocked", 5000, ["can't link: EH employee 1 is gone from EH"]);
+    const last = await noticeKey("link_blocked", 6999, ["can't link: EH employee 2 is gone from EH"]);
+    const outside = await noticeKey("link_blocked", 7000, ["can't link: EH employee 3 is gone from EH"]);
+    for (const key of [first, last, outside]) expect(await shouldPostNotice(store, key, week, 1_000)).toBe(true);
+
+    for (const sql of clearLinkBlockedSql(ids, 2_000)!.split("\n")) await env.DB.prepare(sql).run();
+
+    expect(await shouldPostNotice(store, first, week, 3_000)).toBe(true);
+    expect(await shouldPostNotice(store, last, week, 3_000)).toBe(true);
+    expect(await shouldPostNotice(store, outside, week, 3_000)).toBe(false);
+  });
+});

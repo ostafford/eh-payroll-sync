@@ -93,7 +93,12 @@ export async function noticeKey(
 
 /** What every {@link noticeKey} of one kind for one user starts with: the link stage releases a saved pair's Can't-link claims by it (#227). */
 export function noticeKeyPrefix(kind: NoticeKind, ctUserId: number): string {
-  return `notice:${kind}:${ctUserId}:`;
+  return `${noticeKindPrefix(kind)}${ctUserId}:`;
+}
+
+/** What every {@link noticeKey} of one kind starts with, before the user id. */
+export function noticeKindPrefix(kind: NoticeKind): string {
+  return `notice:${kind}:`;
 }
 
 /**

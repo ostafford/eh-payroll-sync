@@ -4,7 +4,7 @@
  * SQL through the built config.
  */
 import type { Baseline } from "../../src/sync/gateway.js";
-import { noticeKeyPrefix } from "../../src/sync/notices.js";
+import { noticeKindPrefix } from "../../src/sync/notices.js";
 import type { LinkPendingRow } from "./link-list.js";
 
 /** A row to add or change, with the Baseline taken at confirmation (#230) once the stage takes one. */
@@ -105,11 +105,22 @@ export function pendingLinkSql(changes: LinkChanges, confirmedAt: number): strin
  * The SQL that releases the Can't-link alert claims of the pairs just saved
  * (#227), or null for none. A claim is held for a week, so without this a
  * re-run that still blocks (say, after the admin fixed the other record in
- * EH and changed nothing on the list) would stay silent. GLOB, not LIKE: the
- * `_` in `link_blocked` is a LIKE wildcard. A 0 claim reads as never sent.
+ * EH and changed nothing on the list) would stay silent. A 0 claim reads as
+ * never sent.
+ *
+ * One GLOB on the kind, then the user id (between the kind's prefix and the
+ * next `:`) checked against one IN list: D1 caps an expression's depth at
+ * 100, so one OR per pair fails at about 99 pairs. GLOB, not LIKE: the `_`
+ * in `link_blocked` is a LIKE wildcard. The ids are quoted, as `substr`
+ * returns text.
  */
 export function clearLinkBlockedSql(ctUserIds: readonly number[], at: number): string | null {
   if (!ctUserIds.length) return null;
-  const keys = ctUserIds.map((id) => `key GLOB ${sqlText(`${noticeKeyPrefix("link_blocked", id)}*`)}`).join(" OR ");
-  return `UPDATE sync_meta SET num = 0, updated_at = ${at} WHERE num > 0 AND (${keys});`;
+  const prefix = noticeKindPrefix("link_blocked");
+  const from = prefix.length + 1;
+  const ids = ctUserIds.map((id) => sqlText(String(id))).join(", ");
+  return (
+    `UPDATE sync_meta SET num = 0, updated_at = ${at} WHERE num > 0 AND key GLOB ${sqlText(`${prefix}*`)} ` +
+    `AND substr(key, ${from}, instr(substr(key, ${from}), ':') - 1) IN (${ids});`
+  );
 }

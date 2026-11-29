@@ -64,8 +64,8 @@ function stage(keys: string[], over: Partial<LinkStageDeps> = {}) {
 
 /** Releases the Can't-link alert claims of Jack's and Mia's pairs (#227). */
 const RELEASE_100_101 =
-  "UPDATE sync_meta SET num = 0, updated_at = 1762790400000 WHERE num > 0 AND " +
-  "(key GLOB 'notice:link_blocked:100:*' OR key GLOB 'notice:link_blocked:101:*');";
+  "UPDATE sync_meta SET num = 0, updated_at = 1762790400000 WHERE num > 0 AND key GLOB 'notice:link_blocked:*' " +
+  "AND substr(key, 21, instr(substr(key, 21), ':') - 1) IN ('100', '101');";
 
 describe("runLinkStage", () => {
   it("writes exactly the links the admin confirmed: the email match and the one they chose", async () => {
