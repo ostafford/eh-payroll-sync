@@ -56,7 +56,7 @@ export interface LinkChanges {
    * its Use Connecteam's picks and `confirmed_at` stay, so edits made since
    * are still sent at the link, as the screen's "chosen when confirmed" says.
    */
-  replace: { ctUserId: number; externalIdToReplace: string | null }[];
+  replaceChoiceOnly: { ctUserId: number; externalIdToReplace: string | null }[];
 }
 
 export function linkChanges(existing: readonly LinkPendingRow[], decisions: readonly LinkDecision[]): LinkChanges {
@@ -65,7 +65,7 @@ export function linkChanges(existing: readonly LinkPendingRow[], decisions: read
   const baselined = new Set(existing.flatMap((p) => (p.hasBaseline ? [p.ctUserId] : [])));
   const upsert: LinkUpsert[] = [];
   const remove: number[] = [];
-  const replace: LinkChanges["replace"] = [];
+  const replaceChoiceOnly: LinkChanges["replaceChoiceOnly"] = [];
   for (const d of decisions) {
     if (!d.onList) {
       if (now.has(d.ctUserId)) remove.push(d.ctUserId);
@@ -73,13 +73,14 @@ export function linkChanges(existing: readonly LinkPendingRow[], decisions: read
     }
     // `has` first: a stored null ("New hire, not this person") is still a row.
     // Unchanged unless the admin picked in its Edit pop-up: its Baseline is
-    // taken again (#225). A replace chosen or dropped changes it too (#226).
+    // taken again (#225). A replace chosen or dropped (#226) on a pair with a
+    // stored Baseline writes only that choice, keeping the Baseline (#227).
     const choice = d.ehEmployeeId === null ? undefined : d.externalIdToReplace;
     const sameReplace = replacing.get(d.ctUserId) === choice;
     const samePair = now.has(d.ctUserId) && now.get(d.ctUserId) === d.ehEmployeeId && !d.details;
     if (samePair && sameReplace) continue;
     if (samePair && d.ehEmployeeId !== null && baselined.has(d.ctUserId)) {
-      replace.push({ ctUserId: d.ctUserId, externalIdToReplace: choice ?? null });
+      replaceChoiceOnly.push({ ctUserId: d.ctUserId, externalIdToReplace: choice ?? null });
       continue;
     }
     upsert.push({
@@ -89,7 +90,7 @@ export function linkChanges(existing: readonly LinkPendingRow[], decisions: read
       ...(choice !== undefined || replacing.has(d.ctUserId) ? { externalIdToReplace: choice ?? null } : {}),
     });
   }
-  return { upsert, remove, replace };
+  return { upsert, remove, replaceChoiceOnly };
 }
 
 const sqlText = (s: string | null): string => (s === null ? "NULL" : `'${s.replace(/'/g, "''")}'`);
@@ -111,7 +112,7 @@ export function pendingLinkSql(changes: LinkChanges, confirmedAt: number): strin
     const updates = columns.slice(1).map((c) => `${c} = excluded.${c}`);
     statements.push(`INSERT INTO pending_link (${columns.join(", ")}) VALUES ${values} ON CONFLICT(ct_user_id) DO UPDATE SET ${updates.join(", ")};`);
   }
-  for (const r of changes.replace) {
+  for (const r of changes.replaceChoiceOnly) {
     statements.push(`UPDATE pending_link SET external_id_to_replace = ${sqlText(r.externalIdToReplace)} WHERE ct_user_id = ${r.ctUserId};`);
   }
   if (changes.remove.length) statements.push(`DELETE FROM pending_link WHERE ct_user_id IN (${changes.remove.join(", ")});`);

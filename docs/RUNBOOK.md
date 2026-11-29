@@ -941,8 +941,8 @@ normal throughout.
    lists only the rows needing a decision, and the Status column says why:
    not linked yet, a saved link that would be blocked at approval, an EH
    External ID that doesn't match, or details that differ with no choice
-   made. Tab shows everyone. A stored Baseline is kept; picking in a pair's
-   Edit pop-up takes it again, so changes since it was confirmed are decided
+   made. Tab shows everyone. A stored Baseline is kept (a Replace choice
+   alone keeps it too); picking a detail in a pair's Edit pop-up takes it again, so changes since it was confirmed are decided
    there instead of sent. A pair saved before Baselines existed gets one on
    save (Keep EH's unless picked), counted as **re-confirmed**. stderr shows
    how long each load step took.
