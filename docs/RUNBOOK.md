@@ -1065,19 +1065,22 @@ What to do for a given release, beyond the update itself: usually after
     comma; or the street ending in a type #234's list left out (Mall, Quay,
     Plaza, Broadway, Glen, Heights, a "Highway 1" route, and others). Now
     the full street line.
-  - A unit, then a building name ending in a street type, then a numbered
-    street ("Unit 3, Sample Court, 100 Sample Street, …"): was "Unit 3,
-    Sample Court", now all three.
-  - A building first, then a numbered street ("Sample Shopping Centre, 100
+  - A unit, then a building or estate name ("Sample Court", "2 Sample
+    Estate"), then a certain street (a street type with a number, a corner,
+    or a numbered route): "Unit 3, Sample Court, 100 Sample Street, …" was
+    "Unit 3, Sample Court", now all three.
+  - A building first, then a certain street ("Sample Shopping Centre, 100
     Sample Street, …"): was the building alone, now both.
   - A postal box first, then a street ("PO Box 12, 100 Sample Street, …"):
     was "PO Box 12, 100 Sample Street" under #234, now "100 Sample Street".
-  - A first part that is a street #234 didn't recognise, holding a number,
-    then a part that isn't certainly a street ("Shop 12 Sample Mall, Sample
-    Arcade, …", "Highway 1, Wattle Grove, …", "Sample Rd (Lot 7), Sample
-    Vale Road, …"): #234 joined the two, now the first part alone, as before
-    #234. With a numbered street after it ("Shop 3 Sample Plaza, 100 Sample
-    Street, …") it's still joined.
+  - A first part that is the street itself, in a form #234 didn't
+    recognise, then a part that isn't a certain street ("Shop 12 Sample
+    Mall, Sample Arcade, …", "Highway 1, Wattle Grove, …", "Sample Rd (Lot
+    7), Sample Vale Road, …"): #234 joined the two, now the first part
+    alone, as before #234. With a certain street after it ("Shop 12 Sample
+    Mall, 100 Sample Street, …") it's still joined. A unit in a named
+    complex ("Unit 4 Sample Heights, Sample Road, …") isn't one of these:
+    it maps as #234 does.
 
   In step 3, open each waiting pair whose Connecteam address takes one of
   these forms. Every other address maps as #234 does.
