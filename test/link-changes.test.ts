@@ -1,11 +1,13 @@
 import { describe, it, expect } from "vitest";
-import { linkChanges, pendingLinkSql } from "../scripts/lib/link-changes.js";
+import { clearLinkBlockedSql, linkChanges, pendingLinkSql } from "../scripts/lib/link-changes.js";
+import { noticeKey } from "../src/sync/notices.js";
 
 describe("linkChanges", () => {
   it("adds a link the admin chose for someone not yet on the Link list", () => {
     expect(linkChanges([], [{ ctUserId: 100, onList: true, ehEmployeeId: "40213" }])).toEqual({
       upsert: [{ ctUserId: 100, ehEmployeeId: "40213" }],
       remove: [],
+      replaceChoiceOnly: [],
     });
   });
 
@@ -20,7 +22,7 @@ describe("linkChanges", () => {
         { ctUserId: 101, onList: true, ehEmployeeId: null },
         { ctUserId: 102, onList: false },
       ]),
-    ).toEqual({ upsert: [], remove: [] });
+    ).toEqual({ upsert: [], remove: [], replaceChoiceOnly: [] });
   });
 
   it("removes a row the admin took off the Link list, and leaves one for someone not on the screen", () => {
@@ -34,14 +36,49 @@ describe("linkChanges", () => {
         { ctUserId: 100, onList: false },
         { ctUserId: 101, onList: false },
       ]),
-    ).toEqual({ upsert: [], remove: [100, 101] });
+    ).toEqual({ upsert: [], remove: [100, 101], replaceChoiceOnly: [] });
+  });
+});
+
+describe("linkChanges: a change of the replace choice alone (#227)", () => {
+  const saved = { ctUserId: 101, ehEmployeeId: "40377", hasBaseline: true };
+
+  it("changes only the replace choice of a pair with a stored Baseline: its Baseline and saved picks stay", () => {
+    expect(linkChanges([saved], [{ ctUserId: 101, onList: true, ehEmployeeId: "40377", externalIdToReplace: "40377" }])).toEqual({
+      upsert: [],
+      remove: [],
+      replaceChoiceOnly: [{ ctUserId: 101, externalIdToReplace: "40377" }],
+    });
+  });
+
+  it("drops a saved replace the same way", () => {
+    expect(linkChanges([{ ...saved, externalIdToReplace: "40377" }], [{ ctUserId: 101, onList: true, ehEmployeeId: "40377" }])).toEqual({
+      upsert: [],
+      remove: [],
+      replaceChoiceOnly: [{ ctUserId: 101, externalIdToReplace: null }],
+    });
+  });
+
+  it("re-writes a pair with no stored Baseline as before, so the stage takes one", () => {
+    expect(linkChanges([{ ...saved, hasBaseline: false }], [{ ctUserId: 101, onList: true, ehEmployeeId: "40377", externalIdToReplace: "40377" }])).toEqual({
+      upsert: [{ ctUserId: 101, ehEmployeeId: "40377", externalIdToReplace: "40377" }],
+      remove: [],
+      replaceChoiceOnly: [],
+    });
+  });
+
+  it("writes it as an UPDATE of that column only", () => {
+    expect(pendingLinkSql({ upsert: [], remove: [], replaceChoiceOnly: [{ ctUserId: 101, externalIdToReplace: "40377" }, { ctUserId: 102, externalIdToReplace: null }] }, 1)).toBe(
+      "UPDATE pending_link SET external_id_to_replace = '40377' WHERE ct_user_id = 101;\n" +
+        "UPDATE pending_link SET external_id_to_replace = NULL WHERE ct_user_id = 102;",
+    );
   });
 });
 
 describe("pendingLinkSql", () => {
   it("upserts each link with when it was confirmed, writes a new hire as NULL, and deletes removed rows", () => {
     const sql = pendingLinkSql(
-      { upsert: [{ ctUserId: 100, ehEmployeeId: "40213" }, { ctUserId: 101, ehEmployeeId: null }], remove: [102, 103] },
+      { upsert: [{ ctUserId: 100, ehEmployeeId: "40213" }, { ctUserId: 101, ehEmployeeId: null }], remove: [102, 103], replaceChoiceOnly: [] },
       1762790400000,
     );
     expect(sql).toBe(
@@ -53,6 +90,26 @@ describe("pendingLinkSql", () => {
   });
 
   it("is null when there is nothing to write, so the stage runs no command", () => {
-    expect(pendingLinkSql({ upsert: [], remove: [] }, 1762790400000)).toBeNull();
+    expect(pendingLinkSql({ upsert: [], remove: [], replaceChoiceOnly: [] }, 1762790400000)).toBeNull();
+  });
+});
+
+describe("clearLinkBlockedSql (#227)", () => {
+  it("releases each saved pair's Can't-link alert claims, so a re-run that still blocks posts again", () => {
+    expect(clearLinkBlockedSql([100, 104], 1762790400000)).toBe(
+      "UPDATE sync_meta SET num = 0, updated_at = 1762790400000 WHERE num > 0 AND key GLOB 'notice:link_blocked:*' " +
+        "AND substr(key, 21, instr(substr(key, 21), ':') - 1) IN ('100', '104');",
+    );
+  });
+
+  it("reads the user id from exactly where the sync's claim key puts it", async () => {
+    const key = await noticeKey("link_blocked", 100, ["can't link: EH employee 40213 is gone from EH", "1"]);
+    const from = 21;
+    const rest = key.slice(from - 1);
+    expect(rest.slice(0, rest.indexOf(":"))).toBe("100");
+  });
+
+  it("is null with no pair saved", () => {
+    expect(clearLinkBlockedSql([], 1762790400000)).toBeNull();
   });
 });

@@ -54,7 +54,8 @@ export const FOLLOW_UP_NOTICE_DEDUPE_MS = 12 * 60 * 60 * 1000;
 /**
  * A Held employee runs again every day (the daily recheck, #155) until the
  * admin resolves them: an unchanged hold is re-posted at most weekly, in step
- * with the status digest, which is the reminder (#143 item 5).
+ * with the status digest, which is the reminder (#143 item 5). A Can't-link
+ * alert is held as long, for the same reason (#227, ADR-0016).
  */
 export const HELD_NOTICE_DEDUPE_MS = 7 * 24 * 60 * 60 * 1000;
 /** Repeated dead-letters for one user in an hour are one incident. */
@@ -87,7 +88,17 @@ export async function noticeKey(
     .filter(Boolean)
     .sort();
   const hash = (await sha256Hex(normalised.join("\n"))).slice(0, 16);
-  return `notice:${kind}:${ctUserId}:${hash}`;
+  return `${noticeKeyPrefix(kind, ctUserId)}${hash}`;
+}
+
+/** What every {@link noticeKey} of one kind for one user starts with. */
+function noticeKeyPrefix(kind: NoticeKind, ctUserId: number): string {
+  return `${noticeKindPrefix(kind)}${ctUserId}:`;
+}
+
+/** What every {@link noticeKey} of one kind starts with, before the user id: the link stage releases a saved pair's Can't-link claims by it (#227). */
+export function noticeKindPrefix(kind: NoticeKind): string {
+  return `notice:${kind}:`;
 }
 
 /**

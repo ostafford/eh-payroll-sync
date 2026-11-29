@@ -2,7 +2,7 @@
 
 ## Status
 
-accepted
+accepted. Amended by ADR-0016: the Can't-link alert is a fourth kind.
 
 ## Context
 
@@ -26,7 +26,7 @@ Not rolled up:
 
 - a Link notice naming details that differ in EH, which asks the admin to check them;
 - an Admin success notice for a fixed Correction, which names what the employee fixed and comes one at a time, not in a go-live burst. It is not counted toward a burst either;
-- the "can't link" System alert, and every other message type.
+- every other message type. (The Can't-link alert was here until ADR-0016 made it a fourth kind.)
 
 The numbers are constants in `src/sync/rollup.ts`, not per-client config.
 

@@ -59,6 +59,7 @@ import {
   clearedFieldsMessage,
   baselineKeyChangedMessage,
   type LinkBlock,
+  type LinkBlockContext,
   type PersonRef,
 } from "./messages.js";
 import { runPreCreateCheck, existingMatchDetail, compareKeys, isTerminated, type ExistingMatch, type MatchKey } from "./precheck.js";
@@ -599,15 +600,17 @@ async function settle(
       const firstSync = success.kind === "first";
       const rollUp = firstSync && (await inBurst(deps.store, "admin_success", at));
       const key = await noticeKey("admin_success", ctUserId, [hash]);
-      if (await shouldPostNotice(deps.store, key, CORRECTION_NOTICE_DEDUPE_MS, at)) {
-        if (!rollUp) {
-          const sent = await sendClaimed(deps.store, key, ctUserId, "admin_success", () =>
-            deps.ct.sendChannelMessage(deps.adminChannelId, adminSuccessText(success, person)),
-          );
-          if (!sent) return sendFailed("admin_success");
-        }
-        if (firstSync) await recordRollup(deps.store, "admin_success", ctUserId, at, rollUp, [key]);
-      }
+      const posted = await postOrRollUp(deps.store, {
+        kind: "admin_success",
+        ctUserId,
+        key,
+        windowMs: CORRECTION_NOTICE_DEDUPE_MS,
+        now: at,
+        rollUp,
+        counted: firstSync,
+        send: () => deps.ct.sendChannelMessage(deps.adminChannelId, adminSuccessText(success, person)),
+      });
+      if (!posted) return sendFailed("admin_success");
     }
     await advanceCycle(deps.store, ctUserId, decision);
     if (decision.kind === "follow_up") {
@@ -744,6 +747,35 @@ async function holdExisting(
   return { status: "held", reason: detail };
 }
 
+/** What a confirmed link (or a link by a copied External ID) is made from. */
+interface LinkAttempt {
+  person: PersonRef;
+  link: EmployeeLink | null;
+  ehEmployeeId: string;
+  externalId: string;
+  payload: Record<string, unknown>;
+  /** EH fields with a mapping issue: baselined as unmapped, so a later fix is sent. */
+  unmapped: readonly string[];
+  /** Keys that disagree with the EH record, named in the Link notice (a link by a copied External ID). */
+  differs?: readonly MatchKey[];
+  /**
+   * The Baseline taken when the pair was confirmed in the link stage
+   * (#230), or null for a pair confirmed before it was stored: then the
+   * Baseline is taken now, as before.
+   */
+  confirmed?: Baseline | null;
+  /** When the pair was confirmed in the link stage: a re-confirmed pair gets its own Link notice. Absent for a link by a copied External ID. */
+  confirmedAt?: number;
+  /**
+   * **Link and replace External ID** (#226): the EH External ID the admin
+   * saw when they chose it. Null or absent: a different one blocks.
+   */
+  externalIdToReplace?: string | null;
+  hash: string;
+  eventTimestamp: number;
+  now: number;
+}
+
 /**
  * Make a confirmed link on the first approval (ADR-0009, #150): set the
  * Payroll ID on the chosen EH employee and nothing else, then record them as
@@ -760,39 +792,13 @@ async function holdExisting(
  *     delete are one D1 batch, so no re-run can find the person synced but
  *     not linked (which would send them a full sync).
  *
- * A link that can't be made writes nothing to EH and posts a System alert
- * (claimed the same way). The pending link stays, for the admin to fix in
- * the link stage.
+ * A link that can't be made writes nothing to EH and posts a Can't-link
+ * alert (claimed the same way, and rolled up in a burst). The pending link
+ * stays, for the admin to fix in the link stage.
  */
 async function linkOnApproval(
   deps: SyncDeps,
-  linking: {
-    person: PersonRef;
-    link: EmployeeLink | null;
-    ehEmployeeId: string;
-    externalId: string;
-    payload: Record<string, unknown>;
-    /** EH fields with a mapping issue: baselined as unmapped, so a later fix is sent. */
-    unmapped: readonly string[];
-    /** Keys that disagree with the EH record, named in the Link notice (a link by a copied Payroll ID). */
-    differs?: readonly MatchKey[];
-    /**
-     * The Baseline taken when the pair was confirmed in the link stage
-     * (#230), or null for a pair confirmed before it was stored: then the
-     * Baseline is taken now, as before.
-     */
-    confirmed?: Baseline | null;
-    /** When the pair was confirmed in the link stage: a re-confirmed pair gets its own Link notice. Absent for a link by a copied Payroll ID. */
-    confirmedAt?: number;
-    /**
-     * **Link and replace External ID** (#226): the EH External ID the admin
-     * saw when they chose it. Null or absent: a different one blocks.
-     */
-    externalIdToReplace?: string | null;
-    hash: string;
-    eventTimestamp: number;
-    now: number;
-  },
+  linking: LinkAttempt,
 ): Promise<SyncJobOutcome> {
   const { person, ehEmployeeId, externalId } = linking;
   const { ctUserId } = person;
@@ -812,7 +818,7 @@ async function linkOnApproval(
   const byPayrollId = await deps.eh.getByExternalId(externalId);
   if (byPayrollId.outcome !== "ok") return ehRetry(byPayrollId);
   if (byPayrollId.data && String(byPayrollId.data.id) !== ehEmployeeId) {
-    return linkBlocked(deps, linking, { kind: "payroll_id_elsewhere", ehEmployeeId: String(byPayrollId.data.id) });
+    return linkBlocked(deps, linking, { kind: "external_id_elsewhere", ehEmployeeId: String(byPayrollId.data.id) });
   }
 
   // When the EH employee already carries this Payroll ID (a retry after the
@@ -830,7 +836,7 @@ async function linkOnApproval(
     // Pre-create check key agrees, so it's the same person.
     const replacing = theirs !== "" && theirs !== externalId;
     if (replacing) {
-      if (linking.externalIdToReplace == null) return linkBlocked(deps, linking, { kind: "different_payroll_id" });
+      if (linking.externalIdToReplace == null) return linkBlocked(deps, linking, { kind: "different_external_id" });
       if (theirs !== linking.externalIdToReplace) return linkBlocked(deps, linking, { kind: "replace_changed" });
       if (compareKeys(linking.payload as EhEmployeePayload, target.data).agree.length === 0) {
         return linkBlocked(deps, linking, { kind: "replace_unconfirmed" });
@@ -849,7 +855,7 @@ async function linkOnApproval(
       // fix by hand) doesn't claim a write it never made.
       if (put.outcome === "validation") {
         for (const key of marks) await deps.store.setMarker(key, 0);
-        return linkBlocked(deps, linking, { kind: "payroll_id_rejected" });
+        return linkBlocked(deps, linking, { kind: "external_id_rejected" });
       }
       if (put.outcome !== "ok") return ehRetry(put);
     }
@@ -864,26 +870,28 @@ async function linkOnApproval(
   const rollUp = !linking.differs?.length && (await inBurst(deps.store, "link", linking.now));
   // Keyed by the confirmation too, so a pair undone and confirmed again
   // inside the de-dup window still gets its notice.
-  const key = await noticeKey("link", ctUserId, linking.confirmedAt === undefined ? [ehEmployeeId] : [ehEmployeeId, String(linking.confirmedAt)]);
-  if (await shouldPostNotice(deps.store, key, CORRECTION_NOTICE_DEDUPE_MS, linking.now)) {
-    if (!rollUp) {
-      const sent = await sendClaimed(deps.store, key, ctUserId, "link", () =>
-        deps.ct.sendChannelMessage(
-          deps.adminChannelId,
-          linkNoticeMessage(
-            person,
-            ehEmployeeId,
-            weSetIt,
-            linking.differs,
-            toSend.map(unitLabel),
-            replaced ? { withUserId: externalId === String(ctUserId) } : undefined,
-          ),
+  const key = await noticeKey("link", ctUserId, withConfirmation([ehEmployeeId], linking.confirmedAt));
+  const posted = await postOrRollUp(deps.store, {
+    kind: "link",
+    ctUserId,
+    key,
+    windowMs: CORRECTION_NOTICE_DEDUPE_MS,
+    now: linking.now,
+    rollUp,
+    send: () =>
+      deps.ct.sendChannelMessage(
+        deps.adminChannelId,
+        linkNoticeMessage(
+          person,
+          ehEmployeeId,
+          weSetIt,
+          linking.differs,
+          toSend.map(unitLabel),
+          replaced ? { withUserId: matchesByUserId(externalId, ctUserId) } : undefined,
         ),
-      );
-      if (!sent) return sendFailed("link");
-    }
-    await recordRollup(deps.store, "link", ctUserId, linking.now, rollUp, [key]);
-  }
+      ),
+  });
+  if (!posted) return sendFailed("link");
 
   await deps.store.completeLink(
     {
@@ -1119,49 +1127,83 @@ export const LINKED_REPLACED_DETAIL = "linked: External ID replaced with the Pay
 
 /**
  * A confirmed link that can't be made: nothing written to EH, one claimed
- * System alert, and a `collision` audit row (EH and Connecteam ids only).
+ * Can't-link alert (#227) a week, or a place in the Bulk summary in a burst
+ * (ADR-0016), and a `collision` audit row (EH and Connecteam ids only).
  * Like a collision, no `employee_map` row is saved.
  */
 async function linkBlocked(
   deps: SyncDeps,
-  blocked: { person: PersonRef; ehEmployeeId: string; now: number },
+  blocked: Pick<LinkAttempt, "person" | "ehEmployeeId" | "externalId" | "confirmed" | "confirmedAt" | "now">,
   block: LinkBlock,
 ): Promise<SyncJobOutcome> {
   const { ctUserId } = blocked.person;
   const detail = linkBlockedDetail(blocked.ehEmployeeId, block);
-  // Keyed by what it says, so a later edit doesn't repost it within the window.
-  const key = await noticeKey("link_blocked", ctUserId, [detail]);
-  if (await shouldPostNotice(deps.store, key, FOLLOW_UP_NOTICE_DEDUPE_MS, blocked.now)) {
-    const sent = await sendClaimed(deps.store, key, ctUserId, "link_blocked", () =>
-      deps.ct.sendChannelMessage(deps.adminChannelId, linkBlockedMessage(blocked.person, blocked.ehEmployeeId, block)),
-    );
-    if (!sent) return sendFailed("link_blocked");
-  }
+  // Once per person, EH employee and reason a week (#227): every edit re-runs
+  // the link, and the weekly digest's Broken list is the reminder. Keyed by
+  // the confirmation too, so a changed pair gets a fresh claim; the link
+  // stage releases an unchanged one's on every save (clearLinkBlockedSql).
+  const key = await noticeKey("link_blocked", ctUserId, withConfirmation([detail], blocked.confirmedAt));
+  // In a burst it rolls up into the Bulk summary (ADR-0016). Counted before
+  // the claim, so a failed count leaves nothing claimed.
+  const rollUp = await inBurst(deps.store, "link_blocked", blocked.now);
+  const posted = await postOrRollUp(deps.store, {
+    kind: "link_blocked",
+    ctUserId,
+    key,
+    windowMs: HELD_NOTICE_DEDUPE_MS,
+    now: blocked.now,
+    rollUp,
+    send: () =>
+      deps.ct.sendChannelMessage(
+        deps.adminChannelId,
+        linkBlockedMessage(blocked.person, blocked.ehEmployeeId, block, {
+          pair: pairOf(blocked),
+          withUserId: matchesByUserId(blocked.externalId, ctUserId),
+        }),
+      ),
+  });
+  if (!posted) return sendFailed("link_blocked");
   await deps.store.appendSyncLog({ ctUserId, at: blocked.now, outcome: "collision", detail });
   return { status: "collision", reason: detail };
 }
 
-/** e.g. `can't link: EH employee 40213 has a different Payroll ID`. Ids only. */
+/** A notice key's parts plus when the pair was confirmed, if it was: a pair confirmed again gets a fresh claim. */
+function withConfirmation(parts: readonly string[], confirmedAt: number | undefined): string[] {
+  return confirmedAt === undefined ? [...parts] : [...parts, String(confirmedAt)];
+}
+
+/** The pair a Can't-link alert is about (#227): none for a link by a copied External ID, which has no pending link. */
+function pairOf(linking: Pick<LinkAttempt, "confirmed" | "confirmedAt">): LinkBlockContext["pair"] {
+  if (linking.confirmedAt === undefined) return "none";
+  return linking.confirmed ? "with_baseline" : "before_baseline";
+}
+
+/** True when the sync matches them by their CT User ID, not an External ID copied in Connecteam (ADR-0011). */
+function matchesByUserId(externalId: string, ctUserId: number): boolean {
+  return externalId === String(ctUserId);
+}
+
+/** e.g. `can't link: EH employee 40213 has a different EH External ID`. Ids only, never a value. */
 export function linkBlockedDetail(ehEmployeeId: string, b: LinkBlock): string {
   return `can't link: EH employee ${ehEmployeeId} ${linkBlockedWhy(b)}`;
 }
 
 function linkBlockedWhy(b: LinkBlock): string {
   switch (b.kind) {
-    case "different_payroll_id":
-      return "has a different Payroll ID";
-    case "payroll_id_elsewhere":
-      return `isn't theirs: the Payroll ID is on EH employee ${b.ehEmployeeId}`;
+    case "different_external_id":
+      return "has a different EH External ID";
+    case "external_id_elsewhere":
+      return `isn't theirs: the EH External ID is on EH employee ${b.ehEmployeeId}`;
     case "linked_in_sync":
       return `is already linked to Connecteam user ${b.otherCtUserId}`;
     case "not_found":
-      return "no longer exists";
-    case "payroll_id_rejected":
-      return "rejected the Payroll ID";
+      return "is gone from EH";
+    case "external_id_rejected":
+      return "rejected the EH External ID";
     case "replace_changed":
-      return "changed its Payroll ID after the replace was confirmed";
+      return "changed its EH External ID after the replace was confirmed";
     case "replace_unconfirmed":
-      return "has a different Payroll ID, and no check agrees to replace it";
+      return "has a different EH External ID, and no check agrees to replace it";
   }
 }
 
@@ -1303,7 +1345,7 @@ export async function handleDeadLetter(
 }
 
 /**
- * Record an Existing-match, Link or Admin success notice in `notice_rollup` (#193, #199). A rolled-up notice's
+ * Record an Existing-match, Link, Admin success or Can't-link notice in `notice_rollup` (#193, #199, #227). A rolled-up notice's
  * record stands in for its send, so a failed write releases its claims and the
  * job's retry rolls it up. A sent notice keeps its claim, so the retry doesn't
  * post it again; it just goes uncounted toward a burst.
@@ -1322,6 +1364,33 @@ async function recordRollup(
     if (rollUp) for (const key of claims) await releaseNotice(store, key);
     throw err;
   }
+}
+
+/**
+ * One claimed notice that a burst can roll up (ADR-0013), in ADR-0007's
+ * order: the caller counts the burst before this, then it's claimed, sent
+ * unless rolled up, and recorded in `notice_rollup` (unless `counted` is
+ * false). Already claimed in the window: nothing happens. False only when the
+ * send failed: its claim is released, and the caller fails the job.
+ */
+async function postOrRollUp(
+  store: SyncDeps["store"],
+  n: {
+    kind: RollupKind;
+    ctUserId: number;
+    key: string;
+    windowMs: number;
+    now: number;
+    rollUp: boolean;
+    /** Recorded toward a burst. False for a notice that never rolls up (a fixed Correction's ✅). */
+    counted?: boolean;
+    send: () => Promise<CtResult<null>>;
+  },
+): Promise<boolean> {
+  if (!(await shouldPostNotice(store, n.key, n.windowMs, n.now))) return true;
+  if (!n.rollUp && !(await sendClaimed(store, n.key, n.ctUserId, n.kind, n.send))) return false;
+  if (n.counted ?? true) await recordRollup(store, n.kind, n.ctUserId, n.now, n.rollUp, [n.key]);
+  return true;
 }
 
 /** Outcomes that mean the person has synced successfully before. */

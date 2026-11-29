@@ -4,6 +4,7 @@
  * SQL through the built config.
  */
 import type { Baseline } from "../../src/sync/gateway.js";
+import { noticeKindPrefix } from "../../src/sync/notices.js";
 import type { LinkPendingRow } from "./link-list.js";
 
 /** A row to add or change, with the Baseline taken at confirmation (#230) once the stage takes one. */
@@ -49,13 +50,22 @@ export interface LinkChanges {
   upsert: LinkUpsert[];
   /** Connecteam user ids whose `pending_link` row goes. */
   remove: number[];
+  /**
+   * Pairs with a stored Baseline whose only change is the replace choice
+   * (#226, #227): only `external_id_to_replace` is written. Their Baseline,
+   * its Use Connecteam's picks and `confirmed_at` stay, so edits made since
+   * are still sent at the link, as the screen's "chosen when confirmed" says.
+   */
+  replaceChoiceOnly: { ctUserId: number; externalIdToReplace: string | null }[];
 }
 
 export function linkChanges(existing: readonly LinkPendingRow[], decisions: readonly LinkDecision[]): LinkChanges {
   const now = new Map(existing.map((p) => [p.ctUserId, p.ehEmployeeId]));
   const replacing = new Map(existing.flatMap((p) => (p.externalIdToReplace ? [[p.ctUserId, p.externalIdToReplace] as const] : [])));
+  const baselined = new Set(existing.flatMap((p) => (p.hasBaseline ? [p.ctUserId] : [])));
   const upsert: LinkUpsert[] = [];
   const remove: number[] = [];
+  const replaceChoiceOnly: LinkChanges["replaceChoiceOnly"] = [];
   for (const d of decisions) {
     if (!d.onList) {
       if (now.has(d.ctUserId)) remove.push(d.ctUserId);
@@ -63,18 +73,24 @@ export function linkChanges(existing: readonly LinkPendingRow[], decisions: read
     }
     // `has` first: a stored null ("New hire, not this person") is still a row.
     // Unchanged unless the admin picked in its Edit pop-up: its Baseline is
-    // taken again (#225). A replace chosen or dropped changes it too (#226).
-    const replace = d.ehEmployeeId === null ? undefined : d.externalIdToReplace;
-    const sameReplace = replacing.get(d.ctUserId) === replace;
-    if (now.has(d.ctUserId) && now.get(d.ctUserId) === d.ehEmployeeId && !d.details && sameReplace) continue;
+    // taken again (#225). A replace chosen or dropped (#226) on a pair with a
+    // stored Baseline writes only that choice, keeping the Baseline (#227).
+    const choice = d.ehEmployeeId === null ? undefined : d.externalIdToReplace;
+    const sameReplace = replacing.get(d.ctUserId) === choice;
+    const samePair = now.has(d.ctUserId) && now.get(d.ctUserId) === d.ehEmployeeId && !d.details;
+    if (samePair && sameReplace) continue;
+    if (samePair && d.ehEmployeeId !== null && baselined.has(d.ctUserId)) {
+      replaceChoiceOnly.push({ ctUserId: d.ctUserId, externalIdToReplace: choice ?? null });
+      continue;
+    }
     upsert.push({
       ctUserId: d.ctUserId,
       ehEmployeeId: d.ehEmployeeId,
       ...(d.details ? { useConnecteam: d.details.useConnecteam } : {}),
-      ...(replace !== undefined || replacing.has(d.ctUserId) ? { externalIdToReplace: replace ?? null } : {}),
+      ...(choice !== undefined || replacing.has(d.ctUserId) ? { externalIdToReplace: choice ?? null } : {}),
     });
   }
-  return { upsert, remove };
+  return { upsert, remove, replaceChoiceOnly };
 }
 
 const sqlText = (s: string | null): string => (s === null ? "NULL" : `'${s.replace(/'/g, "''")}'`);
@@ -96,6 +112,33 @@ export function pendingLinkSql(changes: LinkChanges, confirmedAt: number): strin
     const updates = columns.slice(1).map((c) => `${c} = excluded.${c}`);
     statements.push(`INSERT INTO pending_link (${columns.join(", ")}) VALUES ${values} ON CONFLICT(ct_user_id) DO UPDATE SET ${updates.join(", ")};`);
   }
+  for (const r of changes.replaceChoiceOnly) {
+    statements.push(`UPDATE pending_link SET external_id_to_replace = ${sqlText(r.externalIdToReplace)} WHERE ct_user_id = ${r.ctUserId};`);
+  }
   if (changes.remove.length) statements.push(`DELETE FROM pending_link WHERE ct_user_id IN (${changes.remove.join(", ")});`);
   return statements.length ? statements.join("\n") : null;
+}
+
+/**
+ * The SQL that releases the Can't-link alert claims of the pairs just saved
+ * (#227), or null for none. A claim is held for a week, so without this a
+ * re-run that still blocks (say, after the admin fixed the other record in
+ * EH and changed nothing on the list) would stay silent. A 0 claim reads as
+ * never sent.
+ *
+ * One GLOB on the kind, then the user id (between the kind's prefix and the
+ * next `:`) checked against one IN list: D1 caps an expression's depth at
+ * 100, so one OR per pair fails at about 99 pairs. GLOB, not LIKE: the `_`
+ * in `link_blocked` is a LIKE wildcard. The ids are quoted, as `substr`
+ * returns text.
+ */
+export function clearLinkBlockedSql(ctUserIds: readonly number[], at: number): string | null {
+  if (!ctUserIds.length) return null;
+  const prefix = noticeKindPrefix("link_blocked");
+  const from = prefix.length + 1;
+  const ids = ctUserIds.map((id) => sqlText(String(id))).join(", ");
+  return (
+    `UPDATE sync_meta SET num = 0, updated_at = ${at} WHERE num > 0 AND key GLOB ${sqlText(`${prefix}*`)} ` +
+    `AND substr(key, ${from}, instr(substr(key, ${from}), ':') - 1) IN (${ids});`
+  );
 }

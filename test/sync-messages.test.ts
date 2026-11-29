@@ -14,6 +14,8 @@ import {
   correctionFixedMessage,
   adminFirstSyncMessage,
   adminCorrectionFixedMessage,
+  linkBlockedMessage,
+  type LinkBlock,
 } from "../src/sync/messages.js";
 import { DEFAULT_AUTOMATED_NOTE, DEFAULT_PROFILE_PATH } from "../src/mapping/schema.js";
 import type { EhFieldError } from "../src/eh/errors.js";
@@ -366,5 +368,128 @@ describe("automated note", () => {
     ]) {
       expect(text).not.toContain("automated message");
     }
+  });
+});
+
+describe("linkBlockedMessage (Can't-link alert, #227)", () => {
+  const sam = { ctUserId: 17760356, firstName: "Sam", lastName: "Rivera" };
+  const userId = { pair: "with_baseline", withUserId: true } as const;
+
+  it("says what's wrong, then what to do, then that their edits wait for the link", () => {
+    expect(linkBlockedMessage(sam, "40213", { kind: "different_external_id" }, userId)).toBe(
+      "Can't link Sam Rivera (Connecteam user 17760356) to EH employee 40213.\n\n" +
+        "That EH employee already has a different **EH External ID** from their **Connecteam User ID**. " +
+        "Re-run the link stage to replace it, or pick a different EH employee. If you keep this pair, their Connecteam edits will be sent once they link; if you change it, re-confirming shows which details differ.",
+    );
+  });
+
+  it("says what happens to their edits by whether the fix keeps the pair, changes it, or could do either", () => {
+    const keeps: LinkBlock[] = [{ kind: "external_id_rejected" }];
+    // A replace re-chosen on the same EH employee keeps the pair's Baseline, so replacing counts as keeping it.
+    const either: LinkBlock[] = [
+      { kind: "replace_unconfirmed" },
+      { kind: "external_id_elsewhere", ehEmployeeId: "40500" },
+      { kind: "different_external_id" },
+      { kind: "replace_changed" },
+    ];
+    const changes: LinkBlock[] = [{ kind: "linked_in_sync", otherCtUserId: 555 }];
+    const before = { ...userId, pair: "before_baseline" } as const;
+    for (const block of keeps) expect(linkBlockedMessage(sam, "40213", block, userId)).toMatch(/Their Connecteam edits will be sent once they link\.$/);
+    for (const block of either) expect(linkBlockedMessage(sam, "40213", block, userId).endsWith("If you keep this pair, their Connecteam edits will be sent once they link; if you change it, re-confirming shows which details differ.")).toBe(true);
+    for (const block of [...keeps, ...either]) {
+      expect(linkBlockedMessage(sam, "40213", block, before)).toMatch(/Re-run the link stage so their edits are sent when they link\.$/);
+    }
+    for (const block of changes) {
+      for (const ctx of [userId, before]) expect(linkBlockedMessage(sam, "40213", block, ctx).endsWith("Re-confirming shows which of their details differ, so you choose what's sent.")).toBe(true);
+    }
+  });
+
+  it("tells the admin to make a check agree when a replace had none: otherwise the link stage drops the replace", () => {
+    expect(linkBlockedMessage(sam, "40213", { kind: "replace_unconfirmed" }, userId)).toContain(
+      "Make one of them match in EH, then re-run the link stage, or pick a different EH employee.",
+    );
+  });
+
+  it("says nothing about edits once their EH employee is gone: picking another makes a new pair, confirmed afresh", () => {
+    for (const pair of ["with_baseline", "before_baseline"] as const) {
+      expect(linkBlockedMessage(sam, "40213", { kind: "not_found" }, { ...userId, pair })).toMatch(
+        /or mark them \*\*New hire, not this person\*\*\.$/,
+      );
+    }
+  });
+
+  it("asks for a re-run of the link stage when the pending link has no Baseline, so their edits are sent", () => {
+    const text = linkBlockedMessage(sam, "40213", { kind: "external_id_rejected" }, { ...userId, pair: "before_baseline" as const });
+    expect(text).toMatch(/Re-run the link stage so their edits are sent when they link\.$/);
+    expect(text).not.toContain("will be sent once they link");
+  });
+
+  it("says nothing about edits for a link by a copied External ID: there's no pair in the link stage to re-run (#218)", () => {
+    const text = linkBlockedMessage(sam, "40213", { kind: "linked_in_sync", otherCtUserId: 555 }, { pair: "none", withUserId: false });
+    expect(text).toBe(
+      "Can't link Sam Rivera (Connecteam user 17760356) to EH employee 40213.\n\nThat EH employee is already linked to Connecteam user 555. Re-run the link stage and pick a different EH employee.",
+    );
+  });
+
+  it("names the External ID copied in Connecteam, not the Connecteam User ID, in copied-field mode (ADR-0011)", () => {
+    const text = linkBlockedMessage(sam, "40213", { kind: "different_external_id" }, { ...userId, withUserId: false });
+    expect(text).toContain("a different **EH External ID** from the **External ID copied in Connecteam**");
+    expect(text).not.toContain("Connecteam User ID");
+  });
+
+  const blocks: LinkBlock[] = [
+    { kind: "different_external_id" },
+    { kind: "external_id_elsewhere", ehEmployeeId: "40500" },
+    { kind: "linked_in_sync", otherCtUserId: 555 },
+    { kind: "not_found" },
+    { kind: "external_id_rejected" },
+    { kind: "replace_changed" },
+    { kind: "replace_unconfirmed" },
+  ];
+
+  it.each(blocks)("$kind: names the person and EH employee, says what to do, and never says 'Payroll ID'", (block) => {
+    for (const ctx of [userId, { pair: "before_baseline", withUserId: false } as const, { pair: "none", withUserId: false } as const]) {
+      const text = linkBlockedMessage(sam, "40213", block, ctx);
+      expect(text).toMatch(/^Can't link Sam Rivera \(Connecteam user 17760356\) to EH employee 40213\.\n\n/);
+      // A phone's notification preview shows the first line as typed.
+      expect(text.split("\n")[0]).not.toContain("**");
+      expect(text).toMatch(/Re-run the link stage|re-run the link stage/);
+      expect(text).not.toMatch(/payroll id/i);
+      // EH Payroll, not "Employment Hero" unqualified (CONTEXT.md); one External ID name throughout.
+      expect(text).not.toContain("Employment Hero");
+      expect(text).not.toMatch(/(?<!EH )External ID(?! copied)/);
+      expect(text.length).toBeLessThanOrEqual(500);
+    }
+  });
+
+  it("says each reason in its own words", () => {
+    const say = (block: LinkBlock) => linkBlockedMessage(sam, "40213", block, userId);
+    expect(say({ kind: "linked_in_sync", otherCtUserId: 555 })).toContain("That EH employee is already linked to Connecteam user 555.");
+    expect(say({ kind: "external_id_elsewhere", ehEmployeeId: "40500" })).toContain(
+      "Their **Connecteam User ID** is already the **EH External ID** of a different EH employee, 40500.",
+    );
+    expect(say({ kind: "not_found" })).toContain("That EH employee is gone from EH.");
+    expect(say({ kind: "external_id_rejected" })).toContain("EH rejected their **Connecteam User ID** as EH employee 40213's **EH External ID**. Check that record in EH, then re-run the link stage.");
+    expect(say({ kind: "replace_changed" })).toContain("but it changed after you confirmed, so it wasn't replaced.");
+    expect(say({ kind: "replace_unconfirmed" })).toContain("none of email, TFN, or name and date of birth agrees with that record, so it wasn't replaced.");
+  });
+
+  it("keeps every reason's last sentence whole for a very long name and 10-digit ids: the name is shortened instead", () => {
+    const long = { ctUserId: 1234567890, firstName: "Maximiliana-Josephine-Alexandra-Catherine", lastName: "Featherstonehaugh-Montgomery-Wolfeschlegel" };
+    const wide: LinkBlock[] = blocks.map((b) =>
+      b.kind === "external_id_elsewhere" ? { ...b, ehEmployeeId: "1234567891" } : b.kind === "linked_in_sync" ? { ...b, otherCtUserId: 1234567892 } : b,
+    );
+    for (const block of wide) {
+      for (const ctx of [userId, { pair: "with_baseline", withUserId: false } as const, { pair: "before_baseline", withUserId: false } as const]) {
+        const text = linkBlockedMessage(long, "1234567890", block, ctx);
+        expect(text.length).toBeLessThanOrEqual(500);
+        expect(text).toMatch(/\.$/);
+        expect(text.split("\n")[0]).toMatch(/^Can't link Maximiliana.*… \(Connecteam user 1234567890\) to EH employee 1234567890\.$/);
+      }
+    }
+  });
+
+  it("names a person with no name by their Connecteam user id", () => {
+    expect(linkBlockedMessage({ ctUserId: 9 }, "40213", { kind: "not_found" }, userId)).toMatch(/^Can't link Connecteam user 9 to EH employee 40213\.\n/);
   });
 });
