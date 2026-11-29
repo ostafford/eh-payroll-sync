@@ -42,6 +42,15 @@ describe("bulkSummaryMessage (#193)", () => {
     );
   });
 
+  it("counts the blocked links and says where to fix them (#227)", () => {
+    expect(bulkSummaryMessage("link_blocked", 7)).toBe(
+      "🚫 7 more links blocked: re-run the link stage (`GET /status` lists each). Nothing was written for them.",
+    );
+    expect(bulkSummaryMessage("link_blocked", 1)).toBe(
+      "🚫 1 more link blocked: re-run the link stage (`GET /status` lists it). Nothing was written for them.",
+    );
+  });
+
   it("reads right for one person", () => {
     expect(bulkSummaryMessage("existing_match", 1)).toContain("⚠️ Held: 1 more person may already be in Employment Hero");
     expect(bulkSummaryMessage("existing_match", 1)).toContain("which lists them,");
@@ -52,7 +61,7 @@ describe("bulkSummaryMessage (#193)", () => {
   });
 
   it("fits one Connecteam message, so the clamp never cuts the fix off", () => {
-    for (const kind of ["existing_match", "link", "admin_success"] as const) expect(bulkSummaryMessage(kind, 99_999).length).toBeLessThanOrEqual(500);
+    for (const kind of ["existing_match", "link", "admin_success", "link_blocked"] as const) expect(bulkSummaryMessage(kind, 99_999).length).toBeLessThanOrEqual(500);
   });
 
   it("never names anyone: a count only", () => {
@@ -63,7 +72,7 @@ describe("bulkSummaryMessage (#193)", () => {
 describe("runBulkSummaries (#193)", () => {
   it("sends nothing when nobody is waiting", async () => {
     const { result, ct } = await summarise(fakeGateway());
-    expect(result).toEqual({ existing_match: "none", link: "none", admin_success: "none" });
+    expect(result).toEqual({ existing_match: "none", link: "none", admin_success: "none", link_blocked: "none" });
     expect(ct.channels).toEqual([]);
   });
 
@@ -100,13 +109,15 @@ describe("runBulkSummaries (#193)", () => {
     store.rollups.set("link:201", { kind: "link", ctUserId: 201, at: NOW - 10 * MINUTE, rolledUp: true });
     store.rollups.set("admin_success:301", { kind: "admin_success", ctUserId: 301, at: NOW - 10 * MINUTE, rolledUp: true });
     store.rollups.set("admin_success:302", { kind: "admin_success", ctUserId: 302, at: NOW - 10 * MINUTE, rolledUp: true });
+    store.rollups.set("link_blocked:401", { kind: "link_blocked", ctUserId: 401, at: NOW - 10 * MINUTE, rolledUp: true });
     const { result, ct } = await summarise(store);
 
-    expect(result).toEqual({ existing_match: "sent", link: "sent", admin_success: "sent" });
+    expect(result).toEqual({ existing_match: "sent", link: "sent", admin_success: "sent", link_blocked: "sent" });
     expect(ct.channels.map((c) => c.text)).toEqual([
       bulkSummaryMessage("existing_match", 1),
       bulkSummaryMessage("link", 1),
       bulkSummaryMessage("admin_success", 2),
+      bulkSummaryMessage("link_blocked", 1),
     ]);
   });
 

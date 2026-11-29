@@ -13,8 +13,9 @@
  *      holds someone (ADR-0010).
  *   7. Link notice              -> the admin channel, when a first approval
  *      links a Pre-existing employee (ADR-0009), or their first sync does by
- *      a Payroll ID copied into Connecteam (ADR-0011), or a System alert when
- *      a confirmed link can't be made.
+ *      an External ID copied into Connecteam (ADR-0011).
+ *   8. Can't-link alert         -> the admin channel, when a confirmed link
+ *      can't be made (#227, ADR-0016).
  *
  * Messages to a person (1 and 4) end with a short "this is automated" note
  * (per-client `messages.automatedNote`), kept whole however long the rest runs.
@@ -285,8 +286,13 @@ export interface PersonRef {
   lastName?: string | null | undefined;
 }
 
+/** "First Last", from whichever parts are present; "" when neither is. */
+function personName(ref: PersonRef): string {
+  return [ref.firstName, ref.lastName].map((s) => (s ?? "").trim()).filter(Boolean).join(" ");
+}
+
 export function personLabel(ref: PersonRef): string {
-  const name = [ref.firstName, ref.lastName].map((s) => (s ?? "").trim()).filter(Boolean).join(" ");
+  const name = personName(ref);
   return name ? `${name} (${ref.ctUserId})` : `Connecteam user ${ref.ctUserId}`;
 }
 
@@ -420,8 +426,17 @@ export function linkNoticeMessage(
   differs: readonly MatchKey[] = [],
   /** EH's labels of the units sent from Connecteam at the link (#230). Names only. */
   sent: readonly string[] = [],
+  /**
+   * EH's External ID was replaced (#226), and what with: their Connecteam
+   * User ID, or (copied-field mode) the Payroll ID copied in Connecteam. Never
+   * the old value.
+   */
+  replaced?: { withUserId: boolean },
 ): string {
   const sentLine = sent.length ? `Sent from Connecteam: ${sent.join(", ")}.` : "";
+  const replacedLine = replaced
+    ? `Their EH External ID was replaced with ${replaced.withUserId ? `their Connecteam User ID (${ref.ctUserId})` : "the Payroll ID copied in Connecteam"}, as you chose in the link stage.`
+    : "";
   const differ = differs.length
     ? `Their ${keyPhrase(differs, "differ")} in Employment Hero: check which is right.`
     : "";
@@ -431,6 +446,7 @@ export function linkNoticeMessage(
       sent.length
         ? `${payrollIdSet ? "The Payroll ID was set." : "Their Payroll ID was already in Employment Hero."} From now on, only what they change in Connecteam is synced.`
         : `${payrollIdSet ? "Only the Payroll ID was set." : "Their Payroll ID was already in Employment Hero, so nothing was written."} From now on, only what they change in Connecteam is synced.`,
+      replacedLine,
       sentLine,
       differ,
     ),
@@ -439,7 +455,8 @@ export function linkNoticeMessage(
 
 /**
  * Bulk summary -> the admin channel (#193, ADR-0013): one message for everyone
- * whose Existing-match, Link or Admin success notice rolled up in a burst (#199). A count only, never names:
+ * whose Existing-match, Link, Admin success (#199) or Can't-link (#227, ADR-0016)
+ * notice rolled up in a burst. A count only, never names:
  * the link stage lists each Held person, and a list would be the flood again.
  */
 export function bulkSummaryMessage(kind: RollupKind, count: number): string {
@@ -463,41 +480,153 @@ export function bulkSummaryMessage(kind: RollupKind, count: number): string {
         `✅ ${count} more ${one ? "employee has" : "employees have"} synced to Employment Hero.`,
         `\`GET /status\` lists ${one ? "them" : "each of them"}, as ready.`,
       );
+    case "link_blocked":
+      // #227: GET /status lists each as Broken, with its reason.
+      return `🚫 ${count} more ${one ? "link" : "links"} blocked: re-run the link stage (\`GET /status\` lists ${one ? "it" : "each"}). Nothing was written for them.`;
   }
 }
 
 /** Why a confirmed link couldn't be made. EH ids and Connecteam ids only, never a value. */
 export type LinkBlock =
-  | { kind: "different_payroll_id" }
-  | { kind: "payroll_id_elsewhere"; ehEmployeeId: string }
+  | { kind: "different_external_id" }
+  | { kind: "external_id_elsewhere"; ehEmployeeId: string }
   | { kind: "linked_in_sync"; otherCtUserId: number }
   | { kind: "not_found" }
-  | { kind: "payroll_id_rejected" };
+  | { kind: "external_id_rejected" }
+  /** The admin chose to replace the External ID, but EH's changed after they confirmed (#226). */
+  | { kind: "replace_changed" }
+  /** The admin chose to replace the External ID, but no Pre-create check key agrees with the record (#226). */
+  | { kind: "replace_unconfirmed" };
 
-function linkBlockReason(ehEmployeeId: string, b: LinkBlock): string {
+/** What a Can't-link alert's wording depends on, besides the reason (#227). */
+export interface LinkBlockContext {
+  /**
+   * The pair confirmed in the link stage: with a Baseline (#230), so edits
+   * made while blocked are sent once they link; before Baselines were
+   * stored, so only a re-run of the link stage takes one; or none, for a
+   * link by a copied External ID (ADR-0011), which says nothing about edits.
+   */
+  pair: "with_baseline" | "before_baseline" | "none";
+  /** The sync matches by their CT User ID, not an External ID copied in Connecteam (ADR-0011). */
+  withUserId: boolean;
+}
+
+/** What's wrong, then what to do, in #217's words: never "Payroll ID", never a value. */
+function linkBlockReason(ehEmployeeId: string, b: LinkBlock, ctx: LinkBlockContext): string {
+  const ourMatchKey = ctx.withUserId ? "their **Connecteam User ID**" : "the **External ID copied in Connecteam**";
   switch (b.kind) {
-    case "different_payroll_id":
-      return `Employment Hero employee ${ehEmployeeId} already has a different Payroll ID, so it belongs to someone else.`;
-    case "payroll_id_elsewhere":
-      return `Their Payroll ID is already on a different Employment Hero employee, ${b.ehEmployeeId}.`;
+    case "different_external_id":
+      return `That EH employee already has a different **EH External ID** from ${ourMatchKey}. Re-run the link stage to replace it, or pick a different EH employee.`;
+    case "external_id_elsewhere":
+      return `${capitalise(ourMatchKey)} is already the **EH External ID** of a different EH employee, ${b.ehEmployeeId}. Re-run the link stage to link them to EH employee ${b.ehEmployeeId} instead, or fix that record's EH External ID if it's wrong.`;
     case "linked_in_sync":
-      return `Employment Hero employee ${ehEmployeeId} is already linked to Connecteam user ${b.otherCtUserId}.`;
+      return `That EH employee is already linked to Connecteam user ${b.otherCtUserId}. Re-run the link stage and pick a different EH employee.`;
     case "not_found":
-      return `Employment Hero has no employee ${ehEmployeeId} any more.`;
-    case "payroll_id_rejected":
-      return `Employment Hero wouldn't accept their Payroll ID on employee ${ehEmployeeId}.`;
+      return `That EH employee is gone from EH. Re-run the link stage to pick their current EH employee, or mark them **New hire, not this person**.`;
+    case "external_id_rejected":
+      return `EH rejected ${ourMatchKey} as EH employee ${ehEmployeeId}'s **EH External ID**. Check that record in EH, then re-run the link stage.`;
+    case "replace_changed":
+      return `You chose to replace EH employee ${ehEmployeeId}'s **EH External ID**, but it changed after you confirmed, so it wasn't replaced. Re-run the link stage to check it and confirm again, or pick a different EH employee.`;
+    case "replace_unconfirmed":
+      return `You chose to replace EH employee ${ehEmployeeId}'s **EH External ID**, but none of email, TFN, or name and date of birth agrees with that record, so it wasn't replaced. Make one of them match in EH, then re-run the link stage, or pick a different EH employee.`;
   }
 }
 
-/** System alert -> the admin channel, when a confirmed link can't be made: nothing was written. */
-export function linkBlockedMessage(ref: PersonRef, ehEmployeeId: string, block: LinkBlock): string {
+function capitalise(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+/**
+ * Can't-link alert -> the admin channel (#227), when a confirmed link can't be
+ * made: nothing was written, and the person stays unlinked. EH and
+ * Connecteam ids only, never a value.
+ */
+export function linkBlockedMessage(ref: PersonRef, ehEmployeeId: string, block: LinkBlock, ctx: LinkBlockContext): string {
+  const edits = linkBlockEdits(block, ctx.pair);
+  // A plain first line: a phone's notification preview shows `**` as typed.
   return clamp(
     sections(
-      `Can't link ${personLabel(ref)} to Employment Hero employee ${ehEmployeeId}, so nothing was written for them.`,
-      linkBlockReason(ehEmployeeId, block),
-      "➡️ To fix: check both records in Employment Hero, then re-run the setup wizard's link stage for them.",
+      `Can't link ${alertPersonLabel(ref)} to EH employee ${ehEmployeeId}.`,
+      `${linkBlockReason(ehEmployeeId, block, ctx)}${edits ? ` ${edits}` : ""}`,
     ),
   );
+}
+
+/** A name longer than this is shortened, so the clamp never cuts a Can't-link alert's last sentence. */
+const ALERT_NAME_MAX = 40;
+
+/** "First Last (Connecteam user N)", as a Can't-link alert names them (#227). */
+function alertPersonLabel(ref: PersonRef): string {
+  const full = personName(ref);
+  const name = full.length > ALERT_NAME_MAX ? `${full.slice(0, ALERT_NAME_MAX - 1).trimEnd()}…` : full;
+  return name ? `${name} (Connecteam user ${ref.ctUserId})` : `Connecteam user ${ref.ctUserId}`;
+}
+
+const EDITS_SENT = "Their Connecteam edits will be sent once they link.";
+const EDITS_ON_RERUN = "Re-run the link stage so their edits are sent when they link.";
+const EDITS_CHOSEN = "Re-confirming shows which of their details differ, so you choose what's sent.";
+const EDITS_EITHER =
+  "If you keep this pair, their Connecteam edits will be sent once they link; if you change it, re-confirming shows which details differ.";
+
+/**
+ * What happens to their edits (#218), by the pending link and by what the
+ * reason's fix does to the pair (`linkBlockFix`). A pair saved unchanged, or
+ * with only its replace choice changed, keeps its Baseline, so edits made
+ * while blocked are sent once they link. A pair changed otherwise takes a new
+ * Baseline at re-confirmation, so they're sent only if the admin picks them
+ * in the Edit pop-up. A fix that could go either way says both. Without a
+ * Baseline, any re-run takes one. Nothing for a link by a copied External ID
+ * (no pair to re-run) or an EH employee gone from EH (a new pair, confirmed
+ * afresh).
+ */
+function linkBlockEdits(block: LinkBlock, pair: LinkBlockContext["pair"]): string {
+  const fix = linkBlockFix(block);
+  switch (pair) {
+    case "none":
+      return "";
+    case "before_baseline":
+      switch (fix) {
+        case "none":
+          return "";
+        case "changes_pair":
+          return EDITS_CHOSEN;
+        case "keeps_pair":
+        case "either":
+          return EDITS_ON_RERUN;
+      }
+    case "with_baseline":
+      switch (fix) {
+        case "none":
+          return "";
+        case "keeps_pair":
+          return EDITS_SENT;
+        case "changes_pair":
+          return EDITS_CHOSEN;
+        case "either":
+          return EDITS_EITHER;
+      }
+  }
+}
+
+/**
+ * Whether the fix a reason suggests keeps the pair (fix EH, or re-choose the
+ * replace on the same EH employee: its Baseline stays), changes it (another
+ * EH employee: a new Baseline), offers both, or (gone from EH) starts over.
+ */
+function linkBlockFix(block: LinkBlock): "keeps_pair" | "changes_pair" | "either" | "none" {
+  switch (block.kind) {
+    case "external_id_rejected":
+      return "keeps_pair";
+    case "different_external_id":
+    case "replace_changed":
+    case "replace_unconfirmed":
+    case "external_id_elsewhere":
+      return "either";
+    case "linked_in_sync":
+      return "changes_pair";
+    case "not_found":
+      return "none";
+  }
 }
 
 /**

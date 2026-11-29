@@ -41,6 +41,8 @@ export const pendingLink = sqliteTable("pending_link", {
   queuedAt: integer("queued_at"),
   /** The Baseline taken at confirmation (#230), as `employee_map.baseline`. NULL before it existed, and for a new hire. */
   baseline: text("baseline"),
+  /** The EH External ID the admin saw when they chose to replace it (#226). NULL: kept. */
+  externalIdToReplace: text("external_id_to_replace"),
 });
 
 /** Last-seen state of each onboarding-pack assignment, for the approval sweep diff. */

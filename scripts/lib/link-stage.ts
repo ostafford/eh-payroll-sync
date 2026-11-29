@@ -9,7 +9,9 @@ import type { ConnecteamUser } from "../../src/connecteam/types.js";
 import { applyFieldMap } from "../../src/mapping/apply.js";
 import type { FieldMap } from "../../src/mapping/schema.js";
 import { baselineAtConfirm } from "../../src/sync/baseline.js";
-import { linkChanges, pendingLinkSql, type LinkChanges, type LinkUpsert } from "./link-changes.js";
+import type { EhEmployeePayload } from "../../src/eh/types.js";
+import { compareKeys, type MatchKey } from "../../src/sync/precheck.js";
+import { clearLinkBlockedSql, linkChanges, pendingLinkSql, type LinkChanges, type LinkUpsert } from "./link-changes.js";
 import { differingDetails, type DifferingDetail } from "./link-details.js";
 import { linkListInput, type LinkStageData } from "./link-input.js";
 import { buildLinkList, type LinkPendingRow } from "./link-list.js";
@@ -74,6 +76,15 @@ function detailsLookup(data: LinkStageData, fieldMap: FieldMap) {
     users,
     ehById,
     mappedOf,
+    /**
+     * The Pre-create check keys that agree and differ for a pair (#226),
+     * from the same in-memory pack and record: names only leave it.
+     */
+    checks(ctUserId: number, ehEmployeeId: string): { agree: readonly MatchKey[]; differs: readonly MatchKey[] } {
+      const user = users.get(ctUserId);
+      const eh = ehById.get(ehEmployeeId);
+      return user && eh ? compareKeys(mappedOf(user).payload as EhEmployeePayload, eh) : { agree: [], differs: [] };
+    },
     details(ctUserId: number, ehEmployeeId: string): readonly DifferingDetail[] {
       const key = `${ctUserId}:${ehEmployeeId}`;
       const hit = cache.get(key);
@@ -118,9 +129,11 @@ async function withBaselines(
     const useConnecteam = "useConnecteam" in row ? (row.useConnecteam ?? []) : [];
     const unmapped = mapped.issues.map((i) => i.ehField);
     const baseline = await baselineAtConfirm(mapped.payload, fieldMap, secret, { useConnecteam, unmapped });
-    upsert.push({ ctUserId: row.ctUserId, ehEmployeeId: row.ehEmployeeId, baseline });
+    // The replace choice goes with it (#226): this run's, or the one a re-confirmed pair was saved with.
+    const replace = row.externalIdToReplace === undefined ? {} : { externalIdToReplace: row.externalIdToReplace };
+    upsert.push({ ctUserId: row.ctUserId, ehEmployeeId: row.ehEmployeeId, baseline, ...replace });
   }
-  return { changes: { upsert, remove: changes.remove }, reconfirmed };
+  return { changes: { ...changes, upsert }, reconfirmed };
 }
 
 /** Each load step's elapsed time, for stderr (#224): "Connecteam users 3.1 s · EH employees 4.0 s". */
@@ -128,16 +141,28 @@ export function stepTimes(steps: ReadonlyArray<readonly [label: string, ms: numb
   return steps.map(([label, ms]) => `${label} ${(ms / 1000).toFixed(1)} s`).join(" · ");
 }
 
+/** Run `statements`, or in a rehearsal print what they would do (`would`) and them, running nothing. */
+async function writeOrRehearse(deps: LinkStageDeps, statements: string, would: string): Promise<"written" | "rehearsed"> {
+  if (deps.rehearsal) {
+    deps.print(`Rehearsal: nothing written. It would ${would}.`);
+    deps.print(statements);
+    return "rehearsed";
+  }
+  await deps.execute(statements);
+  return "written";
+}
+
 export async function runLinkStage(deps: LinkStageDeps): Promise<LinkStageOutcome> {
   const data = await deps.load();
   const input = linkListInput(data);
   const lookup = deps.baseline ? detailsLookup(data, deps.baseline.fieldMap) : undefined;
-  const screen = createLinkScreen(buildLinkList(input), linkScreenPeople(input), lookup ? { details: lookup.details } : {});
+  const screen = createLinkScreen(buildLinkList(input), linkScreenPeople(input), lookup ? { details: lookup.details, checks: lookup.checks } : {});
   if ((await deps.drive(screen)) === "cancel") {
     deps.print("Nothing saved: the Link list is as it was.");
     return "cancelled";
   }
-  const decided = linkChanges(input.pendingLinks, screen.decisions());
+  const decisions = screen.decisions();
+  const decided = linkChanges(input.pendingLinks, decisions);
   // Asked before anything is written, so a no leaves the list as it was.
   if (deps.beforeDeploy && listSizeAfter(input.pendingLinks, decided) === 0 && !(await deps.beforeDeploy.confirm(EMPTY_LIST_QUESTION))) {
     deps.print("Nothing saved, and nothing is live yet. Run the link stage again to add anyone already in EH.");
@@ -145,25 +170,27 @@ export async function runLinkStage(deps: LinkStageDeps): Promise<LinkStageOutcom
   }
   const { changes, reconfirmed } =
     deps.baseline && lookup ? await withBaselines(data, decided, lookup, deps.baseline) : { changes: decided, reconfirmed: 0 };
-  const sql = pendingLinkSql(changes, deps.now());
+  const at = deps.now();
+  const sql = pendingLinkSql(changes, at);
+  // Saving a pair, changed or not, lets its Can't-link alert post again if it still blocks (#227).
+  const pairUserIds = decisions.flatMap((d) => (d.onList && d.ehEmployeeId !== null ? [d.ctUserId] : []));
+  const release = clearLinkBlockedSql(pairUserIds, at);
+  const released = `let Can't-link alerts for ${pairUserIds.length} pair${pairUserIds.length === 1 ? "" : "s"} post again`;
   if (!sql) {
     deps.print("No changes to the Link list.");
+    const rehearsed = release !== null && (await writeOrRehearse(deps, release, released)) === "rehearsed";
     whenTheySync(deps.print);
-    return "unchanged";
+    return rehearsed ? "rehearsed" : "unchanged";
   }
-  const changed = changes.upsert.length - reconfirmed;
+  const changed = changes.upsert.length - reconfirmed + changes.replaceChoiceOnly.length;
   const parts = [
     ...(changed || !reconfirmed ? [`${changed} link${changed === 1 ? "" : "s"} added or changed`] : []),
     ...(reconfirmed ? [`${reconfirmed} re-confirmed with a Baseline`] : []),
     ...(changes.remove.length ? [`${changes.remove.length} taken off the Link list`] : []),
   ];
   const what = parts.join(", ");
-  if (deps.rehearsal) {
-    deps.print(`Rehearsal: nothing written. It would save ${what}.`);
-    deps.print(sql);
-    return "rehearsed";
-  }
-  await deps.execute(sql);
+  const would = release ? `save ${what}, and ${released}` : `save ${what}`;
+  if ((await writeOrRehearse(deps, release ? `${sql}\n${release}` : sql, would)) === "rehearsed") return "rehearsed";
   deps.print(`Saved: ${what}.`);
   whenTheySync(deps.print);
   return "saved";

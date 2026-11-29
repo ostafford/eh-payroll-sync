@@ -725,8 +725,9 @@ minutes for the rest of the digest day (UTC). The Worker logs
 | **Correction message** | the employee (DM); + Direct manager on the 3rd failed attempt in a row | the employee fixes the named field(s) in Connecteam; **their next profile edit re-syncs** (see below) |
 | **Manual-follow-up notice** | alerts channel | a payroll admin finishes the item in EH by hand — foreign / working-holiday-maker tax scale, add the SMSF, enter the overseas address, **or set the award / pay-run defaults for a record EH marked `Incomplete`** — re-posted at most once per ~12 h per employee per reason-set |
 | **System alert** | alerts channel | never the employee's data: check Employment Hero / Connecteam status and the API credentials; once fixed, **edit the employee's profile in Connecteam** to sync again (or replay the job, below) — re-posted at most once per hour per employee while the fault persists |
-| **Existing-match notice** | alerts channel | "⚠️ Held…": the Pre-create check found someone about to be created who may already be in EH (ADR-0010), so **nothing was written**. It lists each possible EH employee and which keys matched or disagreed (email, TFN, name + date of birth; never the values), and "Terminated in EH" for a rehire. Re-run the setup wizard's link stage and link them, or mark them "New hire, not this person". The employee gets nothing. Re-posted at most once per ~12 h for the same candidates |
-| **Bulk summary** | alerts channel | the rest of a burst of Existing-match, Link or first-sync Admin success notices (ADR-0013): once 3 of one kind went out within 10 minutes (a go-live backlog, or the daily recheck), the rest are counted in one message instead, about 3 minutes after the burst ends. Held: resolve them in the setup wizard's link stage, which lists each one (`GET /status` shows them too, as `waiting_on_admin`); Linked and synced: none (`GET /status` lists each employee who synced, as `ready`). A Link notice naming details that differ, and an Admin success notice for a fixed Correction, are always sent on their own |
+| **Existing-match notice** | alerts channel | "⚠️ Held…": the Pre-create check found someone about to be created who may already be in EH (ADR-0010), so **nothing was written**. It lists each possible EH employee and which keys matched or disagreed (email, TFN, name + date of birth; never the values), and "Terminated in EH" for a rehire. Re-run the setup wizard's link stage and link them, or mark them "New hire, not this person". The employee gets nothing. Re-posted at most once a week for the same candidates (the weekly digest is the reminder) |
+| **Can't-link alert** | alerts channel | "Can't link Name (Connecteam user N) to EH employee M.", then the reason: a link confirmed in the link stage can't be made, so **nothing was written** and they stay unlinked. It says what's wrong (a different EH External ID, already linked to someone else, their ID on another EH record, gone from EH, rejected by EH, or a chosen replace that's no longer safe), then what to do: usually re-run the setup wizard's link stage. Ids only, never an External ID. Posted once per person, EH employee and reason, then not again for 7 days; the weekly digest lists them as Broken meanwhile. Saving the link stage again, even with no change, clears that for every pair on the list, so a re-run that still blocks alerts straight away (#227) |
+| **Bulk summary** | alerts channel | the rest of a burst of Existing-match, Link, Can't-link or first-sync Admin success notices (ADR-0013, ADR-0016): once 3 of one kind went out within 10 minutes (a go-live backlog, or the daily recheck), the rest are counted in one message instead, about 3 minutes after the burst ends. Held: resolve them in the setup wizard's link stage, which lists each one (`GET /status` shows them too, as `waiting_on_admin`); Linked and synced: none (`GET /status` lists each employee who synced, as `ready`). Can't link: re-run the link stage (`GET /status` lists each, as `broken`). A Link notice naming details that differ, and an Admin success notice for a fixed Correction, are always sent on their own |
 | **Identity-collision alert** | alerts channel | two Connecteam people's EH records got merged into one (see below) — separate them directly in EH; re-posted at most once per hour per employee while it persists |
 | **Success message** | the employee (DM) | none. Sent once on their first successful sync, and once when a Correction is fixed (naming what was fixed). Off for a client with `"messages": { "employeeSuccess": false }` in `field-map.json`; on otherwise. Never sent for an ordinary edit |
 | **Admin success notice** | alerts channel | none. A ✅ naming the employee at the same two moments as the Success message; skipped when the sync lands as a Manual follow-up. Off with `"adminSuccess": false`; on otherwise. On go-live every existing employee syncs at once: after the first 3, the rest of the first syncs are counted in one Bulk summary |
@@ -925,6 +926,13 @@ normal throughout.
    these links?**, which counts what the save does, people held at approval
    included.
 
+   When EH's **External ID** differs from the person's Connecteam User ID,
+   the pop-up names both. If a check (email, TFN, or name + date of birth)
+   agrees, it offers **Replace it with the Connecteam User ID**, confirmed
+   with `y`. At approval, it's replaced only if EH still holds the value shown
+   (ADR-0015). If no check agrees, it says which fail and how to fix them, and
+   offers leave them held / don't link / pick a different EH employee.
+
    On save, each confirmed pair's **Baseline** is taken with those picks
    (ADR-0014). Everything changed in Connecteam after this is sent at the
    link, with the Link notice naming it.
@@ -933,8 +941,8 @@ normal throughout.
    lists only the rows needing a decision, and the Status column says why:
    not linked yet, a saved link that would be blocked at approval, an EH
    External ID that doesn't match, or details that differ with no choice
-   made. Tab shows everyone. A stored Baseline is kept; picking in a pair's
-   Edit pop-up takes it again, so changes since it was confirmed are decided
+   made. Tab shows everyone. A stored Baseline is kept (a Replace choice
+   alone keeps it too); picking a detail in a pair's Edit pop-up takes it again, so changes since it was confirmed are decided
    there instead of sent. A pair saved before Baselines existed gets one on
    save (Keep EH's unless picked), counted as **re-confirmed**. stderr shows
    how long each load step took.

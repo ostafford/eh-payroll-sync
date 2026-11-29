@@ -15,6 +15,11 @@ export interface LinkCtUser {
   email: string | null;
   /** The Payroll ID the sync would use for them: the userId, or the copied field (ADR-0011). */
   payrollId: string;
+  /**
+   * Their EH Employee ID hint (#226): the EH Employee ID a client's
+   * Connecteam field holds for them. It only suggests a link or confirms one.
+   */
+  ehEmployeeIdHint?: string;
 }
 
 export interface LinkEhEmployee {
@@ -44,6 +49,8 @@ export interface LinkPendingRow {
   hasBaseline?: boolean;
   /** When the admin confirmed it, epoch ms. */
   confirmedAt?: number;
+  /** The EH External ID the admin saw when they chose to replace it (#226). */
+  externalIdToReplace?: string;
 }
 
 export interface LinkListInput {
@@ -68,7 +75,9 @@ export type ChoiceReason =
   | "terminated"
   | "linkedElsewhere"
   | "goneFromEh"
-  | "payrollIdShared";
+  | "payrollIdShared"
+  /** Found only by their EH Employee ID hint (#226): a suggestion, never a match. */
+  | "hintOnly";
 
 export interface LinkCandidate {
   ehEmployeeId: string;
@@ -92,10 +101,16 @@ export interface LinkRow {
   /** A Held employee also offers "New hire, not this person". */
   newHireChoice?: true;
   pack: PackStatus;
-  /** A saved link the link step would refuse at approval, by preflight's own check (#225). */
+  /**
+   * A saved link the link step would refuse at approval, by preflight's own
+   * check (#225), leaving out any replace chosen (#226): whether one goes
+   * through needs the Pre-create check keys, which the screen compares.
+   */
   wouldBlock?: LinkBlock;
+  /** The EH employee it's matched or linked to is the one their EH Employee ID hint names (#226). */
+  hintAgrees?: true;
   /** A Link-list row: whether its Baseline was taken when it was confirmed (#230), and when that was. */
-  saved?: { hasBaseline: boolean; confirmedAt?: number };
+  saved?: { hasBaseline: boolean; confirmedAt?: number; externalIdToReplace?: string };
 }
 
 export interface LinkList {
@@ -216,7 +231,16 @@ function recheck(ix: Index, id: string, forUser: number): LinkCandidate {
   return e ? candidateFor(ix, e, forUser, []) : { ehEmployeeId: id, reasons: ["goneFromEh"] };
 }
 
-/** Everyone in EH who could be this person: by email, by name alone, or by a Payroll ID they share. */
+/**
+ * The EH employee their EH Employee ID hint names (#226), as a suggestion
+ * only (`hintOnly`), unless it's one of `already` found some other way.
+ */
+function hintedCandidate(ix: Index, u: LinkCtUser, already: readonly string[]): LinkCandidate[] {
+  const e = u.ehEmployeeIdHint ? ix.ehById.get(u.ehEmployeeIdHint.trim()) : undefined;
+  return e && !already.includes(e.id) ? [candidateFor(ix, e, u.ctUserId, ["hintOnly"])] : [];
+}
+
+/** Everyone in EH who could be this person: by email, by name alone, by their EH Employee ID hint, or by a Payroll ID they share. */
 function matchCandidates(ix: Index, u: LinkCtUser, sharedIdRecord: LinkEhEmployee | undefined): LinkCandidate[] {
   const email = norm(u.email);
   const sameEmail = email ? (ix.ehByEmail.get(email) ?? []) : [];
@@ -224,15 +248,18 @@ function matchCandidates(ix: Index, u: LinkCtUser, sharedIdRecord: LinkEhEmploye
   const byEmail = sameEmail.map((e) =>
     candidateFor(ix, e, u.ctUserId, [...(sameName(u, e) ? [] : ["nameDiffers" as const]), ...(several ? ["sameEmailSeveral" as const] : [])]),
   );
+  // Their EH Employee ID hint (#226): a suggestion just below an email match.
+  const byHint = hintedCandidate(ix, u, sameEmail.map((e) => e.id));
+  const hinted = byHint.length ? ix.ehById.get(byHint[0]!.ehEmployeeId) : undefined;
   const name = nameKey(u.firstName, u.lastName);
   const byNameOnly = (name ? (ix.ehByName.get(name) ?? []) : [])
-    .filter((e) => !sameEmail.includes(e))
+    .filter((e) => !sameEmail.includes(e) && e !== hinted)
     .map((e) => candidateFor(ix, e, u.ctUserId, ["nameOnly"]))
     // A name alone isn't a hit (#134): someone else's record is no reason to stop a new hire.
     .filter((c) => !c.reasons.includes("linkedElsewhere"));
-  const seen = new Set([...byEmail, ...byNameOnly].map((c) => c.ehEmployeeId));
+  const seen = new Set([...byEmail, ...byHint, ...byNameOnly].map((c) => c.ehEmployeeId));
   const bySharedId = sharedIdRecord && !seen.has(sharedIdRecord.id) ? [candidateFor(ix, sharedIdRecord, u.ctUserId, [])] : [];
-  return [...byEmail, ...byNameOnly, ...bySharedId];
+  return [...byEmail, ...byHint, ...byNameOnly, ...bySharedId];
 }
 
 /** The row for one Connecteam user not yet synced, in precedence order. */
@@ -241,13 +268,19 @@ function classify(ix: Index, u: LinkCtUser): Omit<LinkRow, "pack"> {
   if (ix.onLinkList.has(ctUserId)) {
     const id = ix.onLinkList.get(ctUserId) ?? null;
     const p = ix.pending.get(ctUserId)!;
-    const saved = { hasBaseline: p.hasBaseline === true, ...(p.confirmedAt === undefined ? {} : { confirmedAt: p.confirmedAt }) };
+    const saved = {
+      hasBaseline: p.hasBaseline === true,
+      ...(p.confirmedAt === undefined ? {} : { confirmedAt: p.confirmedAt }),
+      ...(p.externalIdToReplace ? { externalIdToReplace: p.externalIdToReplace } : {}),
+    };
     const row = { ctUserId, kind: "onLinkList" as const, suggestion: id, candidates: id ? [recheck(ix, id, ctUserId)] : [], saved };
     const wouldBlock = id && linkBlockOf({ ctUserId, target: id, payrollId: u.payrollId.trim(), eh: ix.input.ehEmployees, ownerOf: ix.ctByEhId });
     return wouldBlock ? { ...row, wouldBlock } : row;
   }
   if (ix.held.has(ctUserId)) {
-    const candidates = (ix.input.heldCandidates.get(ctUserId) ?? []).map((id) => recheck(ix, id, ctUserId));
+    const found = ix.input.heldCandidates.get(ctUserId) ?? [];
+    const hinted = hintedCandidate(ix, u, found);
+    const candidates = [...found.map((id) => recheck(ix, id, ctUserId)), ...hinted];
     return { ctUserId, kind: "held", suggestion: null, candidates, newHireChoice: true };
   }
 
@@ -281,7 +314,11 @@ export function buildLinkList(input: LinkListInput): LinkList {
   const synced = new Set(input.employeeMap.filter((m) => m.ehEmployeeId).map((m) => m.ctUserId));
   const rows = input.ctUsers
     .filter((u) => !synced.has(u.ctUserId))
-    .map((u): LinkRow => ({ ...classify(ix, u), pack: pack.get(u.ctUserId) ?? "notAssigned" }));
+    .map((u): LinkRow => {
+      const row = classify(ix, u);
+      const agrees = u.ehEmployeeIdHint !== undefined && row.suggestion !== null && row.suggestion === u.ehEmployeeIdHint.trim();
+      return { ...row, ...(agrees ? { hintAgrees: true as const } : {}), pack: pack.get(u.ctUserId) ?? "notAssigned" };
+    });
 
   const active = new Set(input.ctUsers.map((u) => u.ctUserId));
   const touched = new Set(input.employeeMap.flatMap((m) => (m.ehEmployeeId && active.has(m.ctUserId) ? [m.ehEmployeeId] : [])));

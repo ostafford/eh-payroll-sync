@@ -62,6 +62,11 @@ function stage(keys: string[], over: Partial<LinkStageDeps> = {}) {
   return { run: () => runLinkStage(deps), execute, out };
 }
 
+/** Releases the Can't-link alert claims of Jack's and Mia's pairs (#227). */
+const RELEASE_100_101 =
+  "UPDATE sync_meta SET num = 0, updated_at = 1762790400000 WHERE num > 0 AND key GLOB 'notice:link_blocked:*' " +
+  "AND substr(key, 21, instr(substr(key, 21), ':') - 1) IN ('100', '101');";
+
 describe("runLinkStage", () => {
   it("writes exactly the links the admin confirmed: the email match and the one they chose", async () => {
     const s = stage(["<return>"]);
@@ -70,7 +75,8 @@ describe("runLinkStage", () => {
     expect(s.execute).toHaveBeenCalledWith(
       "INSERT INTO pending_link (ct_user_id, eh_employee_id, confirmed_at) VALUES " +
         "(100, '40213', 1762790400000), (101, '40377', 1762790400000) " +
-        "ON CONFLICT(ct_user_id) DO UPDATE SET eh_employee_id = excluded.eh_employee_id, confirmed_at = excluded.confirmed_at;",
+        "ON CONFLICT(ct_user_id) DO UPDATE SET eh_employee_id = excluded.eh_employee_id, confirmed_at = excluded.confirmed_at;\n" +
+        RELEASE_100_101,
     );
   });
 
@@ -82,14 +88,15 @@ describe("runLinkStage", () => {
     expect(s.out.join("\n")).not.toContain("Held people sync");
   });
 
-  it("writes nothing on a re-run that changes nothing", async () => {
+  it("changes nothing on the Link list on a re-run that changes nothing, but lets each pair's Can't-link alert post again (#227)", async () => {
     const saved = [
       { ctUserId: 100, ehEmployeeId: "40213" },
       { ctUserId: 101, ehEmployeeId: "40377" },
     ];
     const s = stage([], { load: async () => data({ pendingLinks: saved }) });
     await expect(s.run()).resolves.toBe("unchanged");
-    expect(s.execute).not.toHaveBeenCalled();
+    expect(s.execute).toHaveBeenCalledTimes(1);
+    expect(s.execute).toHaveBeenCalledWith(RELEASE_100_101);
     expect(s.out.join("\n")).toContain("No changes to the Link list");
     // A re-run is when the reminder of when people sync is wanted.
     expect(s.out.join("\n")).toContain("Held people sync at the next daily recheck");
@@ -130,6 +137,8 @@ describe("runLinkStage", () => {
     it("carries on with an empty Link list once the admin confirms nobody is already in EH", async () => {
       const s = stage([], { load: nobodyInEh, beforeDeploy: { confirm: async () => true } });
       await expect(s.run()).resolves.toBe("unchanged");
+      // No pair, so no Can't-link alert to release either.
+      expect(s.execute).not.toHaveBeenCalled();
     });
 
     it("doesn't ask once someone is on the Link list", async () => {
@@ -163,9 +172,24 @@ describe("runLinkStage", () => {
     await expect(s.run()).resolves.toBe("rehearsed");
     expect(s.execute).not.toHaveBeenCalled();
     const out = s.out.join("\n");
-    expect(out).toContain("Rehearsal: nothing written. It would save 2 links added or changed.");
+    expect(out).toContain("Rehearsal: nothing written. It would save 2 links added or changed, and let Can't-link alerts for 2 pairs post again.");
     expect(out).toContain("INSERT INTO pending_link");
+    expect(out).toContain(RELEASE_100_101);
     expect(out).not.toContain("Saved");
+  });
+
+  it("in a rehearsal with nothing changed, shows the Can't-link claims it would release and runs nothing (#227)", async () => {
+    const saved = [
+      { ctUserId: 100, ehEmployeeId: "40213" },
+      { ctUserId: 101, ehEmployeeId: "40377" },
+    ];
+    const s = stage([], { rehearsal: true, load: async () => data({ pendingLinks: saved }) });
+    await expect(s.run()).resolves.toBe("rehearsed");
+    expect(s.execute).not.toHaveBeenCalled();
+    const out = s.out.join("\n");
+    expect(out).toContain("No changes to the Link list.");
+    expect(out).toContain("Rehearsal: nothing written. It would let Can't-link alerts for 2 pairs post again.");
+    expect(out).toContain(RELEASE_100_101);
   });
 });
 
@@ -263,6 +287,70 @@ describe("the Baseline, taken when a pair is confirmed (#230)", () => {
     expect(storedBaseline(sql, 100)).not.toBeNull();
     expect(sql).not.toMatch(/\(999,/);
     expect(s.out.join("\n")).toContain("Saved: 1 re-confirmed with a Baseline.");
+  });
+});
+
+describe("Link and replace External ID, and the EH Employee ID hint (#226)", () => {
+  const KEY = "k-one";
+  const fieldMap = demoFieldMap as unknown as FieldMap;
+  const withNames = (u: ConnecteamUser): ConnecteamUser => ({
+    ...u,
+    customFields: [
+      { customFieldId: 42920713, value: u.firstName, type: "str", name: "Legal First Name" },
+      { customFieldId: 42920714, value: u.lastName, type: "str", name: "Legal Surname" },
+    ],
+  });
+  /** Mia's EH record holds its own EH Employee ID as its External ID: the copied-the-wrong-ID case. */
+  const wrongWayRound = () =>
+    data({
+      ctUsers: data().ctUsers.map(withNames),
+      ehEmployees: [
+        ehEmployee(40213, "Jack", "Mitchell", "jack@example.com"),
+        { ...ehEmployee(40377, "Mia", "Chen-Wong", "mia@example.com"), externalId: "40377" },
+      ],
+    });
+  /** The values written for one person, read back out of the stage's SQL. */
+  const rowOf = (sql: string, ctUserId: number) => new RegExp(`\\(${ctUserId}, [^()]*\\)`).exec(sql)?.[0] ?? "";
+
+  it("stores the External ID the admin saw when they chose Replace, compared in memory with the email agreeing", async () => {
+    // Enter links Mia and opens her Edit pop-up: ↓ Enter on Replace, y to confirm.
+    const s = stage(["<return>", "<down>", "<return>", "y", "<escape>"], { load: async () => wrongWayRound(), baseline: { secret: KEY, fieldMap } });
+    await s.run();
+    const sql = s.execute.mock.calls[0]![0];
+    expect(sql).toContain("external_id_to_replace");
+    expect(rowOf(sql, 101)).toMatch(/'40377'\)$/);
+    expect(rowOf(sql, 100)).toMatch(/NULL\)$/);
+    expect(sql).toContain("external_id_to_replace = excluded.external_id_to_replace");
+  });
+
+  it("keeps a saved Replace on a re-run without re-writing the pair", async () => {
+    const load = async () =>
+      data({ ...wrongWayRound(), pendingLinks: [{ ctUserId: 101, ehEmployeeId: "40377", hasBaseline: true, confirmedAt: 1762000000000, externalIdToReplace: "40377" }] });
+    const s = stage([], { load, baseline: { secret: KEY, fieldMap } });
+    await s.run();
+    expect(s.execute.mock.calls[0]?.[0] ?? "").not.toMatch(/\(101,/);
+  });
+
+  it("keeps a confirmed pair's Baseline when the admin only chooses Replace on a re-run, so their saved picks and edits made since stay (#227)", async () => {
+    const load = async () =>
+      data({ ...wrongWayRound(), pendingLinks: [{ ctUserId: 101, ehEmployeeId: "40377", hasBaseline: true, confirmedAt: 1762000000000 }] });
+    // Mia, whose EH External ID differs, is the first row: e opens her Edit pop-up; ↓ Enter on Replace, y to confirm.
+    const s = stage(["e", "<down>", "<return>", "y", "<escape>"], { load, baseline: { secret: KEY, fieldMap } });
+    await s.run();
+    const sql = s.execute.mock.calls[0]![0];
+    expect(sql).toContain("UPDATE pending_link SET external_id_to_replace = '40377' WHERE ct_user_id = 101;");
+    expect(sql).not.toMatch(/\(101,/);
+  });
+
+  it("suggests the EH employee their EH Employee ID hint names, for the admin to confirm", async () => {
+    const hinted = data({
+      ctUsers: [{ ...ctUser(102, "Omar", "Haddad", "omar@example.com"), customFields: [{ customFieldId: 50000002, value: "40500", type: "str", name: "Employee ID" }] }],
+      ehEmployees: [ehEmployee(40500, "O", "Haddad", "o.h@example.net")],
+      ehEmployeeIdHint: { customFieldId: 50000002 },
+    });
+    const s = stage(["<return>"], { load: async () => hinted });
+    await s.run();
+    expect(s.execute.mock.calls[0]![0]).toContain("(102, '40500', 1762790400000)");
   });
 });
 

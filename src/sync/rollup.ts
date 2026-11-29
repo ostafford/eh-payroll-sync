@@ -1,5 +1,5 @@
 /**
- * Bulk summary (#193, ADR-0013): when many people get the same Existing-match, Link or
+ * Bulk summary (#193, ADR-0013): when many people get the same Existing-match, Link, Can't-link (#227) or
  * Admin success notice (#199) in a burst, post one summary instead of one message each.
  *
  * Each notice is sent from its own queue job, and a go-live drains the backlog

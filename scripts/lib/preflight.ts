@@ -19,7 +19,7 @@
  *     `userId`.
  *   - A link (from the Link list, or by a copied Payroll ID that agrees) goes
  *     through the link step, which refuses some (e.g. an EH record already
- *     someone else's) with a System alert: "Link will be blocked".
+ *     someone else's) with a Can't-link alert: "Link will be blocked".
  *   - A copied one that finds one EH employee links them with no EH write, but
  *     only when one of the Pre-create check's keys also agrees (email, TFN,
  *     name + DOB); otherwise they're held.
@@ -73,8 +73,11 @@ export interface PreflightRecords {
     /** The Payroll ID stored at their first sync or link. */
     externalId: string | null;
   }>;
-  /** The Link list: an EH id, or null for "New hire, not this person". */
-  pendingLinks: ReadonlyArray<{ ctUserId: number; ehEmployeeId: string | null }>;
+  /**
+   * The Link list: an EH id, or null for "New hire, not this person", and
+   * the EH External ID the admin saw when they chose to replace it (#226).
+   */
+  pendingLinks: ReadonlyArray<{ ctUserId: number; ehEmployeeId: string | null; externalIdToReplace?: string | null }>;
 }
 
 export interface PreflightOptions {
@@ -150,11 +153,19 @@ function byId(id: string | null, eh: readonly PreflightEhEmployee[]): PreflightM
 
 /**
  * The link step's refusals (consumer.ts `linkOnApproval`), in its order: the
- * EH record is already someone else's in employee_map; the Payroll ID is on a
- * different EH record; the EH employee doesn't exist; it carries another
- * Payroll ID. Each holds the link and posts a System alert.
+ * EH record is already someone else's in employee_map; their External ID is on
+ * a different EH record; the EH employee doesn't exist; it carries another
+ * External ID. Each holds the link and posts a Can't-link alert.
  */
-export type LinkBlock = "linked-in-sync" | "payroll-id-elsewhere" | "not-found" | "different-payroll-id";
+export type LinkBlock =
+  | "linked-in-sync"
+  | "payroll-id-elsewhere"
+  | "not-found"
+  | "different-payroll-id"
+  /** Replace chosen (#226), but EH's External ID isn't the one the admin saw any more. */
+  | "replace-changed"
+  /** Replace chosen (#226), but no Pre-create check key agrees with the record. */
+  | "replace-unconfirmed";
 
 /**
  * What the link step would refuse, linking `ctUserId` to the EH employee
@@ -168,8 +179,13 @@ export function linkBlockOf(args: {
   payrollId: string;
   eh: readonly { id: number | string; externalId?: unknown }[];
   ownerOf: ReadonlyMap<string, number>;
+  /**
+   * Link and replace External ID (#226): the External ID the admin saw when
+   * they chose it, and whether a Pre-create check key agrees with the target.
+   */
+  replacing?: { externalIdToReplace: string; keysAgree: boolean } | null;
 }): LinkBlock | null {
-  const { ctUserId, target, payrollId, eh, ownerOf } = args;
+  const { ctUserId, target, payrollId, eh, ownerOf, replacing } = args;
   const owner = ownerOf.get(target);
   if (owner !== undefined && owner !== ctUserId) return "linked-in-sync";
   const holders = eh.filter((e) => typeof e.externalId === "string" && payrollIdKey(e.externalId) === payrollIdKey(payrollId));
@@ -178,7 +194,11 @@ export function linkBlockOf(args: {
   const record = eh.find((e) => String(e.id) === target);
   if (!record) return "not-found";
   const theirs = typeof record.externalId === "string" ? record.externalId.trim() : "";
-  return theirs && theirs !== payrollId ? "different-payroll-id" : null;
+  if (!theirs || theirs === payrollId) return null;
+  // As the sync's link step (consumer.ts): replaced only if still safe to.
+  if (!replacing) return "different-payroll-id";
+  if (theirs !== replacing.externalIdToReplace) return "replace-changed";
+  return replacing.keysAgree ? null : "replace-unconfirmed";
 }
 
 /** One person on their way through {@link classifyAll}. */
@@ -201,6 +221,7 @@ export function classifyAll(
 ): PreflightRow[] {
   const mapRows = new Map(opts.records?.employeeMap.map((m) => [m.ctUserId, m]));
   const pending = new Map(opts.records?.pendingLinks.map((l) => [l.ctUserId, l.ehEmployeeId]));
+  const toReplace = new Map(opts.records?.pendingLinks.flatMap((l) => (l.externalIdToReplace ? [[l.ctUserId, l.externalIdToReplace] as const] : [])));
 
   // EH records employee_map already gives to someone (findByEhEmployeeId).
   // The sync checks this, not the Link list: unlike the link stage's
@@ -212,8 +233,13 @@ export function classifyAll(
     return owner !== undefined && owner !== ctUserId;
   };
 
-  const linkBlock = (ctUserId: number, target: string, payrollId: string): LinkBlock | null =>
-    linkBlockOf({ ctUserId, target, payrollId, eh, ownerOf });
+  const linkBlock = (p: PreflightPerson, target: string, payrollId: string): LinkBlock | null => {
+    const externalIdToReplace = toReplace.get(p.ctUserId);
+    const record = eh.find((e) => String(e.id) === target);
+    const replacing =
+      externalIdToReplace === undefined ? null : { externalIdToReplace, keysAgree: record ? compareKeys(p.payload, record).agree.length > 0 : false };
+    return linkBlockOf({ ctUserId: p.ctUserId, target, payrollId, eh, ownerOf, replacing });
+  };
 
   const contexts = people.map((p): PersonContext => {
     const base: PreflightRow = { ctUserId: p.ctUserId, outcome: "not-found", eh: [], hits: [], newHire: false, waitsForDetails: false };
@@ -236,7 +262,7 @@ export function classifyAll(
     } else if (linkTo) {
       // As written, not `payrollId`: the link step compares it, case and all,
       // with the Payroll ID already on the target record.
-      const blockedBy = linkBlock(p.ctUserId, linkTo, p.payrollId.trim());
+      const blockedBy = linkBlock(p, linkTo, p.payrollId.trim());
       decided = blockedBy
         ? { ...base, outcome: "link-blocked", eh: byId(linkTo, eh), blockedBy }
         : { ...base, outcome: "on-link-list", eh: byId(linkTo, eh) };
@@ -302,7 +328,7 @@ const GROUPS = {
   "link-blocked": {
     mark: "⛔",
     title: "Link will be blocked",
-    action: "Approval tries to link them, but the link step refuses (reason in brackets) and posts a System alert. Fix the Link list or the Payroll ID first.",
+    action: "Approval tries to link them, but the link step refuses (reason in brackets) and posts a Can't-link alert. Fix the Link list or the EH External ID first.",
     attention: true,
   },
   "found-no-agreement": {
@@ -386,6 +412,8 @@ const BLOCK_LABEL: Record<LinkBlock, string> = {
   "payroll-id-elsewhere": "their Payroll ID is on a different EH record",
   "not-found": "that EH employee no longer exists",
   "different-payroll-id": "that EH employee has a different Payroll ID",
+  "replace-changed": "its External ID changed after you chose to replace it",
+  "replace-unconfirmed": "no check agrees, so its External ID won't be replaced",
 };
 
 const keyList = (keys: readonly MatchKey[]): string => keys.map((k) => KEY_LABEL[k]).join(", ");
