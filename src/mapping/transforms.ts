@@ -140,32 +140,45 @@ const STATE_AND_POSTCODE =
   /\b(?:NSW|VIC|QLD|SA|WA|TAS|NT|ACT|New South Wales|Victoria|Queensland|South Australia|Western Australia|Tasmania|Northern Territory|Australian Capital Territory)\s+\d{4}$/i;
 
 /**
- * The street line of a Connecteam location `address` (#234): everything up to
- * and including the last part that starts with a street number, before the
- * part that holds the state and postcode. "Unit 3, 100 Sample Street,
- * Sampleville VIC 3000" keeps "Unit 3, 100 Sample Street", so a unit, level
- * or building written before the street isn't cut off.
+ * A street number followed by a name: "100 Sample Street", "3/100 Sample
+ * Street", "100-102 Sample Street", "1A Sample Street". Not a floor ordinal
+ * ("2nd Floor") or a number on its own ("3", "12A").
+ */
+const STREET_NUMBER_AND_NAME = /^\d+[a-z]?(?:[/-]\d+[a-z]?)*\s+\S/i;
+
+/** A part ending in a street type, with or without a number: "Sample Road", "Lot 5 Sample Road". */
+const ENDS_IN_STREET_TYPE =
+  /\b(?:Street|St|Road|Rd|Avenue|Ave|Av|Lane|Ln|Drive|Dr|Highway|Hwy|Court|Ct|Place|Pl|Crescent|Cres|Way|Parade|Pde|Boulevard|Blvd|Bvd|Close|Cl|Terrace|Tce|Circuit|Cct|Grove|Gr|Square|Sq|Esplanade|Esp|Track|Trail|Rise|Row|Mews|Walk|Promenade|Loop|Alley|Arcade|Freeway|Fwy|Parkway|Pkwy)\.?(?:\s+(?:North|South|East|West|N|S|E|W))?$/i;
+
+/** A comma-separated part that holds a street: a numbered street, or one ending in a street type. */
+function isStreetPart(part: string): boolean {
+  return STREET_NUMBER_AND_NAME.test(part) || ENDS_IN_STREET_TYPE.test(part);
+}
+
+/**
+ * The street line of a Connecteam location `address` (#234). When the first
+ * comma-separated part is a street, it's that part, as it always was. When
+ * it isn't (a unit, level or building: "Unit 3", "Level 2", "Sample Tower"),
+ * the street line runs on to the first street part before the part that
+ * holds the state and postcode: "Unit 3, 100 Sample Street, Sampleville VIC
+ * 3000" keeps "Unit 3, 100 Sample Street". With no state-and-postcode part,
+ * or no street part before it, it's the first part. Empty parts (a doubled
+ * or leading comma) are skipped.
  *
- * With no state-and-postcode part, or no numbered part before it, it falls
- * back to the text before the first comma, as it always did.
- *
- * An address whose first part is the whole street line maps the same as it
- * did before, so no Linked employee's Baseline moves for it. One whose first
- * part was only a unit or level ("Unit 3") now maps to the full street line:
- * that's a change from their Baseline, so their next sync sends the
- * residential address to EH once, with the street line in full.
+ * An address whose first part is a street maps exactly as before, so no
+ * Linked employee's Baseline moves for it. One whose first part isn't now
+ * maps to more than that first part: a change from their Baseline, so the
+ * residential address is sent to EH once, with the street line in full.
  */
 function streetLineOf(address: string): string {
-  const parts = address.split(",").map((part) => part.trim());
-  const firstComma = parts[0]!;
-  const locality = parts.findIndex((part, i) => i > 0 && STATE_AND_POSTCODE.test(part));
-  if (locality === -1) return firstComma;
-  let street = -1;
-  for (let i = 0; i < locality; i++) {
-    if (/^\d/.test(parts[i]!)) street = i;
-  }
-  if (street === -1) return firstComma;
-  return parts.slice(0, street + 1).join(", ");
+  const parts = address.split(",").map((part) => part.trim()).filter((part) => part !== "");
+  const firstPart = parts[0] ?? "";
+  if (parts.length < 2 || isStreetPart(firstPart)) return firstPart;
+  const localityIndex = parts.findIndex((part, i) => i > 0 && STATE_AND_POSTCODE.test(part));
+  if (localityIndex === -1) return firstPart;
+  const streetIndex = parts.findIndex((part, i) => i > 0 && i < localityIndex && isStreetPart(part));
+  if (streetIndex === -1) return firstPart;
+  return parts.slice(0, streetIndex + 1).join(", ");
 }
 
 export function phoneAu(v: unknown): string {

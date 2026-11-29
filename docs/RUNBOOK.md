@@ -965,12 +965,19 @@ What to do after `update.sh` for a given release, beyond the update itself.
   behaviour until it's saved again. A deployment whose Payroll ID comes from
   a field holding EH Employee IDs follows "Switching the Payroll ID source to
   the CT User ID" instead.
-- **#234 (the street line keeps a unit or level):** nothing to do. A Linked
-  employee whose Connecteam address starts with a unit or level on its own
-  ("Unit 3, 100 Sample Street, …") was sent only "Unit 3" before. Their next
-  sync sends their residential address to EH once, with the full street line
-  (an ordinary edit: no Success message). Every other address maps as it
-  did, so nothing else is resent.
+- **#234 (the street line keeps a unit, level or building):** nothing to do.
+  An address whose first part isn't a street ("Unit 3, 100 Sample Street,
+  …", "Level 2, Sample Tower, 100 Sample Street, …") was sent as that first
+  part only ("Unit 3"). It now maps to the full street line, which differs
+  from the person's Baseline:
+  - A **Linked employee** has their residential address sent to EH once, at
+    their next sync. That waits for their next edit in Connecteam. It's an
+    ordinary edit, so no Success message.
+  - A **waiting pair** (confirmed, not yet linked) has it sent at the link,
+    and the Link notice names it as sent from Connecteam.
+
+  An address whose first part is a street maps exactly as it did, so nothing
+  else is resent.
 
 ### If `update.sh` stops at `git pull` (clones from before the field map left git)
 

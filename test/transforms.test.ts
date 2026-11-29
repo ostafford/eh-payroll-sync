@@ -89,18 +89,18 @@ describe("dropdownValue", () => {
 });
 
 describe("locationField", () => {
+  const streetLine = (address: string) => locationField({ address }, "streetLine");
   const loc = { address: "425 Smith St, Fitzroy VIC 3065, Australia", latitude: -37.79, longitude: 144.98, zipcode: "3065" };
   it("returns the full address or just the street line", () => {
     expect(locationField(loc, "full")).toBe("425 Smith St, Fitzroy VIC 3065, Australia");
     expect(locationField(loc, "streetLine")).toBe("425 Smith St");
   });
-  const streetLine = (address: string) => locationField({ address }, "streetLine");
 
   // #234: the street line kept only the text before the first comma, so a
   // unit or level written before the street ("Unit 3, 100 Sample Street")
-  // lost the street itself. It now runs up to the numbered street before the
-  // part that ends in the state and postcode.
-  it("keeps everything before the numbered street: a unit, level or building", () => {
+  // lost the street itself. When the first part isn't a street, the street
+  // line now runs on to the first street part before the state and postcode.
+  it("keeps a unit, level or building written before the street", () => {
     expect(streetLine("Unit 3, 100 Sample Street, Sampleville VIC 3000")).toBe("Unit 3, 100 Sample Street");
     expect(streetLine("Unit 3, 100 Sample Street, Sampleville VIC 3000, Australia")).toBe("Unit 3, 100 Sample Street");
     expect(streetLine("Level 2, 100 Sample Street, Sampleville VIC 3000, Australia")).toBe("Level 2, 100 Sample Street");
@@ -112,49 +112,70 @@ describe("locationField", () => {
     expect(streetLine("U 3, 100 Sample Street, Sampleville NT 0800")).toBe("U 3, 100 Sample Street");
     expect(streetLine("L2, 100 Sample Street, Sampleville ACT 2600")).toBe("L2, 100 Sample Street");
     expect(streetLine("3, 100 Sample Street, Sampleville QLD 4000")).toBe("3, 100 Sample Street");
-    // Forms a list of prefix words would miss
     expect(streetLine("Suite 1.02, 100 Sample Street, Sampleville VIC 3000")).toBe("Suite 1.02, 100 Sample Street");
     expect(streetLine("Shop G12, 100 Sample Street, Sampleville VIC 3000")).toBe("Shop G12, 100 Sample Street");
     expect(streetLine("Shop T-12, 100 Sample Street, Sampleville VIC 3000")).toBe("Shop T-12, 100 Sample Street");
     expect(streetLine("1st Floor, 100 Sample Street, Sampleville VIC 3000")).toBe("1st Floor, 100 Sample Street");
     expect(streetLine("Lower Ground Floor, 100 Sample Street, Sampleville VIC 3000")).toBe("Lower Ground Floor, 100 Sample Street");
     expect(streetLine("G, 100 Sample Street, Sampleville VIC 3000")).toBe("G, 100 Sample Street");
+    expect(streetLine("12A, 100 Sample Street, Sampleville VIC 3000")).toBe("12A, 100 Sample Street");
     expect(streetLine("Factory 3, 100 Sample Road, Sampleville VIC 3000")).toBe("Factory 3, 100 Sample Road");
     expect(streetLine("Warehouse 3, 100 Sample Road, Sampleville VIC 3000")).toBe("Warehouse 3, 100 Sample Road");
     expect(streetLine("Unit #3, 100 Sample Street, Sampleville VIC 3000")).toBe("Unit #3, 100 Sample Street");
+    expect(streetLine("Unit 3, 2nd Floor, 100 Sample Street, Sampleville VIC 3000")).toBe("Unit 3, 2nd Floor, 100 Sample Street");
     expect(streetLine("Level 2, Sample Tower, 100 Sample Street, Sampleville VIC 3000")).toBe("Level 2, Sample Tower, 100 Sample Street");
     expect(streetLine("Sample Shopping Centre, 100 Sample Street, Sampleville VIC 3000")).toBe("Sample Shopping Centre, 100 Sample Street");
+    // A street part with no leading number
+    expect(streetLine("Unit 3, Lot 5 Sample Road, Sampleville VIC 3000")).toBe("Unit 3, Lot 5 Sample Road");
+    expect(streetLine("Unit 3, RMB 1234 Sample Road, Sampleville VIC 3000")).toBe("Unit 3, RMB 1234 Sample Road");
+    expect(streetLine("Unit 3, Cnr Sample St & Other Rd, Sampleville VIC 3000")).toBe("Unit 3, Cnr Sample St & Other Rd");
+    // Anything after the street, before the suburb, is dropped
+    expect(streetLine("Unit 3, 100 Sample Street, 2 Sample Estate, Sampleville VIC 3000")).toBe("Unit 3, 100 Sample Street");
     // The suburb in its own part, before a part holding only state and postcode
     expect(streetLine("Unit 3, 100 Sample Street, Sampleville, VIC 3000, Australia")).toBe("Unit 3, 100 Sample Street");
-    // The state written out
+    // The state written out, and lower case
     expect(streetLine("Unit 3, 100 Sample Street, Sampleville Victoria 3000")).toBe("Unit 3, 100 Sample Street");
     expect(streetLine("unit 3, 100 Sample Street, sampleville vic 3000")).toBe("unit 3, 100 Sample Street");
+  });
+
+  it("skips empty parts left by a doubled or leading comma", () => {
+    expect(streetLine("Unit 3,, 100 Sample Street, Sampleville VIC 3000")).toBe("Unit 3, 100 Sample Street");
+    expect(streetLine(", 100 Sample Street, Sampleville VIC 3000")).toBe("100 Sample Street");
   });
 
   // An address that maps correctly today must map to exactly the same value,
   // or every Linked employee holding one would see their Baseline move and a
   // sync would resend their residential address.
-  it("maps the demo's form, and any address whose first part is the whole street line, as it did before", () => {
+  it("maps the demo's form, and any address whose first part is a street, as it did before", () => {
     // Demo form: "<number> <street>, <suburb> <state> <postcode>, <country>"
     expect(streetLine("425 Smith St, Fitzroy VIC 3065, Australia")).toBe("425 Smith St");
     expect(streetLine("12 Example Rd, Coburg VIC 3058, Australia")).toBe("12 Example Rd");
     // Other forms whose first part is already the whole street line
     expect(streetLine("3/100 Sample Street, Sampleville VIC 3000, Australia")).toBe("3/100 Sample Street");
+    expect(streetLine("100-102 Sample Street, Sampleville VIC 3000")).toBe("100-102 Sample Street");
+    expect(streetLine("1A Sample Street, Sampleville VIC 3000")).toBe("1A Sample Street");
     expect(streetLine("Unit 3 100 Sample Street, Sampleville VIC 3000")).toBe("Unit 3 100 Sample Street");
     expect(streetLine("Level 2 100 Sample Street, Sampleville VIC 3000")).toBe("Level 2 100 Sample Street");
     expect(streetLine("100 Sample Street, Sampleville, VIC 3000, Australia")).toBe("100 Sample Street");
     expect(streetLine("100 Sample Street, VIC 3000")).toBe("100 Sample Street");
     expect(streetLine("  100 Sample Street ,  Sampleville VIC 3000 ")).toBe("100 Sample Street");
-    // An estate or area named between the street and the suburb is dropped, as before
+    // A part after the street, before the suburb, even a numbered one
     expect(streetLine("100 Sample Street, Sample Estate, Sampleville VIC 3000")).toBe("100 Sample Street");
+    expect(streetLine("100 Sample Street, 2 Sample Estate, Sampleville VIC 3000")).toBe("100 Sample Street");
+    expect(streetLine("100 Sample Street, 2nd Floor, Sampleville VIC 3000")).toBe("100 Sample Street");
+    expect(streetLine("100 Sample Street, 1 Sample Plaza, Sampleville VIC 3000, Australia")).toBe("100 Sample Street");
+    expect(streetLine("100 Sample Street, 12A, Sampleville VIC 3000")).toBe("100 Sample Street");
     // A street with no number
     expect(streetLine("Sample Road, Sample Estate, Sampleville VIC 3000")).toBe("Sample Road");
+    expect(streetLine("Sample Road, 2 Sample Estate, Sampleville VIC 3000")).toBe("Sample Road");
+    expect(streetLine("Sample Road North, 2 Sample Estate, Sampleville VIC 3000")).toBe("Sample Road North");
     expect(streetLine("Level Crossing Road, Sampleville VIC 3000")).toBe("Level Crossing Road");
+    expect(streetLine("Shop Lane, Sampleville VIC 3000")).toBe("Shop Lane");
     expect(streetLine("Sample Shopping Centre, Sampleville VIC 3000")).toBe("Sample Shopping Centre");
     expect(streetLine("PO Box 12, Sampleville VIC 3000")).toBe("PO Box 12");
   });
 
-  it("falls back to the first comma when there's no state and postcode, or no numbered street before them", () => {
+  it("falls back to the first part when there's no state and postcode, or no street before them", () => {
     expect(streetLine("100 Sample Street, Sampleville")).toBe("100 Sample Street");
     expect(streetLine("100 Sample Street")).toBe("100 Sample Street");
     expect(streetLine("Unit 3, 100 Sample Street, Sampleville")).toBe("Unit 3");
