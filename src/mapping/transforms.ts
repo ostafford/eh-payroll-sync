@@ -189,9 +189,9 @@ function isUnitOrLevel(part: string): boolean {
  * gives "100 Sample Street", not a blank street line.
  *
  * A first part that holds a number but is a street this doesn't recognise
- * ("Shop 12 Sample Mall", "Highway 1") can still have a later part joined on
- * when that part ends in a street type; #247 tracks widening the street
- * types to close it.
+ * ("Shop 12 Sample Mall", "Highway 1", "Sample Street 12") can still have a
+ * later part joined on when that part is numbered or ends in a street type;
+ * #247 tracks closing it.
  */
 function streetLineOf(address: string): string {
   const parts = address.split(",").map((part) => part.trim()).filter((part) => part !== "");

@@ -994,10 +994,10 @@ What to do after `update.sh` for a given release, beyond the update itself.
     "100 Sample Street" instead of a blank street line.
   - Rarely, a first part that holds a number but is a street the mapping
     doesn't recognise (a shop on a mall or quay, "Highway 1") can have the
-    next part joined on when that part ends in a street type: "Shop 12
-    Sample Mall, Sample Arcade, …" maps to "Shop 12 Sample Mall, Sample
-    Arcade". That person's address is resent the same way as above. #247
-    tracks closing it.
+    next part joined on when that part is numbered or ends in a street type:
+    "Shop 12 Sample Mall, Sample Arcade, …" maps to "Shop 12 Sample Mall,
+    Sample Arcade". That person's address is resent the same way as above.
+    #247 tracks closing it.
 
 ### If `update.sh` stops at `git pull` (clones from before the field map left git)
 
