@@ -93,6 +93,9 @@ export function linkChanges(existing: readonly LinkPendingRow[], decisions: read
   return { upsert, remove, replaceChoiceOnly };
 }
 
+/** Well under D1's 100 KB cap on one SQL statement. */
+export const MAX_STATEMENT_CHARS = 50_000;
+
 const sqlText = (s: string | null): string => (s === null ? "NULL" : `'${s.replace(/'/g, "''")}'`);
 
 /** The SQL for `wrangler d1 execute`, or null when there's nothing to write. */
@@ -101,16 +104,26 @@ export function pendingLinkSql(changes: LinkChanges, confirmedAt: number): strin
   if (changes.upsert.length) {
     const withBaseline = changes.upsert.some((r) => r.baseline !== undefined);
     const withReplace = changes.upsert.some((r) => r.externalIdToReplace !== undefined);
-    const values = changes.upsert
-      .map((r) => {
-        const baseline = withBaseline ? `, ${sqlText(r.baseline ? JSON.stringify(r.baseline) : null)}` : "";
-        const replace = withReplace ? `, ${sqlText(r.externalIdToReplace ?? null)}` : "";
-        return `(${r.ctUserId}, ${sqlText(r.ehEmployeeId)}, ${confirmedAt}${baseline}${replace})`;
-      })
-      .join(", ");
+    const rows = changes.upsert.map((r) => {
+      const baseline = withBaseline ? `, ${sqlText(r.baseline ? JSON.stringify(r.baseline) : null)}` : "";
+      const replace = withReplace ? `, ${sqlText(r.externalIdToReplace ?? null)}` : "";
+      return `(${r.ctUserId}, ${sqlText(r.ehEmployeeId)}, ${confirmedAt}${baseline}${replace})`;
+    });
     const columns = ["ct_user_id", "eh_employee_id", "confirmed_at", ...(withBaseline ? ["baseline"] : []), ...(withReplace ? ["external_id_to_replace"] : [])];
     const updates = columns.slice(1).map((c) => `${c} = excluded.${c}`);
-    statements.push(`INSERT INTO pending_link (${columns.join(", ")}) VALUES ${values} ON CONFLICT(ct_user_id) DO UPDATE SET ${updates.join(", ")};`);
+    const insert = (values: string[]) =>
+      `INSERT INTO pending_link (${columns.join(", ")}) VALUES ${values.join(", ")} ON CONFLICT(ct_user_id) DO UPDATE SET ${updates.join(", ")};`;
+    // D1 refuses a statement over 100 KB (SQLITE_TOOBIG), and each Baseline is
+    // a few KB, so a big Link list is written as several INSERTs.
+    let chunk: string[] = [];
+    for (const row of rows) {
+      if (chunk.length && insert([...chunk, row]).length > MAX_STATEMENT_CHARS) {
+        statements.push(insert(chunk));
+        chunk = [];
+      }
+      chunk.push(row);
+    }
+    statements.push(insert(chunk));
   }
   for (const r of changes.replaceChoiceOnly) {
     statements.push(`UPDATE pending_link SET external_id_to_replace = ${sqlText(r.externalIdToReplace)} WHERE ct_user_id = ${r.ctUserId};`);

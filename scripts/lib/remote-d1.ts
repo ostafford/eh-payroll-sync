@@ -41,3 +41,30 @@ export function d1(sql: string): unknown[] {
   const results = JSON.parse(out.slice(out.search(/[[{]/))) as Array<{ results?: unknown[] }>;
   return results.flatMap((r) => r.results ?? []);
 }
+
+/** Most of one statement script `d1Script` sends per `wrangler d1 execute`, to stay inside the command-line limit. */
+export const MAX_SCRIPT_CHARS = 400_000;
+
+/**
+ * Splits a script of one-statement-per-line SQL into runs of at most `max`
+ * characters, keeping each statement whole and in order.
+ */
+export function scriptBatches(sql: string, max = MAX_SCRIPT_CHARS): string[] {
+  const batches: string[] = [];
+  let batch = "";
+  for (const line of sql.split("\n")) {
+    if (!line.trim()) continue;
+    if (batch && batch.length + 1 + line.length > max) {
+      batches.push(batch);
+      batch = "";
+    }
+    batch = batch ? `${batch}\n${line}` : line;
+  }
+  if (batch) batches.push(batch);
+  return batches;
+}
+
+/** Runs a one-statement-per-line script, in as few `wrangler d1 execute` calls as fit. */
+export function d1Script(sql: string): void {
+  for (const batch of scriptBatches(sql)) d1(batch);
+}
