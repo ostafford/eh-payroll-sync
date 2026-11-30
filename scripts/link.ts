@@ -70,7 +70,7 @@ import { buildLinkList, type LinkPendingRow } from "./lib/link-list.js";
 import { createLinkScreen, linkScreenPeople } from "./lib/link-screen.js";
 import { driveLinkScreen, terminalBackground } from "./lib/link-terminal.js";
 import { runLinkStage, stepTimes } from "./lib/link-stage.js";
-import { checkDeployConfig, d1 } from "./lib/remote-d1.js";
+import { checkDeployConfig, d1, d1Script } from "./lib/remote-d1.js";
 
 // --- env -----------------------------------------------------------------
 
@@ -244,7 +244,7 @@ async function main(): Promise<void> {
       const background = terminalBackground(process.env.COLORFGBG);
       return driveLinkScreen(screen, { stdin: process.stdin, stdout: process.stdout, color: !process.env.NO_COLOR, ...(background ? { background } : {}) });
     },
-    execute: async (sql) => void d1(sql),
+    execute: async (sql) => d1Script(sql),
     print: (line) => console.log(line),
     now: () => Date.now(),
     rehearsal: file !== undefined,

@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { clearLinkBlockedSql, linkChanges, pendingLinkSql } from "../scripts/lib/link-changes.js";
+import { clearLinkBlockedSql, linkChanges, MAX_STATEMENT_CHARS, pendingLinkSql } from "../scripts/lib/link-changes.js";
+import { scriptBatches } from "../scripts/lib/remote-d1.js";
 import { noticeKey } from "../src/sync/notices.js";
 
 describe("linkChanges", () => {
@@ -89,6 +90,23 @@ describe("pendingLinkSql", () => {
     );
   });
 
+  it("splits a big Link list into INSERTs D1 accepts, each statement on its own line", () => {
+    // ~3 KB per Baseline, as on a real field map: 200 pairs is ~600 KB in one statement,
+    // over D1's 100 KB cap (SQLITE_TOOBIG).
+    const units = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`unit${i}`, "f".repeat(64)]));
+    const upsert = Array.from({ length: 200 }, (_, i) => ({ ctUserId: 1000 + i, ehEmployeeId: String(40000 + i), baseline: { keyId: "k", units } }));
+    const sql = pendingLinkSql({ upsert, remove: [], replaceChoiceOnly: [] }, 1)!;
+    const lines = sql.split("\n");
+    expect(lines.length).toBeGreaterThan(1);
+    for (const line of lines) {
+      expect(line.startsWith("INSERT INTO pending_link ")).toBe(true);
+      expect(line.length).toBeLessThanOrEqual(MAX_STATEMENT_CHARS);
+    }
+    // Every pair written once, in order.
+    const ids = [...sql.matchAll(/\((\d+), '/g)].map((m) => Number(m[1]));
+    expect(ids).toEqual(upsert.map((r) => r.ctUserId));
+  });
+
   it("is null when there is nothing to write, so the stage runs no command", () => {
     expect(pendingLinkSql({ upsert: [], remove: [], replaceChoiceOnly: [] }, 1762790400000)).toBeNull();
   });
@@ -111,5 +129,19 @@ describe("clearLinkBlockedSql (#227)", () => {
 
   it("is null with no pair saved", () => {
     expect(clearLinkBlockedSql([], 1762790400000)).toBeNull();
+  });
+});
+
+describe("scriptBatches", () => {
+  it("keeps statements whole and in order, each batch inside the limit", () => {
+    const lines = Array.from({ length: 10 }, (_, i) => `UPDATE t SET a = ${i} WHERE b = '${"x".repeat(30)}';`);
+    const batches = scriptBatches(lines.join("\n"), 120);
+    expect(batches.length).toBeGreaterThan(1);
+    for (const b of batches) expect(b.length).toBeLessThanOrEqual(120);
+    expect(batches.join("\n").split("\n")).toEqual(lines);
+  });
+
+  it("sends a small script as one call", () => {
+    expect(scriptBatches("SELECT 1;\nSELECT 2;")).toEqual(["SELECT 1;\nSELECT 2;"]);
   });
 });
