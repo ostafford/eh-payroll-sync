@@ -1050,7 +1050,44 @@ What to do for a given release, beyond the update itself: usually after
   - A postal box first ("PO Box 12, 100 Sample Street, …") now maps to
     "PO Box 12, 100 Sample Street".
 
-  #247 tracks closing the last two.
+  #247 changes the postal box again, to the street alone ("100 Sample
+  Street"; see its note). The shop on a mall keeps #234's value.
+- **#247 (more street-address forms):** do this one **before** `update.sh`,
+  with the same steps as #234's note (1 to 5), and on the same call if both
+  are new to this deployment. It changes the street line only where the
+  first part is plainly a unit or level (a unit word and its number, like
+  "Unit 3", "Unit 3/4", "Shop 1-3" or "Lot 7"; a bare number; or a floor),
+  a postal box, or a building, in these forms. Each person whose street line changes has
+  their residential address sent from Connecteam once, as #234's note
+  describes:
+  - A unit or level first, then the street, where #234 still sent only the
+    first part: the locality written with no state ("Sampleville 3000"),
+    split over parts ("Sampleville, VIC, 3000"), dotted ("Vic.", "N.S.W."),
+    postcode first ("Sampleville 3000 VIC") or with "Australia" and no
+    comma; or a street #234 didn't read: a type its list left out (Mall,
+    Quay, Plaza, Broadway, Glen, Heights and others), or a numbered route
+    ("Highway 1"). Now the full street line.
+  - A unit, then a building or estate name ("Sample Court", "2 Sample
+    Estate"), then a certain street (a street type with a number, a corner,
+    or a numbered route): "Unit 3, Sample Court, 100 Sample Street, …" was
+    "Unit 3, Sample Court", now all three.
+  - A building first, then a certain street ("Sample Shopping Centre, 100
+    Sample Street, …"): was the building alone, now both.
+  - A postal box first, then a street #234 reads or a certain street ("PO
+    Box 12, 100 Sample Street, …"): was "PO Box 12, 100 Sample Street"
+    under #234, now "100 Sample Street".
+
+  Any other first part maps exactly as #234 maps it, so nothing is sent
+  for it: "Lot 5 Sample Cr, …", "Shop 12 Sample Mall, …", "Highway 1, …",
+  "Unit 4 Sample Heights, …", "Sample Court (Unit 3), …", "#12 Sample
+  Gardens, …". Each might be the street itself, or a unit in a named
+  complex, and the text can't tell which. So #234's rare join of a later
+  part onto a first part that is the street ("Shop 12 Sample Mall, Sample
+  Arcade, …" maps to "Shop 12 Sample Mall, Sample Arcade") stays as it is
+  (#256).
+
+  In step 3, open each waiting pair whose Connecteam address takes one of
+  these forms. Every other address maps as #234 does.
 
 ### If `update.sh` stops at `git pull` (clones from before the field map left git)
 
