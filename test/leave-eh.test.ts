@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LeaveEhClient } from "../src/leave/eh.js";
-import { fakeApi, fixture, type Answer, type Call } from "./support/leave-api.js";
+import { fakeApi, type Answer, type Call } from "./support/leave-api.js";
+import { fixture } from "./support/leave-fixtures.js";
 
 beforeEach(() => void vi.useFakeTimers({ now: Date.parse("2027-01-10T00:00:00Z") }));
 afterEach(() => void vi.useRealTimers());

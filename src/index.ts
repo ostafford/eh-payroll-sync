@@ -19,6 +19,7 @@ import {
   runStatusDigestNow,
 } from "./status/service.js";
 import { redact } from "./redact.js";
+import { handleLeaveBatch, isLeaveQueue, runLeaveCron, type LeaveJob } from "./leave/queue.js";
 
 /** Dead-letter queue name (see `dead_letter_queue` in wrangler.jsonc). */
 const DLQ_NAME = "eh-payroll-sync-dlq";
@@ -251,6 +252,8 @@ export default {
    * dead-letter queue raises a System alert.
    */
   async queue(batch, env): Promise<void> {
+    // Leave balances have their own queues, and never reach onboarding code (ADR-0017).
+    if (isLeaveQueue(batch.queue)) return handleLeaveBatch(batch as unknown as MessageBatch<LeaveJob>, env);
     await dispatchBatch(batch, buildDeps(env), DLQ_NAME);
     logEvent({ evt: "queue", queue: batch.queue, messages: batch.messages.length });
   },
@@ -283,5 +286,6 @@ export default {
     await maybeRunBulkSummaries(env, store, ct, result.status);
     await maybeRunStatusDigest(env, store, ct, result.status);
     await maybePushHealth(env, store);
+    await runLeaveCron(env); // Last, and it never throws (ADR-0017).
   },
 } satisfies ExportedHandler<Env, SyncJob>;

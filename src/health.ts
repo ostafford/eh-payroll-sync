@@ -1,3 +1,4 @@
+import { buildLeaveHealth, type LeaveHealth } from "./leave/health.js";
 import { loadFieldMap } from "./mapping/loader.js";
 import {
   LINK_LIST_COUNTS_SQL,
@@ -19,6 +20,7 @@ export interface HealthEnv {
   };
   FIELD_MAP_CLIENT?: string;
   EH_BUSINESS_ID: string;
+  LEAVE_SYNC?: string;
 }
 
 export interface Health {
@@ -58,6 +60,8 @@ export interface Health {
     /** Links confirmed in the link stage and not made yet (the Link list). */
     pendingLinks: number;
   } | null;
+  /** Leave balances (ADR-0017). Only there when they aren't off, and never part of `ok`. */
+  leave?: LeaveHealth;
 }
 
 export async function buildHealth(env: HealthEnv): Promise<Health> {
@@ -76,6 +80,7 @@ export async function buildHealth(env: HealthEnv): Promise<Health> {
     fieldMap = err instanceof Error ? err.message : "invalid field-map";
   }
 
+  const leave = await buildLeaveHealth(env);
   return {
     ok: d1 === "ok" && fieldMap === "ok",
     service: "eh-payroll-sync",
@@ -87,6 +92,7 @@ export async function buildHealth(env: HealthEnv): Promise<Health> {
       businessConfigured: Boolean(env.EH_BUSINESS_ID),
     },
     ops: await readOps(env),
+    ...(leave ? { leave } : {}),
   };
 }
 

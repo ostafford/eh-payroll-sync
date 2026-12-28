@@ -1,5 +1,4 @@
 /** A stand-in for Connecteam's or EH's API: answers by path, and keeps every call. */
-import { readFileSync } from "node:fs";
 
 export interface Call {
   method: string;
@@ -33,5 +32,3 @@ export function fakeApi(answer: (call: Call) => Answer) {
   }) as typeof fetch;
   return { fetchImpl, calls };
 }
-
-export const fixture = (name: string): any => JSON.parse(readFileSync(`test/fixtures/leave/${name}.json`, "utf8"));

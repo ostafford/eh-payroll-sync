@@ -1,3 +1,4 @@
+import type { LeaveJob } from "./leave/queue.js";
 import type { SyncJob } from "./sync/job.js";
 
 export type { SyncJob };
@@ -48,6 +49,8 @@ export interface Env {
 
   /** Leave balances (ADR-0017): `off` (also unset, or anything unrecognised), `preview` or `on`. */
   LEAVE_SYNC?: string;
+  /** Only bound when leave isn't off. */
+  LEAVE_QUEUE?: Queue<LeaveJob>;
   /** Secret. Signs EH's leave webhook. Needed only when leave isn't off. */
   EH_WEBHOOK_SECRET?: string;
 }

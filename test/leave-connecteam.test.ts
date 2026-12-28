@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LeaveConnecteamClient } from "../src/leave/connecteam.js";
-import { fakeApi, fixture, type Answer, type Call } from "./support/leave-api.js";
+import { fakeApi, type Answer, type Call } from "./support/leave-api.js";
+import { fixture } from "./support/leave-fixtures.js";
 
 const NOW = Date.parse("2027-01-10T00:00:10Z");
 beforeEach(() => void vi.useFakeTimers({ now: NOW }));
