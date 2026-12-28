@@ -21,11 +21,11 @@ export function failed(status: number | null, reason: string): Failure {
 export interface ApiCall<T> {
   /** For the failure's reason. */
   system: "Connecteam" | "EH";
-  method: "GET" | "PUT";
+  method: "GET" | "POST" | "PUT" | "DELETE";
   url: string;
   headers: Record<string, string>;
   body?: unknown;
-  /** Reads what's needed out of the answer. Throws on a shape it doesn't expect. */
+  /** Reads what's needed out of the answer (undefined if it was empty). Throws on a shape it doesn't expect. */
   read: (body: unknown) => T;
   /** Told the headers of every answer, failures included. */
   onAnswer?: (headers: Headers) => void;
@@ -64,7 +64,7 @@ export async function callApi<T>(call: ApiCall<T>): Promise<Result<T>> {
   call.onAnswer?.(response.headers);
   if (!response.ok) return failed(response.status, `${system} answered ${response.status}`);
   try {
-    return { outcome: "ok", data: call.read(JSON.parse(text)) };
+    return { outcome: "ok", data: call.read(text ? JSON.parse(text) : undefined) };
   } catch {
     return failed(response.status, `${system}'s answer couldn't be read`);
   }

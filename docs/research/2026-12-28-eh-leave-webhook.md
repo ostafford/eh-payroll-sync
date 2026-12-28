@@ -9,6 +9,10 @@ Tested live on 28 December 2026, on the test EH business, with a throwaway Worke
 - An unknown filter gives HTTP 400, registers nothing, and names every filter it didn't recognise. So sending candidates plus one made-up name shows which are real.
 - `GET .../webhookregistrations` returns the **secret in full**, to anyone with the API key. Don't log that response.
 
+- EH looks the address's domain up first. One that doesn't exist gives HTTP 400, so use a real one, even for a test.
+- `PUT .../webhookregistrations/{id}` with the full body replaces the registration, secret included. `DELETE .../{id}` removes one. `DELETE` without an ID is documented as removing them all, so never use it.
+- Secrets of 8 to 65 characters were all accepted.
+
 **Event names EH accepts** (from 739 candidates, so there may be others)
 - Leave: `LeaveRequestCreated`, `LeaveRequestUpdated`, `LeaveRequestApproved`, `LeaveRequestDeclined`, `LeaveRequestCancelled`
 - Pay runs: `PayRunFinalised`, `PayRunDeleted`
