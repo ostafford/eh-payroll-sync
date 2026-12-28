@@ -12,7 +12,7 @@ _Avoid_: "Employment Hero" unqualified, EH HR platform, `api.employmenthero.com`
 The system of record where employees enter their own details. Source of the sync. Data lives in user profile fields (built-in + custom fields) and Onboarding packs.
 
 **Sync**:
-One-way propagation of an employee's details from Connecteam to EH, triggered by a Connecteam webhook. EH never writes back to Connecteam; the only return signal is a correction message (see Correction message).
+One-way propagation of an employee's details from Connecteam to EH, triggered by a Connecteam webhook. The Sync never carries EH data back to Connecteam; its only return signal is a correction message (see Correction message). Leave balances go the other way, and are not part of the Sync (see Balance refresh).
 
 **Employee record**:
 The person's record in EH Payroll. Created or updated by the sync. Can exist in EH in an **Incomplete** state.
@@ -107,6 +107,26 @@ _Avoid_: System alert (that's for failures nobody but the integrator can fix), P
 **Bulk summary**:
 One admin-channel message counting the rest of a burst of Existing-match, Link, Can't-link or first-sync Admin success notices, in place of one each (ADR-0013). The first 3 of a kind within 10 minutes go out as usual; each notice after that is **rolled up**: claimed, but counted in the summary instead of sent. A count only, never names.
 _Avoid_: digest (that's the weekly status digest), batch notice
+
+**Leave balance**:
+How much of one leave type a person has, as EH holds it. EH doesn't take approved leave off it until the pay run is finalised.
+_Avoid_: entitlement, accrual (one addition to a balance, not the balance)
+
+**Committed leave**:
+Approved leave that EH hasn't yet taken off the Leave balance: approved EH leave not yet in a pay run, leave in a pay run that isn't finalised, and upcoming leave approved in Connecteam by mistake that EH doesn't have.
+_Avoid_: pending leave (that means not yet approved), booked leave
+
+**Mirrored balance**:
+What a person sees for a leave type in Connecteam: their Leave balance less their Committed leave, never below 0. A copy, never the source of truth: the next Balance refresh overwrites it.
+_Avoid_: Connecteam balance (as if it were authoritative)
+
+**Balance refresh**:
+Working out a person's Mirrored balances from EH and, when they differ, setting them in Connecteam. Runs for one person when EH reports a change to their leave, and for everyone hourly. Off unless the client turns it on (ADR-0017).
+_Avoid_: balance sync (a Sync goes from Connecteam to EH, see Sync)
+
+**Leave type mapping**:
+The per-client list pairing one Connecteam time-off policy type with one EH leave category, both in hours. A leave type not on it is never touched.
+_Avoid_: policy mapping, category map
 
 **In-scope fields**:
 Everything the employee can enter in the onboarding pack: personal, address, emergency contact, structural fields EH needs (name, start date, employment type, job title), **and** tax file number, bank account(s), superannuation, and tax-declaration answers. All flow Connecteam → EH via the API — no EH self-setup (see ADR-0001). Pay rate / award / classification stay a manual EH task for v1.
