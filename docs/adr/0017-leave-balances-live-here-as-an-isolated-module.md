@@ -32,7 +32,7 @@ The rules that keep onboarding safe:
 - With leave off, the built deploy config is the same as it was before leave existed. A test compares them.
 - Leave has its own queue and dead-letter queue, routed to the module before any onboarding code runs.
 - In the cron, leave goes last, inside its own error handling, and only adds jobs to its queue.
-- Leave gives way on shared API limits. It waits at 40 Connecteam calls left in the minute, and stops a job at 25% left in the day, before onboarding pauses (20 and 200). It makes at most 2 EH calls a second of the 5 the key allows.
+- Leave gives way on shared API limits. It waits at 40 Connecteam calls left in the minute, and stops a job at 25% left in the day, before onboarding pauses (20 and 200). It makes at most 2 EH calls a second of the 5 the key allows. The one exception is the Leave balances alert: one Connecteam call a day at most, sent even when few are left.
 
 This is the only place where EH data flows back to Connecteam. The Sync itself stays one-way.
 

@@ -44,14 +44,16 @@ For each person and mapped leave type:
 ```
   EH balance (accruedAmount, with no asAtDate)
 - approved EH leave not yet in a pay run     sum of (totalHours - hoursApplied)
-- leave in pay runs that aren't finalised
+- approved leave in pay runs that aren't finalised
 - upcoming approved Connecteam requests with no overlapping EH leave   (safety net)
 = balance shown in Connecteam, never below 0
 ```
 
 Example: EH says 40 h, with 7.6 h approved for next month. Connecteam shows 32.4 h. EH alone would still say 40 h until the pay run is finalised.
 
-A pay run finalised between two reads can give a wrong figure briefly. The next hourly run corrects it.
+Leave that payroll types straight into a pay run, with no approved record in EH, comes off only when the pay run is finalised.
+
+A pay run finalised, or a draft deleted, between two reads can give a wrong figure briefly. The next hourly run corrects it.
 
 If any read fails, nothing is written for that person. A missing EH category isn't treated as 0: it's skipped and counted.
 
@@ -108,8 +110,8 @@ Existing files that change, and nothing else in the Worker:
 - **The cron does onboarding first.** Leave runs last, inside its own error handling, and only adds jobs to its queue.
 - **Queues are separate**, so a stuck leave job can't delay a sync, and leave jobs don't count in onboarding's backlog figure.
 - **Connecteam calls:** onboarding pauses new approvals at 20 calls left in the minute or 200 left in the day. Leave stops at 40 left in the minute or 25% of the day.
-- **EH calls:** the limit is 5 a second for the key, shared with onboarding. Leave uses at most 2 a second.
-- **A bad or placeholder leave types file** only affects leave. It's read only when leave isn't off, and a deploy with leave turned on refuses it.
+- **EH calls:** the limit is 5 a second for the key, shared with onboarding. Leave uses at most 2 a second, and `npm run leave:preview` up to 2 more while it runs.
+- **A bad or placeholder leave types file** never affects a Worker that's already running. A placeholder is fine while leave is off, and a deploy with leave turned on refuses it. A file that's missing or isn't JSON stops any deploy, before anything changes, because it couldn't be built.
 - **The existing tests stay as they are.** Baseline on 26 December 2026: 1,358 passing. If one needs changing, I stop and ask. One known case: `test/runbook-teardown.test.ts` lists queues from `wrangler.jsonc`. The leave queues aren't in that file, so they get their own teardown test.
 
 ## Cloudflare
