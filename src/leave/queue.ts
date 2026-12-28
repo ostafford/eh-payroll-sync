@@ -159,20 +159,21 @@ export async function runLeaveCron(env: LeaveEnv): Promise<void> {
     if (now - last < HOUR_MS) return;
 
     const ids = (await new LeaveStore(env.DB).listPeople()).map((person) => person.ctUserId);
-    const jobs = chunk(ids, GROUP).map((ctUserIds) => ({ body: { ctUserIds } }));
-    for (const some of chunk(jobs, SEND_BATCH)) await leaveQueue(env).sendBatch(some);
+    await queueRefresh(env, ids);
     // After the send, so a failed one is tried again next minute. Jobs sent twice do no harm.
     await meta.setMarker("leave_hourly_at", now);
-    logEvent({ evt: "leave_hourly", people: ids.length, jobs: jobs.length });
+    logEvent({ evt: "leave_hourly", people: ids.length });
   } catch (error) {
     logEvent({ evt: "leave_hourly", error: text(error) });
   }
 }
 
-/** The queue is only bound when a deploy was built with leave not off. */
-export function leaveQueue(env: LeaveEnv): Queue<LeaveJob> {
+/** Queues a refresh of these people, in groups. Throws if they couldn't all be queued. */
+export async function queueRefresh(env: LeaveEnv, ctUserIds: readonly number[]): Promise<void> {
+  // Only bound when the deploy was built with leave not off.
   if (!env.LEAVE_QUEUE) throw new Error("the leave queue isn't bound: deploy with npm run deploy");
-  return env.LEAVE_QUEUE;
+  const jobs = chunk(ctUserIds, GROUP).map((group) => ({ body: { ctUserIds: group } }));
+  for (const some of chunk(jobs, SEND_BATCH)) await env.LEAVE_QUEUE.sendBatch(some);
 }
 
 function chunk<T>(items: readonly T[], size: number): T[][] {

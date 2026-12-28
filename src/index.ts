@@ -20,6 +20,7 @@ import {
 } from "./status/service.js";
 import { redact } from "./redact.js";
 import { handleLeaveBatch, isLeaveQueue, runLeaveCron, type LeaveJob } from "./leave/queue.js";
+import { handleLeaveWebhook } from "./leave/webhook.js";
 
 /** Dead-letter queue name (see `dead_letter_queue` in wrangler.jsonc). */
 const DLQ_NAME = "eh-payroll-sync-dlq";
@@ -122,6 +123,9 @@ app.post("/webhook", async (c) => {
   });
   return c.json(outcome.body, outcome.status as 200 | 202 | 400 | 401 | 500);
 });
+
+/** EH's leave webhook (ADR-0017). 404 while leave balances are off. */
+app.post("/webhook/eh-leave", handleLeaveWebhook);
 
 app.notFound((c) => c.json({ error: "not found" }, 404));
 
