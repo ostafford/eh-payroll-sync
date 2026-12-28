@@ -15,7 +15,7 @@
  * Colour only on a terminal, and never with NO_COLOR set.
  *
  * `-- --fields-file <path>` rehearses against saved field definitions instead
- * (e.g. test/fixtures/first-client-fields.json): no API key, nothing sent, and
+ * (e.g. test/fixtures/renamed-fields.json): no API key, nothing sent, and
  * the choices go to a scratch file, not clients/self.
  *
  * Reads field DEFINITIONS, and changes nothing in Connecteam ("create" is

@@ -8,7 +8,7 @@ accepted
 
 The approval sweep treats every approved pack it hasn't recorded yet as just approved. On a first deploy nothing is recorded, so every pack the client has already approved syncs on the first tick. What happens to each **Pre-existing employee** then depends on the **Link list** as it stands at that moment.
 
-The wizard deployed at stage 12 and ran the link stage at stage 13. At the first client go-live (2026-11-12, ~371 people), the sweep drained the backlog before the Link list existed: 112 people were Held, one admin-channel notice each, and 11 Corrections went to employees. The queue was paused by hand mid-setup (#192).
+The wizard deployed at stage 12 and ran the link stage at stage 13. So on a go-live with a large backlog, the sweep drained it before the Link list existed: anyone already in EH was Held, with one admin-channel notice each, and some employees were sent a Correction too early (#192).
 
 We considered three options:
 

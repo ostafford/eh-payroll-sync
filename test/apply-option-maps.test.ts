@@ -14,7 +14,7 @@ const kept = () => ({
 describe("applyOptionMaps", () => {
   it("writes picked option maps into a kept field map by field ID, touching nothing else", () => {
     const { map, changed } = applyOptionMaps(kept(), {
-      "Employee Status": { id: 60, options: { "Full-time": "FullTime", PBV: null } },
+      "Employee Status": { id: 60, options: { "Full-time": "FullTime", Volunteer: null } },
       "Claim tax-free threshold?": { id: 61, options: { "Yes, claim tax free threshold": "yes", No: "no", TBC: null } },
       Gender: { id: 62 },
     }, []);
@@ -72,8 +72,8 @@ describe("applyOptionMaps", () => {
 
   it("writes the answers to leave out into the kept map's rules.exclude, replacing that field's entry", () => {
     const map = { ...kept(), rules: { ...kept().rules, exclude: [{ customFieldId: 60, values: ["Old"] }, { customFieldId: 9, values: ["X"] }] } };
-    const { map: out, changed } = applyOptionMaps(map, { "Employee Status": { id: 60, options: { "Full-time": "FullTime", PBV: null }, exclude: ["PBV"] } }, []);
-    expect(out.rules.exclude).toEqual([{ customFieldId: 9, values: ["X"] }, { customFieldId: 60, values: ["PBV"] }]);
+    const { map: out, changed } = applyOptionMaps(map, { "Employee Status": { id: 60, options: { "Full-time": "FullTime", Volunteer: null }, exclude: ["Volunteer"] } }, []);
+    expect(out.rules.exclude).toEqual([{ customFieldId: 9, values: ["X"] }, { customFieldId: 60, values: ["Volunteer"] }]);
     expect(changed).toContain("Employee Status");
   });
 });

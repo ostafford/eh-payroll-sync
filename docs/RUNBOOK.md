@@ -190,7 +190,7 @@ super is entered in Employment Hero by hand for every employee. A hand-edited
 `field-picks.json` that skips some super fields but not all is rejected.
 
 For a picked dropdown whose options aren't all values EH takes (e.g. Employee
-Status `Full-time | PBV`), the check asks what each option sends: an EH value,
+Status `Full-time | Volunteer`), the check asks what each option sends: an EH value,
 or "not synced" (the employee is sent a Correction naming their answer; the check
 shows the exact message first). For Employee Status there's also "leave these
 employees out": no EH record and no message, for a type not paid through payroll
@@ -200,12 +200,12 @@ field map, and `discover` writes them into a field map it kept.
 
 **Rehearse the field check without an account.** `--fields-file` reads saved field
 definitions instead of calling Connecteam, and keeps the choices in a scratch
-file in the system temp folder (never `clients/self`). The bundled file is the
-first client's setup (#112): `(OLD)` duplicates, renamed tax questions, and
+file in the system temp folder (never `clients/self`). The bundled file is a
+made-up setup (#112): `(OLD)` duplicates, renamed tax questions, and
 options EH doesn't take.
 
 ```bash
-npm run field-check -- --fields-file test/fixtures/first-client-fields.json
+npm run field-check -- --fields-file test/fixtures/renamed-fields.json
 ```
 
 Delete the scratch file it names at the top to start over.
@@ -650,7 +650,7 @@ effect). Holding and expiry are from Cloudflare's Queues docs.
 | `ops.webhookAccepted` | `user_updated` deliveries accepted (`202`) | still `0` long after go-live = the webhook isn't reaching the Worker |
 | `ops.webhookRejected` | `user_updated` deliveries rejected (`401`) | anything `> 0` = a `secretKey` mismatch |
 | `ops.ready` / `ops.waitingEmployee` / `ops.waitingAdmin` / `ops.broken` | sync-status roster counts — see below | `waitingAdmin` or `broken` staying above `0` for a while |
-| `ops.leftOut` | employees left out of the sync by choice (`rules.exclude`, e.g. Employee Status `PBV`): no EH record, no message | nothing to act on; a jump nobody expected = check the field map's `rules.exclude` |
+| `ops.leftOut` | employees left out of the sync by choice (`rules.exclude`, e.g. Employee Status `Volunteer`): no EH record, no message | nothing to act on; a jump nobody expected = check the field map's `rules.exclude` |
 | `ops.linked` / `ops.held` / `ops.pendingLinks` | Linked employees, Held employees, and links confirmed in the link stage but not made yet (the Link list) | counts only, never an alert; `held` staying above `0` = resolve them in the setup wizard's link stage |
 
 Full request / queue / sweep detail is in the Cloudflare **Workers Logs** for the
@@ -1382,7 +1382,7 @@ normal throughout.
       their Link notice). `GET /status` shows each
       `ready` with `linked: true`.
    2. **Everyone else at once.** The sweep paces approvals at 20 a minute
-      (~180 people ≈ 9 minutes). After the first 3 Link notices, the rest are
+      (200 people ≈ 10 minutes). After the first 3 Link notices, the rest are
       counted in one Bulk summary (ADR-0013).
    3. Delete `eh-snapshot.json` when done: it holds full EH records.
 

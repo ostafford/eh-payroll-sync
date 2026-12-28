@@ -5,7 +5,7 @@ import { resolveField } from "../scripts/lib/field-resolve.js";
 const spec = (name: string) => FIELD_SPEC.find((s) => s.name === name)!;
 
 describe("resolveField", () => {
-  it("prefers the new field over a renamed '(OLD)' one listed first (first client's setup)", () => {
+  it("prefers the new field over a renamed '(OLD)' one listed first (renamed-fields setup)", () => {
     const fields = [
       { id: 1, name: "Emergency Contact Number (OLD)", type: "phone" },
       { id: 2, name: "Emergency Contact Number", type: "str" },

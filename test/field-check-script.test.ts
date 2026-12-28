@@ -1,7 +1,7 @@
 /**
  * `npm run field-check` when it isn't run in a terminal (the wizard piping it,
  * CI): it prints the check and asks nothing (#112). Runs the real script
- * against the first client's saved field list, so no API key or network.
+ * against a saved field list, so no API key or network.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync } from "node:fs";
@@ -18,7 +18,7 @@ const run = (...args: string[]) => {
     [
       "scripts/field-check.ts",
       "--fields-file",
-      "test/fixtures/first-client-fields.json",
+      "test/fixtures/renamed-fields.json",
       ...args,
     ],
     {

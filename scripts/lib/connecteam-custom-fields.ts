@@ -39,7 +39,7 @@ export async function listCustomFieldDefinitions(ctGet: CtGet): Promise<CustomFi
 
 /**
  * The same rows from a saved file instead of the API, for rehearsing the field
- * picker without an account (#112), e.g. test/fixtures/first-client-fields.json.
+ * picker without an account (#112), e.g. test/fixtures/renamed-fields.json.
  * Takes a bare array, `{ customFields }` or the API's own `{ data: { customFields } }`.
  */
 export function readFieldsFile(path: string): any[] {

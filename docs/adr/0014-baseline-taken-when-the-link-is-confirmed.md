@@ -6,7 +6,7 @@ accepted. Amends ADR-0009 (when the Baseline is first taken) and ADR-0013 (the L
 
 ## Context
 
-ADR-0009 took a Pre-existing employee's first **Baseline** at the link, from their Connecteam pack as it was at that moment. Anything they changed before then was absorbed into it and never sent. That covers the edit that triggers the link, and every edit made while the link was blocked. On the demo, the test person's postcode edit that triggered their link never reached EH (#217). On the live client, everyone held by a can't-link alert lost every edit they made while blocked (#214).
+ADR-0009 took a Pre-existing employee's first **Baseline** at the link, from their Connecteam pack as it was at that moment. Anything they changed before then was absorbed into it and never sent. That covers the edit that triggers the link, and every edit made while the link was blocked. On the demo, the test person's postcode edit that triggered their link never reached EH (#217). Anyone held by a can't-link alert would lose every edit they made while blocked (#214).
 
 We considered three options (#220):
 

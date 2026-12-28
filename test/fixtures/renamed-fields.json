@@ -1,5 +1,5 @@
 {
-  "about": "The first client's Connecteam custom-field DEFINITIONS as seen on their setup call (#112), recreated from the issue: no employee data, made-up IDs, API order kept where it mattered. For rehearsing the field picker: npm run pick-fields -- --fields-file test/fixtures/first-client-fields.json",
+  "about": "Made-up Connecteam custom-field definitions with renamed fields, '(OLD)' duplicates and options EH doesn't take (#112). For rehearsing the field picker: npm run pick-fields -- --fields-file test/fixtures/renamed-fields.json",
   "customFields": [
     {
       "id": 910001,
@@ -194,7 +194,7 @@
           "isDeleted": false
         },
         {
-          "value": "PBV",
+          "value": "Volunteer",
           "isDeleted": false
         },
         {
@@ -336,11 +336,11 @@
       "isEditableForUsers": false,
       "dropdownOptions": [
         {
-          "value": "Retail Award Level 1",
+          "value": "Award Level 1",
           "isDeleted": false
         },
         {
-          "value": "Retail Award Level 2",
+          "value": "Award Level 2",
           "isDeleted": false
         }
       ]

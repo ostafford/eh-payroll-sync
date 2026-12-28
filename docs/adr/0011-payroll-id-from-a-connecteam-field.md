@@ -6,7 +6,7 @@ accepted. Amended by ADR-0015: a confirmed link may replace a different External
 
 ## Context
 
-The sync used the Connecteam `userId` as every employee's **Payroll ID** (EH's `externalId`) and looked EH up by it. A client with ~180 **Pre-existing employees** had already copied each one's EH Payroll ID into a Connecteam field by hand (#165). For them, a link that wrote the `userId` would hit the "different Payroll ID" refusal (#150) for everyone, and overwriting would break IDs the client relies on.
+The sync used the Connecteam `userId` as every employee's **Payroll ID** (EH's `externalId`) and looked EH up by it. A client with **Pre-existing employees** may already have copied each one's EH Payroll ID into a Connecteam field by hand (#165). For them, a link that wrote the `userId` would hit the "different Payroll ID" refusal (#150) for everyone, and overwriting would break IDs the client relies on.
 
 We considered two options:
 

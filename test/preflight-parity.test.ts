@@ -36,7 +36,7 @@ const STATUS_FIELD = 42920839; // Employee Status in the example map
 const BIRTHDAY_FIELD = 25145118;
 const JOB_TITLE_FIELD = 25145108;
 
-const exclude = { ...fieldMap.rules, exclude: [{ customFieldId: STATUS_FIELD, values: ["PBV"] }] };
+const exclude = { ...fieldMap.rules, exclude: [{ customFieldId: STATUS_FIELD, values: ["Volunteer"] }] };
 const MAPS: Record<"userId" | "field", FieldMap> = {
   userId: parseFieldMap({ ...fieldMap, rules: exclude }),
   field: parseFieldMap({ ...fieldMap, rules: exclude, identity: { ...fieldMap.identity, externalIdFrom: { customFieldId: FIELD } } }),
@@ -380,7 +380,7 @@ function userFor(p: PackPerson, map: keyof typeof MAPS): ConnecteamUser {
   user.userId = p.ctUserId ?? ME;
   if (map === "field") user.customFields.push({ customFieldId: FIELD, type: "str", name: "EH Payroll ID", value: p.copiedId ?? "" });
   if (p.incomplete) user.customFields.find((f) => f.customFieldId === BIRTHDAY_FIELD)!.value = "not-a-date";
-  if (p.excluded) user.customFields.find((f) => f.customFieldId === STATUS_FIELD)!.value = [{ id: 9, value: "PBV" }];
+  if (p.excluded) user.customFields.find((f) => f.customFieldId === STATUS_FIELD)!.value = [{ id: 9, value: "Volunteer" }];
   return user;
 }
 

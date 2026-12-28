@@ -85,19 +85,19 @@ describe("digestMessages", () => {
   });
 
   it("counts people left out by choice on one line, never as needing attention", () => {
-    const leftOut = (id: number) => employee({ ctUserId: id, state: "left_out", reasons: ["Employee Status: PBV"] });
+    const leftOut = (id: number) => employee({ ctUserId: id, state: "left_out", reasons: ["Employee Status: Volunteer"] });
     const [msg] = digestMessages([employee({ ctUserId: 1 }), leftOut(2), leftOut(3), leftOut(4)], 4);
     expect(msg).toMatch(/^📋 Employment Hero sync status: 1 of 4 employees need attention\./);
     expect(msg).not.toContain("Connecteam user 2");
-    expect(msg!.split("\n").at(-1)).toBe("**⚪ Left out by choice: 3** (Employee Status: PBV)");
+    expect(msg!.split("\n").at(-1)).toBe("**⚪ Left out by choice: 3** (Employee Status: Volunteer)");
   });
 
   it("still gives the all-clear when everyone else is ready", () => {
     const msgs = digestMessages(
-      [employee({ ctUserId: 1, state: "ready", reasons: [] }), employee({ ctUserId: 2, state: "left_out", reasons: ["Employee Status: PBV"] })],
+      [employee({ ctUserId: 1, state: "ready", reasons: [] }), employee({ ctUserId: 2, state: "left_out", reasons: ["Employee Status: Volunteer"] })],
       2,
     );
-    expect(msgs).toEqual(["✅ All 1 employee is Complete in Employment Hero - no follow-up needed.\n\n**⚪ Left out by choice: 1** (Employee Status: PBV)"]);
+    expect(msgs).toEqual(["✅ All 1 employee is Complete in Employment Hero - no follow-up needed.\n\n**⚪ Left out by choice: 1** (Employee Status: Volunteer)"]);
   });
 
   it("names what an employee was asked to fix in plain words, keeping anything it doesn't recognise", () => {

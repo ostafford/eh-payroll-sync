@@ -1,6 +1,6 @@
 /**
- * The first client's setup call (#112), replayed from their field definitions
- * (test/fixtures/first-client-fields.json): what stopped the call, then the
+ * A setup with renamed fields (#112), replayed from made-up field definitions
+ * (test/fixtures/renamed-fields.json): what stops the check, then the
  * combined field check's questions answered as a person would, ending clean.
  */
 import { fileURLToPath } from "node:url";
@@ -9,11 +9,11 @@ import { readFieldsFile } from "../scripts/lib/connecteam-custom-fields.js";
 import { checkFields, summarise } from "../scripts/lib/field-check.js";
 import { reviewFields } from "../scripts/lib/field-picker.js";
 
-const raw = readFieldsFile(fileURLToPath(new URL("./fixtures/first-client-fields.json", import.meta.url)));
+const raw = readFieldsFile(fileURLToPath(new URL("./fixtures/renamed-fields.json", import.meta.url)));
 const row = (rows: ReturnType<typeof checkFields>, name: string) => rows.find((r) => r.name === name)!;
 const idOf = (name: string) => raw.find((f) => f.name === name)!.id;
 
-describe("first client's setup, replayed", () => {
+describe("setup with renamed fields, replayed", () => {
   it("without picks: the (OLD) fields are passed over, the renamed questions and options need a human", () => {
     const rows = checkFields(raw);
     expect(row(rows, "Emergency Contact Number")).toMatchObject({ field: { id: idOf("Emergency Contact Number") }, result: { status: "found" } });
@@ -34,8 +34,8 @@ describe("first client's setup, replayed", () => {
       [/^Gender: /, "3"], // Indeterminate (EH leaves it blank)
       [/^Employee Status: "Full-time"/, "1"],
       [/^Employee Status: "Part-time"/, "2"],
-      [/^Employee Status: "PBV"/, "6"], // left out: the client says PBV staff don't go into EH
-      [/^Employee Status: "Contractor"/, "5"], // not synced (still to confirm with the client)
+      [/^Employee Status: "Volunteer"/, "6"], // left out: volunteers don't go into EH
+      [/^Employee Status: "Contractor"/, "5"], // not synced
       [/^Pick .* for Claim tax-free threshold\?/, numberOf("Claim Tax Free Threshold?")],
       [/^Claim tax-free threshold\?: "Yes, claim/, "1"],
       [/^Claim tax-free threshold\?: "(N\/A|TBC)"/, "3"], // not synced
@@ -61,7 +61,7 @@ describe("first client's setup, replayed", () => {
     expect(asked).toHaveLength(1 + 3 + 4 + 1 + 1 + 3 + 2 + 1 + 1);
     expect(summarise(checkFields(raw, picks))).toEqual({ ok: 29, blocking: 0, warnings: 0, skipped: 1, toCreate: 0 });
     expect(picks["EH External ID"]).toBeUndefined();
-    expect(picks["Employee Status"]).toMatchObject({ exclude: ["PBV"], options: { PBV: null, Contractor: null } });
+    expect(picks["Employee Status"]).toMatchObject({ exclude: ["Volunteer"], options: { Volunteer: null, Contractor: null } });
     expect(picks["Claim tax-free threshold?"]).toMatchObject({ options: { "N/A": null, TBC: null } });
   });
 });

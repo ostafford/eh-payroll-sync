@@ -6,7 +6,7 @@ accepted. Amended by ADR-0016: the Can't-link alert is a fourth kind.
 
 ## Context
 
-At the first client go-live (2026-11-12) the first sweep drained a backlog of approvals, and each of 112 Held employees posted its own Existing-match notice to the alerts channel within a few minutes. To the client it read as the sync misbehaving (#193). With the link stage now run before the deploy (ADR-0012), the same backlog posts one Link notice per linked person instead, and the daily recheck re-queues Held employees 20 at a time, so a batch of links confirmed later does the same.
+On a go-live, the first sweep drains a backlog of approvals, and each Held employee posted its own Existing-match notice to the alerts channel. With many people Held, that is a flood of messages within a few minutes, which looks like a fault (#193). With the link stage now run before the deploy (ADR-0012), the same backlog posts one Link notice per linked person instead, and the daily recheck re-queues Held employees 20 at a time, so a batch of links confirmed later does the same.
 
 Each notice is sent from its own queue job. The sweep queues 20 approvals a tick, the queue delivers them 10 at a time, and consumer invocations can run in parallel, so no one invocation ever sees the whole burst.
 

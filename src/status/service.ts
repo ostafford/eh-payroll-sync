@@ -26,7 +26,7 @@ export interface StatusDeps {
   store: StatusGateway;
   ct: Pick<ConnecteamClient, "getUser" | "sendChannelMessage">;
   adminChannelId: string;
-  /** The field map's `rules.exclude`, to label people left out by choice ("Employee Status: PBV"). */
+  /** The field map's `rules.exclude`, to label people left out by choice ("Employee Status: Volunteer"). */
   exclude?: NonNullable<NonNullable<FieldMap["rules"]>["exclude"]>;
 }
 

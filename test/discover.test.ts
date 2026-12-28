@@ -216,7 +216,7 @@ describe("buildFieldMapDraft", () => {
         { customFieldId: 61, name: "Claim Tax Free Threshold?", type: "dropdown" },
       ],
       picks: {
-        "Employee Status": { id: 60, options: { "Full-time": "FullTime", Casual: "Casual", PBV: null } },
+        "Employee Status": { id: 60, options: { "Full-time": "FullTime", Casual: "Casual", Volunteer: null } },
         "Claim tax-free threshold?": { id: 61, options: { "Yes, claim tax free threshold": "yes", No: "no", TBC: null } },
       },
     });
@@ -269,9 +269,9 @@ describe("buildFieldMapDraft", () => {
     const { draft } = buildFieldMapDraft({
       ...base,
       fields: [{ customFieldId: 60, name: "Employee Status", type: "dropdown" }],
-      picks: { "Employee Status": { id: 60, options: { "Full-time": "FullTime", PBV: null }, exclude: ["PBV"] } },
+      picks: { "Employee Status": { id: 60, options: { "Full-time": "FullTime", Volunteer: null }, exclude: ["Volunteer"] } },
     });
-    expect(draft.rules.exclude).toEqual([{ customFieldId: 60, values: ["PBV"] }]);
+    expect(draft.rules.exclude).toEqual([{ customFieldId: 60, values: ["Volunteer"] }]);
     expect(draft.fields.find((f) => f.eh === "employmentType")?.map).toEqual({ "Full-time": "FullTime" });
   });
 

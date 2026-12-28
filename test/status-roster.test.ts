@@ -158,8 +158,8 @@ describe("deriveRosterEntry - left out by choice", () => {
   });
 
   it("labels it with the field map's values when known", () => {
-    const exclude = [{ customFieldId: 42920839, values: ["PBV", "Volunteer"] }];
-    expect(leftOutLabel("customField 42920839 (Employee Status)", exclude)).toBe("Employee Status: PBV, Volunteer");
+    const exclude = [{ customFieldId: 42920839, values: ["Volunteer", "Intern"] }];
+    expect(leftOutLabel("customField 42920839 (Employee Status)", exclude)).toBe("Employee Status: Volunteer, Intern");
     expect(leftOutLabel("customField 42920839 (Employee Status)")).toBe("Employee Status");
   });
 });

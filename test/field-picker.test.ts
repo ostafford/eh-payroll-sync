@@ -201,12 +201,12 @@ describe("reviewFields: the combined field check (scripted answers)", () => {
     expect(result["Legal First Name"]).toEqual({ id: 42920713 });
   });
 
-  describe("dropdown options (#112: the first client's options)", () => {
+  describe("dropdown options (#112: options EH doesn't take)", () => {
     const opts = (...values: string[]) => values.map((value) => ({ value, isDeleted: false }));
     const client = () =>
       demo().map((f) =>
         f.name === "Employee Status"
-          ? { ...f, dropdownOptions: opts("Full-time", "Part-time", "Casual", "PBV", "Contractor") }
+          ? { ...f, dropdownOptions: opts("Full-time", "Part-time", "Casual", "Volunteer", "Contractor") }
           : f.name === "Claim tax-free threshold?"
             ? { ...f, dropdownOptions: opts("Yes, claim tax free threshold", "No", "N/A", "TBC") }
             : f,
@@ -220,7 +220,7 @@ describe("reviewFields: the combined field check (scripted answers)", () => {
       expect(asked.slice(1, -1).filter((q) => !q.startsWith("Keep "))).toEqual([
         'Employee Status: "Full-time" -> ',
         'Employee Status: "Part-time" -> ',
-        'Employee Status: "PBV" -> ',
+        'Employee Status: "Volunteer" -> ',
         'Employee Status: "Contractor" -> ',
         'Claim tax-free threshold?: "Yes, claim tax free threshold" -> ',
         'Claim tax-free threshold?: "N/A" -> ',
@@ -229,7 +229,7 @@ describe("reviewFields: the combined field check (scripted answers)", () => {
       expect(out).toContain("Not synced: the employee gets a Correction message");
       expect(result["Employee Status"]).toEqual({
         id: 42920839,
-        options: { "Full-time": "FullTime", "Part-time": "PartTime", Casual: "Casual", PBV: null, Contractor: null },
+        options: { "Full-time": "FullTime", "Part-time": "PartTime", Casual: "Casual", Volunteer: null, Contractor: null },
       });
       expect(result["Claim tax-free threshold?"]).toEqual({
         id: 42923276,
@@ -261,7 +261,7 @@ describe("reviewFields: the combined field check (scripted answers)", () => {
     it("Y on saved guesses asks again about just those answers", async () => {
       const picks: FieldPicks = {
         ...(await run(demo(), {}, [""])).result,
-        "Employee Status": { id: 42920839, options: { "Full-time": "FullTime", "Part-time": "PartTime", Casual: "Casual", PBV: null, Contractor: null } },
+        "Employee Status": { id: 42920839, options: { "Full-time": "FullTime", "Part-time": "PartTime", Casual: "Casual", Volunteer: null, Contractor: null } },
         "Claim tax-free threshold?": { id: 42923276, options: { "Yes, claim tax free threshold": "yes", No: "no", "N/A": "no", TBC: "no" } },
       };
       const { result, asked } = await run(client(), picks, ["y", "3", "", "3", "", ""]);
@@ -285,8 +285,8 @@ describe("reviewFields: the combined field check (scripted answers)", () => {
       expect(out).toContain("6) Leave these employees out (no EH record, no message)");
       expect(result["Employee Status"]).toEqual({
         id: 42920839,
-        options: { "Full-time": "FullTime", "Part-time": "PartTime", Casual: "Casual", PBV: null, Contractor: null },
-        exclude: ["PBV", "Contractor"],
+        options: { "Full-time": "FullTime", "Part-time": "PartTime", Casual: "Casual", Volunteer: null, Contractor: null },
+        exclude: ["Volunteer", "Contractor"],
       });
       // Not offered for the tax question.
       expect(out.slice(out.indexOf("Claim tax-free threshold?: some"))).not.toContain("Leave these employees out");
@@ -299,20 +299,20 @@ describe("reviewFields: the combined field check (scripted answers)", () => {
       expect(out).toContain('"You answered "N/A" to "Claim tax-free threshold?" - please change it to Yes or No."');
       expect(out).not.toContain("**");
       expect(asked).toContain('Keep "Not synced" for "N/A"? [Y/n] ');
-      expect(out).toContain('"You answered "PBV" to "Employee Status" - please choose a different option."');
+      expect(out).toContain('"You answered "Volunteer" to "Employee Status" - please choose a different option."');
       expect(result["Claim tax-free threshold?"]).toMatchObject({ options: { "N/A": "no", TBC: null } });
     });
 
     it("asks only about an option added since the last run", async () => {
       const picks: FieldPicks = {
         ...(await run(demo(), {}, [""])).result,
-        "Employee Status": { id: 42920839, options: { "Full-time": "FullTime", "Part-time": "PartTime", Casual: "Casual", PBV: null } },
+        "Employee Status": { id: 42920839, options: { "Full-time": "FullTime", "Part-time": "PartTime", Casual: "Casual", Volunteer: null } },
         "Claim tax-free threshold?": { id: 42923276, options: { "Yes, claim tax free threshold": "yes", No: "no", "N/A": null, TBC: null } },
       };
       const { result, asked, out } = await run(client(), picks, ["y", "4", ""]);
       expect(tableRow(out.slice(0, out.indexOf("Employee Status:")), "Employee Status")).toMatch(/1 option to map$/);
       expect(asked.slice(1, -1)).toEqual(['Employee Status: "Contractor" -> ']);
-      expect(result["Employee Status"]).toMatchObject({ options: { Contractor: "LabourHire", PBV: null } });
+      expect(result["Employee Status"]).toMatchObject({ options: { Contractor: "LabourHire", Volunteer: null } });
     });
   });
 

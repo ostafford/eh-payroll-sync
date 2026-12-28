@@ -63,7 +63,7 @@ fills them in but nothing reads them.
 | Name on Bank Account | 42921173 | `bankAccount1_AccountName` | |
 | BSB | 42923223 | `bankAccount1_BSB` | string; zero-pad to 6 |
 | Account Number | 42921172 | `bankAccount1_AccountNumber` | |
-| Payment Method | 42921174 | `bankAccount1` payment method | "Bank Details" → Electronic; PBV → ignored (unknown) |
+| Payment Method | 42921174 | `bankAccount1` payment method | "Bank Details" → Electronic; Volunteer → ignored (unknown) |
 | — | — | `bankAccount1_AllocatedPercentage` | `100` (single account) |
 | Super Fund USI | 42920803 | `superFund1_ProductCode` | EH calls the USI the "product code". **USI present → APRA path** |
 | Member Number | 42920804 | `superFund1_MemberNumber` | required on the APRA path |
@@ -79,12 +79,12 @@ writes it.
 
 ## Leaving employees out by choice (`rules.exclude`)
 
-Some answers mean an employee isn't paid through payroll at all, e.g. the first
-client's Employee Status `PBV`. Those are listed in `rules.exclude`:
-`[{ "customFieldId": 42920839, "values": ["PBV"] }]`. The sync then skips anyone
+Some answers mean an employee isn't paid through payroll at all, e.g. an
+Employee Status of `Volunteer`. Those are listed in `rules.exclude`:
+`[{ "customFieldId": 42920839, "values": ["Volunteer"] }]`. The sync then skips anyone
 with that answer before mapping: no EH record, no Correction, no admin notice.
 It records them once as `excluded` (the field name only, never the answer), and
-the status digest shows a count: "⚪ Left out by choice: 3 (Employee Status: PBV)".
+the status digest shows a count: "⚪ Left out by choice: 3 (Employee Status: Volunteer)".
 Someone already in EH who changes to an excluded answer keeps their EH record;
 it just stops being updated. Picked in the field check (Employee Status only).
 

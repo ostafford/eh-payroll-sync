@@ -373,10 +373,10 @@ describe("locationField", () => {
 
 describe("phoneAu", () => {
   it("normalises Australian numbers to E.164", () => {
-    expect(phoneAu("+61411687336")).toBe("+61411687336");
-    expect(phoneAu("0411687336")).toBe("+61411687336");
-    expect(phoneAu("0411 687 336")).toBe("+61411687336");
-    expect(phoneAu("+61 411 687 336")).toBe("+61411687336");
+    expect(phoneAu("+61411000111")).toBe("+61411000111");
+    expect(phoneAu("0411000111")).toBe("+61411000111");
+    expect(phoneAu("0411 000 111")).toBe("+61411000111");
+    expect(phoneAu("+61 411 000 111")).toBe("+61411000111");
     expect(phoneAu("(03) 9123 4567")).toBe("+61391234567");
   });
   it("drops Australia's trunk 0 after +61, typed as (0) or not (#235)", () => {

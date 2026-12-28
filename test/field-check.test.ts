@@ -80,7 +80,7 @@ describe("checkFields", () => {
     expect(out.replace(/\n {8}(?![\[WF])/g, " ")).toContain('"Birthday" is a text field; the sync needs a birthday field');
   });
 
-  it("checks the new field, not an '(OLD)' one of the wrong type listed first (first client's setup)", () => {
+  it("checks the new field, not an '(OLD)' one of the wrong type listed first (renamed-fields setup)", () => {
     const old = { id: 1, name: "Emergency Contact Number (OLD)", type: "phone", isEditableForUsers: true, dropdownOptions: [] };
     const rows = checkFields([old, ...demoRaw()]);
     expect(row(rows, "Emergency Contact Number")).toMatchObject({ field: { id: 42708537 }, result: { status: "found" } });
@@ -96,7 +96,7 @@ describe("checkFields", () => {
     expect(row(rows, "TFN").field).toBeUndefined();
   });
 
-  it("reads a picked field the name pattern misses (first client's HELP question)", () => {
+  it("reads a picked field the name pattern misses (a reworded HELP question)", () => {
     const help = "Higher Education Loan Program (HELP), Student Startup Loan (SSL), Trade Support Loan?";
     const raw = replace("Have a HELP/STSL study debt?", { name: help });
     expect(row(checkFields(raw), "Have a HELP/STSL study debt?").result.status).toBe("missing");
@@ -168,9 +168,9 @@ describe("checkFields", () => {
   });
 
   describe("with the client's options mapped (#112)", () => {
-    const status = ["Full-time", "Part-time", "Casual", "PBV", "Contractor"];
+    const status = ["Full-time", "Part-time", "Casual", "Volunteer", "Contractor"];
     const raw = replace("Employee Status", { dropdownOptions: status.map((value) => ({ value, isDeleted: false })) });
-    const mapped = { "Full-time": "FullTime", "Part-time": "PartTime", Casual: "Casual", PBV: null, Contractor: null };
+    const mapped = { "Full-time": "FullTime", "Part-time": "PartTime", Casual: "Casual", Volunteer: null, Contractor: null };
 
     it("every option mapped or marked not synced: found", () => {
       const rows = checkFields(raw, { "Employee Status": { id: 42920839, options: mapped } });

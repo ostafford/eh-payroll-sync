@@ -133,8 +133,8 @@ describe("buildStatusRoster - left out by choice", () => {
         return { outcome: "ok" as const, data: null };
       },
     };
-    const roster = await buildStatusRoster({ store, ct, exclude: [{ customFieldId: 42920839, values: ["PBV"] }] });
-    expect(roster.employees[0]).toMatchObject({ state: "left_out", reasons: ["Employee Status: PBV"] });
+    const roster = await buildStatusRoster({ store, ct, exclude: [{ customFieldId: 42920839, values: ["Volunteer"] }] });
+    expect(roster.employees[0]).toMatchObject({ state: "left_out", reasons: ["Employee Status: Volunteer"] });
     expect(roster.counts.leftOut).toBe(1);
     expect(calls).toBe(0);
   });

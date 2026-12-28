@@ -6,7 +6,7 @@ accepted. Amends ADR-0011 (linking by a Payroll ID).
 
 ## Context
 
-ADR-0011 assumed a client who copied a Payroll ID into Connecteam had copied EH's **External ID**. The live client had copied EH's **Employee ID**, EH's own record number, which EH shows right next to it (#214, #217). Their EH records' External IDs held the CT User ID, so every confirmed link met an External ID that differed from the Payroll ID the sync used, and was blocked. Until now, the only fix was changing EH by hand.
+ADR-0011 assumed a client who copied a Payroll ID into Connecteam had copied EH's **External ID**. It is easy to copy EH's **Employee ID** instead, EH's own record number, which EH shows right next to it (#214, #217). If the EH records' External IDs hold the CT User ID, every confirmed link then meets an External ID that differs from the Payroll ID the sync uses, and is blocked. Until now, the only fix was changing EH by hand.
 
 Two needs came out of it:
 

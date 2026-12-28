@@ -6,7 +6,7 @@ accepted. Amends ADR-0013.
 
 ## Context
 
-A Can't-link alert says that a link the admin confirmed in the link stage can't be made: nothing was written, and the person stays unlinked. Every Connecteam edit re-runs the link, and the daily recheck re-queues the person too, so it comes back for as long as they stay blocked. It was de-duplicated for 12 hours, like a Manual-follow-up notice, and a client saw it repeat (#214). ADR-0013 left it out of the Bulk summary, so a go-live where many confirmed pairs block (one wrong match-key setting, ADR-0011's copied-field mode, can block all of them) would flood the channel one by one, the problem ADR-0013 was written to fix.
+A Can't-link alert says that a link the admin confirmed in the link stage can't be made: nothing was written, and the person stays unlinked. Every Connecteam edit re-runs the link, and the daily recheck re-queues the person too, so it comes back for as long as they stay blocked. It was de-duplicated for 12 hours, like a Manual-follow-up notice, and it could repeat (#214). ADR-0013 left it out of the Bulk summary, so a go-live where many confirmed pairs block (one wrong match-key setting, ADR-0011's copied-field mode, can block all of them) would flood the channel one by one, the problem ADR-0013 was written to fix.
 
 A blocked person already shows as `broken` in `GET /status` and in the weekly status digest, with the reason. That's the standing reminder.
 

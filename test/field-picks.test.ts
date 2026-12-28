@@ -28,10 +28,10 @@ describe("loadFieldPicks", () => {
   });
 
   it("accepts a list of answers to leave out, only where the field allows it", () => {
-    const ok = { "Employee Status": { id: 1, options: { PBV: null }, exclude: ["PBV"] } };
+    const ok = { "Employee Status": { id: 1, options: { Volunteer: null }, exclude: ["Volunteer"] } };
     expect(loadFieldPicks(file(ok))).toEqual(ok);
     expect(() => loadFieldPicks(file({ Gender: { id: 1, exclude: ["Other"] } }))).toThrow(/"Gender" can't leave employees out/);
-    expect(() => loadFieldPicks(file({ "Employee Status": { id: 1, exclude: "PBV" } }))).toThrow(/exclude must be a list/);
+    expect(() => loadFieldPicks(file({ "Employee Status": { id: 1, exclude: "Volunteer" } }))).toThrow(/exclude must be a list/);
   });
 
   it("reads a pick saved under the row's old name, EH Payroll ID, as EH External ID (#228)", () => {

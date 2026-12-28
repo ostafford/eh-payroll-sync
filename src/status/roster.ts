@@ -180,7 +180,7 @@ export function summarizeRoster(entries: readonly RosterEntry[]): RosterCounts {
 
 /**
  * A left-out reason (`customField <id> (<name>)`) as admins read it: the field's
- * name, plus the answers the field map leaves out when known ("Employee Status: PBV").
+ * name, plus the answers the field map leaves out when known ("Employee Status: Volunteer").
  */
 export function leftOutLabel(reason: string, exclude: ReadonlyArray<{ customFieldId: number; values: readonly string[] }> = []): string {
   const m = /^customField (\d+) \((.*)\)$/.exec(reason.trim());
