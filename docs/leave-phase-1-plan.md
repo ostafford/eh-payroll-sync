@@ -1,6 +1,6 @@
 # Plan: leave balances, phase 1
 
-Status: **approved 28 December 2026. Step 0 is in progress.**
+Status: **approved 28 December 2026. Step 0's webhook test passed. Its Connecteam checks are still to do.**
 
 Copy each linked person's leave balances from EH Payroll into Connecteam, soon after leave is approved in EH and at least once an hour. Off by default. Leave requests are phase 2 and aren't in this plan.
 
@@ -62,7 +62,7 @@ There is no balance sync to copy. `syncBalances()` in the time off repo is an em
 | Piece | Bring or leave | Why |
 |---|---|---|
 | 0007: events plus a schedule as the safety net | **Bring**, hourly instead of daily | EH approvals and pay runs both change balances |
-| 0007: refresh when a pay run is finalised | **Later** | The hourly refresh covers it until signing is proven |
+| 0007: refresh when a pay run is finalised | **Later** | EH has a `PayRunFinalised` event, but we can't safely test one. The hourly refresh covers it |
 | 0007: refresh after the sync creates EH leave | **Leave for phase 2** | Phase 1 creates no leave |
 | 0007: re-read Connecteam requests just before writing | **Bring, simplified** | Requests are the last read before the write |
 | 0006: the balance formula | **Bring** | EH doesn't subtract approved leave itself |
@@ -135,12 +135,14 @@ Existing files that change, and nothing else in the Worker:
 
 ### The EH webhook
 
+Tested 28 December 2026: `docs/research/2026-12-28-eh-leave-webhook.md`.
+
 The delivery is only a nudge. It says who to refresh, and the job then reads the real figures from EH. Its contents are never trusted as a balance.
 
-- It's rejected unless it carries our secret.
-- If EH's signing can't be confirmed, the registration also has a `headers` field, which should let us send our own secret header. That's untested too.
-- If neither works, we don't open the route. Balances then rely on the hourly refresh.
-- A delivery with no recognisable employee is logged by shape only, never by value.
+- Listen for all five leave events: created, updated, approved, declined and cancelled. Auto-approved leave sends only "created", so listening for approvals alone would miss it.
+- Check `ms-signature` against the raw body with `EH_WEBHOOK_SECRET`, in constant time, before reading anything. Then check that `BusinessId` is ours.
+- Take only `EmployeeId` from the delivery, and read the hours from EH. The body also holds the person's name and notes, so it's never logged or stored. A delivery with no recognisable employee is logged by shape only.
+- `npm run leave:webhook` registers it. EH's registration list returns the secret in full, so the script never prints that response.
 
 ## Database
 
@@ -220,8 +222,8 @@ Never finalise a pay run in the test EH business: its Single Touch Payroll is on
 
 | Fact | Settled by |
 |---|---|
-| EH's event name for approved leave, its signing and delivery shape | Step 0 |
-| Whether EH also sends an event for cancelled leave | Step 0. The hourly refresh covers it |
+| Whether EH retries a failed webhook delivery | Rehearsal. The hourly refresh covers it |
+| What a `PayRunFinalised` delivery looks like | The name is accepted. The hourly refresh covers pay runs |
 | Whether Connecteam can show a balance but block requests | Step 0. If it can't, the client tells staff not to request there, and the safety net alerts |
 | Whether `asAtDate` with a future date adds expected accruals | Not needed: we leave the date out. Approved future leave wasn't deducted with or without it (tested 22 December 2026) |
 | EH's balance drops when a pay run is finalised | The pay run check at the client, in preview, before switching on. If it doesn't, balances read too high after a pay run |
