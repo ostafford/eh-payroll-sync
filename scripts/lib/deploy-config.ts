@@ -201,7 +201,7 @@ export interface LiveBinding {
 export interface LiveComparison {
   /** Set when the deploy would point the Worker at a different database. */
   databaseChange: { live: string; next: string } | null;
-  /** Plain-text vars whose value the deploy would change. */
+  /** Plain-text vars whose value the deploy would change or remove. */
   varChanges: Array<{ name: string; live: string; next: string }>;
 }
 
@@ -212,9 +212,10 @@ export function compareWithLive(
 ): LiveComparison {
   const liveDb = live.find((b) => b.type === "d1" && b.name === "DB")?.database_id;
   const liveVars = new Map(live.filter((b) => b.type === "plain_text").map((b) => [b.name, b.text ?? ""]));
-  const varChanges = Object.entries(rendered.vars)
-    .filter(([name, next]) => (liveVars.get(name) ?? "") !== next)
-    .map(([name, next]) => ({ name, live: liveVars.get(name) ?? "", next }));
+  // Both sides' names: a deploy also removes a setting that's only on the live Worker.
+  const varChanges = [...new Set([...Object.keys(rendered.vars), ...liveVars.keys()])]
+    .map((name) => ({ name, live: liveVars.get(name) ?? "", next: rendered.vars[name] ?? "" }))
+    .filter(({ live, next }) => live !== next);
   return {
     databaseChange: liveDb && liveDb !== rendered.databaseId ? { live: liveDb, next: rendered.databaseId } : null,
     varChanges,

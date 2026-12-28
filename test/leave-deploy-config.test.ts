@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import {
   DATABASE_ID_KEY,
   REQUIRED_SECRETS,
+  compareWithLive,
   missingLeaveSecrets,
   renderDeployConfig,
   stripJsonc,
@@ -88,6 +89,18 @@ describe("missingLeaveSecrets", () => {
     expect(missingLeaveSecrets(live, "preview")).toEqual(["EH_WEBHOOK_SECRET"]);
     expect(missingLeaveSecrets(live, "on")).toEqual(["EH_WEBHOOK_SECRET"]);
     expect(missingLeaveSecrets([...live, { name: "EH_WEBHOOK_SECRET", type: "secret_text" }], "on")).toEqual([]);
+  });
+});
+
+describe("turning leave off, compared with the live Worker", () => {
+  it("shows the setting that goes, so the deploy doesn't say nothing changed", () => {
+    const live: LiveBinding[] = [
+      { name: "EH_BUSINESS_ID", type: "plain_text", text: "555455" },
+      { name: "LEAVE_SYNC", type: "plain_text", text: "on" },
+    ];
+    expect(compareWithLive({ databaseId: "db", vars: { EH_BUSINESS_ID: "555455" } }, live).varChanges).toEqual([
+      { name: "LEAVE_SYNC", live: "on", next: "" },
+    ]);
   });
 });
 
