@@ -15,11 +15,11 @@ const SAM: LeavePerson = { ctUserId: 1002, ehEmployeeId: 502, zeroed: false };
 const both = (over: Partial<World> = {}) =>
   world({
     employees: { 501: null, 502: null },
-    accrued: { 501: { 701: 40, 704: 20 }, 502: { 701: 10, 704: 5 } },
+    ehBalance: { 501: { 701: 40, 704: 20 }, 502: { 701: 10, 704: 5 } },
     shown: { "type-annual": { 1001: 0, 1002: 0 }, "type-personal": { 1001: 0, 1002: 0 } },
     ...over,
   });
-const booked = { employeeId: 501, leaveCategoryId: 701, fromDate: "2027-02-01", toDate: "2027-02-01", totalHours: 7.6, hoursApplied: 0, status: "Approved" };
+const committed = { employeeId: 501, leaveCategoryId: 701, fromDate: "2027-02-01", toDate: "2027-02-01", totalHours: 7.6, hoursApplied: 0, status: "Approved" };
 const request = { id: "r-1", userId: 1001, policyTypeId: "type-annual", startDate: "2027-03-01", endDate: "2027-03-01", hours: 7.6 };
 
 beforeEach(() => void vi.useFakeTimers({ now: NOW }));
@@ -35,10 +35,23 @@ async function refresh(w: World, people: LeavePerson[] = [JANE], mode: "on" | "p
 
 describe("refreshGroup", () => {
   it("sets each mapped balance to EH's less what's committed", async () => {
-    const w = world({ leave: [booked] });
+    const w = world({ leave: [committed] });
     const done = await refresh(w);
     expect(w.shown).toEqual({ "type-annual": { 1001: 32.4 }, "type-personal": { 1001: 20 } });
     expect(done).toMatchObject({ status: "done", records: [{ ctUserId: 1001, result: "ok" }] });
+  });
+
+  it("isn't stopped by someone archived in Connecteam", async () => {
+    const done = await refresh(both({ archived: [1002], requests: [request] }), [JANE, SAM]);
+    expect(done.status).toBe("done");
+    expect(done.records.map((r) => r.result)).toEqual(["ok", "ok"]);
+  });
+
+  it("takes off only the person's own requests", async () => {
+    const w = both({ requests: [{ ...request, userId: 9999 }] });
+    const done = await refresh(w, [JANE, SAM]);
+    expect(w.shown["type-annual"]).toEqual({ 1001: 40, 1002: 10 });
+    expect(done.notInEh).toEqual([]);
   });
 
   it("writes only what changed, so a repeat writes nothing", async () => {
@@ -48,19 +61,19 @@ describe("refreshGroup", () => {
 
   it("holds steady while a pay run is a draft, is deleted, or is finalised", async () => {
     const draft = world({
-      leave: [{ ...booked, hoursApplied: 7.6 }],
+      leave: [{ ...committed, hoursApplied: 7.6 }],
       payRuns: [{ id: 1, isFinalised: false, taken: [{ employeeId: 501, leaveCategoryId: 701, hours: 7.6 }] }],
     });
     await refresh(draft);
     expect(draft.shown["type-annual"]![1001]).toBe(32.4);
 
     draft.payRuns[0]!.isFinalised = true;
-    draft.accrued[501]![701] = 32.4;
+    draft.ehBalance[501]![701] = 32.4;
     expect((await refresh(draft)).writes).toEqual([]);
   });
 
   it("only ever takes off a person's own leave", async () => {
-    const w = both({ leave: [booked], payRuns: [{ id: 1, isFinalised: false, taken: [{ employeeId: 501, leaveCategoryId: 701, hours: 3 }] }], requests: [request] });
+    const w = both({ leave: [committed], payRuns: [{ id: 1, isFinalised: false, taken: [{ employeeId: 501, leaveCategoryId: 701, hours: 3 }] }], requests: [request] });
     await refresh(w, [JANE, SAM]);
     expect(w.shown["type-annual"]).toEqual({ 1001: 21.8, 1002: 10 });
   });
@@ -101,7 +114,7 @@ describe("preview", () => {
 
 describe("a leave type that can't be worked out is left alone, never set to 0", () => {
   it.each([
-    ["EH has no balance for it", { accrued: { 501: { 701: 40 } } }, "no_eh_balance"],
+    ["EH has no balance for it", { ehBalance: { 501: { 701: 40 } } }, "no_eh_balance"],
     ["the person isn't on the Connecteam policy", { shown: { "type-annual": { 1001: 0 }, "type-personal": {} } }, "not_on_policy"],
   ])("%s", async (_, over, reason) => {
     const w = world(over);
@@ -203,9 +216,9 @@ describe("planBalances, for the preview table", () => {
   it("gives each balance now and next, and flags approved leave payroll never applied", async () => {
     const w = world({
       leave: [
-        { ...booked, fromDate: "2026-10-01", toDate: "2026-11-10" }, // ended 61 days ago
-        { ...booked, fromDate: "2026-11-11", toDate: "2026-11-11" }, // 60 days ago
-        { ...booked, fromDate: "2026-10-01", toDate: "2026-10-01", hoursApplied: 7.6 },
+        { ...committed, fromDate: "2026-10-01", toDate: "2026-11-10" }, // ended 61 days ago
+        { ...committed, fromDate: "2026-11-11", toDate: "2026-11-11" }, // 60 days ago
+        { ...committed, fromDate: "2026-10-01", toDate: "2026-10-01", hoursApplied: 7.6 },
       ],
     });
     const plan = planBalances([JANE], { ...clients(w, fakeApi(answerFrom(w)).fetchImpl), types: TYPES, now: NOW });

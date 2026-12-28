@@ -43,6 +43,7 @@ import {
   type LiveBinding,
 } from "./lib/deploy-config.js";
 import { LEAVE_TYPES_FILE, checkLeaveTypesFile } from "../src/leave/leave-types.js";
+import { readIfThere } from "./lib/dev-vars-file.js";
 import { checkDeployableFieldMap } from "./lib/validate-field-map.js";
 
 const checkLive = process.argv.includes("--check-live");
@@ -84,6 +85,15 @@ function json<T>(text: string): T {
   return JSON.parse(text.slice(start)) as T;
 }
 
+function isJson(text: string | undefined): boolean {
+  try {
+    JSON.parse(text ?? "");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const template = readText("wrangler.jsonc", "✗ wrangler.jsonc not found - run this from the eh-payroll-sync repo root.");
 const devVars = parseDevVars(
   readText(".dev.vars", "✗ .dev.vars not found. The setup wizard creates it; or copy .dev.vars.example and fill it in."),
@@ -107,16 +117,12 @@ try {
 const fieldMap = checkDeployableFieldMap(fieldMapText);
 if (!fieldMap.ok) stop(`✗ ${FIELD_MAP_PATH} can't be deployed:`, ...fieldMap.problems.map((p) => `    ${p}`));
 
-// Only when leave isn't off: until then the file is a placeholder.
-if (rendered.vars.LEAVE_SYNC) {
-  let leaveTypesText: string | undefined;
-  try {
-    leaveTypesText = readFileSync(LEAVE_TYPES_FILE, "utf8");
-  } catch {
-    leaveTypesText = undefined;
-  }
-  const { problems } = checkLeaveTypesFile(leaveTypesText);
-  if (problems.length > 0) stop("✗ LEAVE_SYNC isn't off, but the Leave type mapping can't be used:", ...problems.map((p) => `    ${p}`));
+// The Worker bundles this file even with leave off, so it has to be there and be JSON, or the deploy fails later,
+// after the migrations. What it says only matters when leave isn't off: until then it's a placeholder.
+const leaveTypesText = readIfThere(LEAVE_TYPES_FILE);
+const { problems: leaveTypesProblems } = checkLeaveTypesFile(leaveTypesText);
+if (leaveTypesProblems.length > 0 && (rendered.vars.LEAVE_SYNC || !isJson(leaveTypesText))) {
+  stop("✗ The Leave type mapping can't be deployed:", ...leaveTypesProblems.map((p) => `    ${p}`));
 }
 
 writeFileSync(DEPLOY_CONFIG_PATH, `${JSON.stringify(rendered.config, null, 2)}\n`);

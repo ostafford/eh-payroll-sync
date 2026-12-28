@@ -211,6 +211,7 @@ Then `code-review`, fixes, and a pull request when you ask for one. Nothing merg
 | 7 | Cancel that leave in EH | It goes back up, within the hour at the latest |
 | 8 | Put leave in a **draft** pay run, then delete the draft | The balance doesn't jump either time |
 | 9 | Give a test person a past end date | Set to 0 once, then left alone |
+| 9a | Archive a test person in Connecteam who is still active in EH, on a policy with a limit | The others in their group still refresh. Whether Connecteam lets an archived person's balance be set isn't known yet: see what `leave.people` says |
 | 10 | Put a wrong EH key on the rehearsal Worker | One grouped leave alert. Onboarding alerts too, because it uses the same key. Put the key back afterwards |
 | 11 | Set **off** and deploy | Balances stop changing. Onboarding carries on |
 
@@ -235,6 +236,7 @@ Never finalise a pay run in the test EH business: its Single Touch Payroll is on
 | Fact | Settled by |
 |---|---|
 | Whether EH retries a failed webhook delivery | Rehearsal. The hourly refresh covers it |
+| Whether an archived person's balance can be set | Rehearsal step 9a. Reading archived people's balances works. Asking for their requests by ID gives a 400 for everyone asked for, so the sync reads requests without IDs (seen live, 28 December 2026) |
 | What a `PayRunFinalised` delivery looks like | The name is accepted. The hourly refresh covers pay runs |
 | Whether `asAtDate` with a future date adds expected accruals | Not needed: we leave the date out. Approved future leave wasn't deducted with or without it (tested 22 December 2026) |
 | EH's balance drops when a pay run is finalised | The pay run check at the client, in preview, before switching on. If it doesn't, balances read too high after a pay run |

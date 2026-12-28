@@ -41,7 +41,7 @@ const JOB_MS = 10 * 60 * 1000;
 const FIRST_RETRY_S = 30;
 const DEAD_LETTER_ALERT_MS = 24 * HOUR_MS;
 /** People named in one alert, so it fits a Connecteam message. */
-const NAMED = 5;
+const NAMED = 4;
 
 export function isLeaveQueue(queue: string): boolean {
   return queue === LEAVE_QUEUE_NAME || queue === LEAVE_DLQ_NAME;
@@ -105,19 +105,24 @@ async function runJob(job: LeaveJob, env: LeaveEnv, mode: Exclude<LeaveMode, "of
 
 /** Tells the admin channel about time off approved in Connecteam that EH doesn't have, once for each request. */
 async function alertNotInEh(requests: readonly ApprovedRequest[], env: LeaveEnv, store: LeaveStore, now: number): Promise<void> {
-  const keyOf = (request: ApprovedRequest) => `request:${request.id}`;
-  const fresh: ApprovedRequest[] = [];
-  for (const request of requests) if (await store.claimAlert(keyOf(request), null, now)) fresh.push(request);
-  if (fresh.length === 0) return;
-
-  const ct = chat(env);
-  const named = [];
-  for (const request of fresh.slice(0, NAMED)) {
-    const user = await ct.getUser(request.userId);
-    const found = user.outcome === "ok" ? user.data : null;
-    named.push({ request, person: { ctUserId: request.userId, ...(found ? { firstName: found.firstName, lastName: found.lastName } : {}) } });
-  }
-  await sendOrRelease(ct, env, store, notInEhAlert(named, fresh.length - named.length), fresh.map(keyOf));
+  const claimed: string[] = [];
+  await sendOrRelease(env, store, claimed, async (ct) => {
+    const fresh: ApprovedRequest[] = [];
+    for (const request of requests) {
+      const key = `request:${request.id}`;
+      if (!(await store.claimAlert(key, null, now))) continue;
+      claimed.push(key);
+      fresh.push(request);
+    }
+    if (fresh.length === 0) return null;
+    const named = [];
+    for (const request of fresh.slice(0, NAMED)) {
+      const user = await ct.getUser(request.userId);
+      const found = user.outcome === "ok" ? user.data : null;
+      named.push({ request, person: { ctUserId: request.userId, ...(found ? { firstName: found.firstName, lastName: found.lastName } : {}) } });
+    }
+    return notInEhAlert(named, fresh.length - named.length);
+  });
 }
 
 /** Jobs that used up their retries. One alert a day covers them all: the usual causes stop everyone at once. */
@@ -127,7 +132,7 @@ async function handleDeadLetters(batch: MessageBatch<LeaveJob>, env: LeaveEnv): 
     logEvent({ evt: "leave_dead_letter", jobs: batch.messages.length });
     const store = new LeaveStore(env.DB);
     if (await store.claimAlert("dead_letter", DEAD_LETTER_ALERT_MS, Date.now())) {
-      await sendOrRelease(chat(env), env, store, DEAD_LETTER_ALERT, ["dead_letter"]);
+      await sendOrRelease(env, store, ["dead_letter"], async () => DEAD_LETTER_ALERT);
     }
   } catch (error) {
     // The next hourly run covers these people anyway, so a failed alert mustn't loop this queue.
@@ -137,15 +142,25 @@ async function handleDeadLetters(batch: MessageBatch<LeaveJob>, env: LeaveEnv): 
   }
 }
 
-function chat(env: LeaveEnv): ConnecteamClient {
-  return new ConnecteamClient({ apiKey: env.CT_API_KEY, customPublisherId: Number(env.CT_CUSTOM_PUBLISHER_ID) });
-}
-
-async function sendOrRelease(ct: ConnecteamClient, env: LeaveEnv, store: LeaveStore, message: string, claimed: string[]): Promise<void> {
-  const sent = await ct.sendChannelMessage(env.ADMIN_CONNECTEAM_CHANNEL_ID, message);
-  if (sent.outcome === "ok") return;
+/**
+ * Posts what `write` returns (null: nothing to say). If that fails in any way,
+ * gives the claims back, so the next run sends it. Never throws for a failed
+ * send: the balances are already set, and trying the job again wouldn't help.
+ */
+async function sendOrRelease(env: LeaveEnv, store: LeaveStore, claimed: string[], write: (ct: ConnecteamClient) => Promise<string | null>): Promise<void> {
+  const ct = new ConnecteamClient({ apiKey: env.CT_API_KEY, customPublisherId: Number(env.CT_CUSTOM_PUBLISHER_ID) });
+  let reason: string;
+  try {
+    const message = await write(ct);
+    if (message === null) return;
+    const sent = await ct.sendChannelMessage(env.ADMIN_CONNECTEAM_CHANNEL_ID, message);
+    if (sent.outcome === "ok") return;
+    reason = `Connecteam answered ${sent.status}`;
+  } catch (error) {
+    reason = text(error);
+  }
+  logEvent({ evt: "leave_alert_failed", reason });
   for (const key of claimed) await store.releaseAlert(key);
-  logEvent({ evt: "leave_alert_failed", status: sent.status });
 }
 
 /** Once an hour, queue a refresh of everyone. Called at the end of the cron, and never throws into it. */

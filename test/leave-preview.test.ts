@@ -43,7 +43,7 @@ describe("npm run leave:preview", () => {
   });
 
   it("says why a balance is left alone", async () => {
-    const w = world({ accrued: { 501: { 701: 40 } }, shown: { "type-annual": {}, "type-personal": { 1001: 3 } } });
+    const w = world({ ehBalance: { 501: { 701: 40 } }, shown: { "type-annual": {}, "type-personal": { 1001: 3 } } });
     const { row } = await preview(w);
     expect(row("Annual Leave")!.at(-1)).toMatch(/isn't on this Connecteam policy/);
     expect(row("Sick Leave")!.at(-1)).toMatch(/EH has no balance/);

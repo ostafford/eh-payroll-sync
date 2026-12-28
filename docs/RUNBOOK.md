@@ -978,13 +978,17 @@ linked stays linked under their Connecteam User ID.
 ## Leave balances
 
 Optional, and off unless `LEAVE_SYNC` says otherwise (ADR-0017). Copies each
-linked person's leave balances from EH into Connecteam: within about a minute of
-leave changing in EH, and once an hour for everyone. It never changes anything
+linked person's leave balances from EH into Connecteam: soon after leave changes
+in EH (usually within a minute, or up to a few minutes while the hourly run is
+going), and once an hour for everyone. It never changes anything
 in EH, and onboarding carries on the same with it on, off or broken.
 
 The balance Connecteam shows is EH's balance, less leave that's approved but not
 yet in a finalised pay run, and never below 0. EH says 40 h and 7.6 h is approved
 for next month: Connecteam shows 32.4 h.
+
+Leave that payroll types straight into a pay run, with no approved leave record,
+only comes off when that pay run is finalised.
 
 | `LEAVE_SYNC` in `.dev.vars` | What it does |
 |---|---|
@@ -1089,11 +1093,12 @@ the sums would be wrong.
 
 Change the line in `.dev.vars` to `LEAVE_SYNC=on`, then run `npm run deploy`.
 Balances are set at the next hourly run. Run `npm run leave:preview` after it:
-every row should say "same".
+no row should say "changes".
 
 ### What to watch
 
-`/health` has a `leave` block while it's in preview or on. It never makes `ok`
+`/health` has a `leave` block while it's in preview or on. If the block is missing,
+leave is off, or its tables can't be read. It never makes `ok`
 false, so the health watch doesn't report leave problems.
 
 | Field | Meaning | Watch for |
@@ -1101,13 +1106,13 @@ false, so the health watch doesn't report leave problems.
 | `leave.mode` | `preview` or `on` | not what `.dev.vars` says = it wasn't deployed |
 | `leave.leaveTypes` | whether the mapping can be used | anything other than `ok` |
 | `leave.lastHourlyRunAt` | when everyone was last queued | more than about an hour old |
-| `leave.lastRefreshAt` | when someone was last refreshed | well behind `lastHourlyRunAt` |
+| `leave.lastRefreshAt` | the last refresh that worked, for anyone | well behind `lastHourlyRunAt` |
 | `leave.pausedAt` | when it last stopped for the day, to leave Connecteam's daily calls for onboarding | a time from today, day after day |
 | `leave.deadLettered` | leave jobs that failed every retry, since the start | a number that grows |
 | `leave.people` | how each person's last refresh went | `failed`, or `not_in_eh` |
 
 `people` counts: `ok`; `partly_skipped` (a leave type was left alone, and the
-preview says why); `left` (set to 0 after their last day); `not_in_eh` (EH has no
+preview says why); `left` (past their last day: set to 0 once, when on); `not_in_eh` (EH has no
 employee with the stored ID); `failed`.
 
 The alerts channel gets two messages about leave:
@@ -1117,13 +1122,16 @@ The alerts channel gets two messages about leave:
 | Time off was approved in Connecteam, but Employment Hero doesn't have it | Enter it in EH, or decline it in Connecteam. Sent once for each request |
 | Leave balances aren't updating | Check the EH API key, and that both systems are up. Sent once a day at most. It tries again every hour |
 
+If you add a leave type to the mapping later, people who had already left and
+been set to 0 aren't looked at again. Set the new type to 0 for them by hand.
+
 ### Stopping them in a hurry
 
 ```bash
 npx wrangler queues pause-delivery eh-payroll-sync-leave-queue
 ```
 
-Balances stay as they are. `npx wrangler queues resume-delivery eh-payroll-sync-leave-queue`
+Balances stay as they are, and go out of date. `npx wrangler queues resume-delivery eh-payroll-sync-leave-queue`
 starts them again. Nothing is lost: the next hourly run covers everyone.
 
 ### Turn it off
@@ -1176,8 +1184,8 @@ What to do for a given release, beyond the update itself: usually after
 - **Leave balances (ADR-0017):** nothing to do. They're off until you set them up
   ("Leave balances"). The update adds two empty tables, and `npm install` puts a
   placeholder at `clients/self/leave-types.json`. Leave it there: a deploy fails
-  if that file is missing or isn't valid JSON, even with leave off. The live sync
-  carries on.
+  if that file is missing or isn't valid JSON, even with leave off. It says so before
+  anything on Cloudflare changes.
 - **#225–#229 (Link list Baselines, Link and replace External ID, the
   Can't-link alert, the EH External ID setup check, a saved pair retried by
   the sweep):** re-run the link stage

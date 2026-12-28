@@ -124,6 +124,14 @@ _Avoid_: Connecteam balance (as if it were authoritative)
 Working out a person's Mirrored balances from EH and, when they differ, setting them in Connecteam. Runs for one person when EH reports a change to their leave, and for everyone hourly. Off unless the client turns it on (ADR-0017).
 _Avoid_: balance sync (a Sync goes from Connecteam to EH, see Sync)
 
+**Leave-not-in-EH alert**:
+Admin-channel message, once for each request, when time off is approved in Connecteam but EH has no leave for it. It won't be paid as leave until someone enters it in EH, or declines it in Connecteam.
+_Avoid_: missing leave alert
+
+**Leave balances alert**:
+Admin-channel message, once a day at most, when Balance refreshes used up their retries. Separate from the System alert, which is about the Sync.
+_Avoid_: System alert
+
 **Leave type mapping**:
 The per-client list pairing one Connecteam time-off policy type with one EH leave category, both in hours. A leave type not on it is never touched.
 _Avoid_: policy mapping, category map

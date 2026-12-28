@@ -24,8 +24,8 @@ describe("LeaveEhClient reads", () => {
     expect(found).toEqual({
       outcome: "ok",
       data: [
-        { leaveCategoryId: 701, accrued: 8, inHours: true },
-        { leaveCategoryId: 703, accrued: 0, inHours: false },
+        { leaveCategoryId: 701, ehBalance: 8, inHours: true },
+        { leaveCategoryId: 703, ehBalance: 0, inHours: false },
       ],
     });
     expect(calls[0]!.url.href).toBe("https://api.yourpayroll.com.au/api/v2/business/555/employee/501/leavebalances");

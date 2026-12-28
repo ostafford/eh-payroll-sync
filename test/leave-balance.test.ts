@@ -25,7 +25,7 @@ const request = (over: Partial<ApprovedRequest> = {}): ApprovedRequest => ({
   ...over,
 });
 const work = (over: Partial<Parameters<typeof mirroredBalance>[1]> = {}) =>
-  mirroredBalance(ANNUAL, { accrued: 40, leave: [], payRunLeave: [], requests: [], today: TODAY, ...over });
+  mirroredBalance(ANNUAL, { ehBalance: 40, leave: [], payRunLeave: [], requests: [], today: TODAY, ...over });
 
 describe("mirroredBalance", () => {
   it("is EH's balance when nothing is committed", () => {
@@ -42,7 +42,7 @@ describe("mirroredBalance", () => {
   });
 
   it("doesn't jump when the pay run is finalised and EH takes the hours off", () => {
-    expect(work({ accrued: 32.4, leave: [leave({ hoursApplied: 7.6 })] }).hours).toBe(32.4);
+    expect(work({ ehBalance: 32.4, leave: [leave({ hoursApplied: 7.6 })] }).hours).toBe(32.4);
   });
 
   it("counts only the part not applied yet", () => {
@@ -63,14 +63,14 @@ describe("mirroredBalance", () => {
   });
 
   it("never goes below 0", () => {
-    expect(work({ accrued: 5, leave: [leave()] }).hours).toBe(0);
-    expect(work({ accrued: -12.5 }).hours).toBe(0);
+    expect(work({ ehBalance: 5, leave: [leave()] }).hours).toBe(0);
+    expect(work({ ehBalance: -12.5 }).hours).toBe(0);
   });
 
   it("rounds to hundredths of an hour, with no float dust", () => {
-    expect(work({ accrued: 22.92314 }).hours).toBe(22.92);
-    expect(work({ accrued: 0.3, leave: [leave({ totalHours: 0.1 }), leave({ totalHours: 0.1 })] }).hours).toBe(0.1);
-    expect(Object.is(work({ accrued: -0.001 }).hours, 0)).toBe(true);
+    expect(work({ ehBalance: 22.92314 }).hours).toBe(22.92);
+    expect(work({ ehBalance: 0.3, leave: [leave({ totalHours: 0.1 }), leave({ totalHours: 0.1 })] }).hours).toBe(0.1);
+    expect(Object.is(work({ ehBalance: -0.001 }).hours, 0)).toBe(true);
   });
 });
 

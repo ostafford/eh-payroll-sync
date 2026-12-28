@@ -52,7 +52,7 @@ describe("LeaveConnecteamClient", () => {
       body.paging = { offset: 2, total: 2 };
       return { body };
     });
-    const found = await run(ct.listApprovedRequests([1001, 1002], { from: "2027-01-10", to: "2028-01-09" }));
+    const found = await run(ct.listApprovedRequests({ from: "2027-01-10", to: "2028-01-09" }));
     expect(found).toEqual({
       outcome: "ok",
       data: [
@@ -61,7 +61,7 @@ describe("LeaveConnecteamClient", () => {
       ],
     });
     const query = calls[0]!.url.searchParams;
-    expect(query.getAll("userIds")).toEqual(["1001", "1002"]);
+    expect(query.getAll("userIds")).toEqual([]); // One archived user among them, and Connecteam refuses the lot.
     expect(query.getAll("statuses")).toEqual(["approved"]);
   });
 
@@ -73,7 +73,7 @@ describe("LeaveConnecteamClient", () => {
       delete two.duration;
       return { body: { data: { requests: [one, two] }, paging: { total: 2 } } };
     });
-    expect(await run(ct.listApprovedRequests([1001], { from: "a", to: "b" }))).toMatchObject({ outcome: "ok", data: [{ hours: null }, { hours: null }] });
+    expect(await run(ct.listApprovedRequests({ from: "a", to: "b" }))).toMatchObject({ outcome: "ok", data: [{ hours: null }, { hours: null }] });
   });
 
   it("overlaps its pages, and fails when the list changed under it", async () => {
@@ -84,11 +84,11 @@ describe("LeaveConnecteamClient", () => {
       const from = Number(url.searchParams.get("offset"));
       return { body: { data: { requests: all.slice(from, from + 100) }, paging: { total } } };
     });
-    const found = await run(ct.listApprovedRequests([1001], { from: "a", to: "b" }));
+    const found = await run(ct.listApprovedRequests({ from: "a", to: "b" }));
     expect(found.outcome === "ok" && found.data).toHaveLength(150);
     expect(calls.map((c) => c.url.searchParams.get("offset"))).toEqual(["0", "90"]);
     total = 151;
-    expect(await run(ct.listApprovedRequests([1001], { from: "a", to: "b" }))).toMatchObject({ outcome: "failed" });
+    expect(await run(ct.listApprovedRequests({ from: "a", to: "b" }))).toMatchObject({ outcome: "failed" });
   });
 
   it("sets a balance", async () => {

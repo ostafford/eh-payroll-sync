@@ -141,7 +141,7 @@ describe("a leave job", () => {
 
   it("logs counts and IDs, never hours or names", async () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
-    const w = world({ accrued: { 501: { 701: 43.21, 704: 20 } } });
+    const w = world({ ehBalance: { 501: { 701: 43.21, 704: 20 } } });
     api(w);
     await runJob(leaveEnv("on").settings, [1001]);
     const lines = log.mock.calls.join("\n");
@@ -173,8 +173,30 @@ describe("the alert for time off approved in Connecteam", () => {
     const { texts } = api(world({ requests: Array.from({ length: 12 }, (_, i) => ({ ...upcoming(), id: `r-${i}` })) }));
     await runJob(leaveEnv("on").settings, [1001]);
     expect(texts).toHaveLength(1);
-    expect(texts[0]).toContain("and 7 more");
+    expect(texts[0]).toContain("and 8 more");
     expect(texts[0]!.length).toBeLessThan(500);
+  });
+
+  it("keeps its ending, however long the names are", async () => {
+    const w = world({ requests: Array.from({ length: 120 }, (_, i) => ({ ...upcoming(), id: `r-${i}` })) });
+    const user = { userId: 1001, firstName: "Alexandria-Josephine", lastName: "Montgomery-Featherstonehaugh" };
+    w.intercept = (c) => (c.url.pathname === "/users/v1/users" ? { body: { data: { users: [user] } } } : undefined);
+    const { texts } = api(w);
+    await runJob(leaveEnv("on").settings, [1001]);
+    expect(texts[0]).toContain("116 more");
+    expect(texts[0]).toMatch(/taken off their Connecteam balance\.$/);
+  });
+
+  it.each(["/users/v1/users", "/chat/"])("comes with the next run when the connection is cut on %s", async (path) => {
+    const w = world({ requests: [upcoming()] });
+    let cut = true;
+    w.intercept = (c) => (cut && c.url.pathname.startsWith(path) ? "cut" : undefined);
+    const { texts } = api(w);
+    const { settings } = leaveEnv("on");
+    await runJob(settings, [1001]);
+    cut = false;
+    await runJob(settings, [1001]);
+    expect(texts).toHaveLength(1);
   });
 
   it("comes with the next run when it couldn't be sent", async () => {
@@ -281,6 +303,15 @@ describe("/health", () => {
     expect(leave).toMatchObject({ mode: "preview", leaveTypes: "ok", deadLettered: 1, people: { ok: 1 }, lastHourlyRunAt: null, pausedAt: null });
     expect(Date.parse(leave.lastRefreshAt)).toBeGreaterThan(0);
     expect(ops).toMatchObject({ deadLettered: 0, queueBacklog: 0 });
+  });
+
+  it("doesn't count a refresh that failed as the last one", async () => {
+    const w = world();
+    w.intercept = () => ({ status: 503 });
+    api(w);
+    const { settings } = leaveEnv("on");
+    await runJob(settings, [1001]);
+    expect((await health(settings)).leave).toMatchObject({ people: { failed: 1 }, lastRefreshAt: null });
   });
 
   it("a leave fault never makes the sync itself unhealthy", async () => {

@@ -17,7 +17,7 @@ import { boolean, list, number, object, oneOf, orNull, string, unexpected, type 
 export interface LeaveBalance {
   leaveCategoryId: number;
   /** EH's Leave balance: Committed leave is still in it. */
-  accrued: number;
+  ehBalance: number;
   /** False for a balance kept in days or weeks, which can't be mirrored. */
   inHours: boolean;
 }
@@ -164,7 +164,7 @@ function readBalance(value: unknown): LeaveBalance {
   const from = object(value, "leaveBalance");
   return {
     leaveCategoryId: number(from, "leaveCategoryId"),
-    accrued: number(from, "accruedAmount"),
+    ehBalance: number(from, "accruedAmount"),
     inHours: oneOf(from, "unitType", UNITS) === "Hours",
   };
 }

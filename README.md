@@ -61,6 +61,9 @@ npm run deploy:config && npx wrangler deploy --dry-run --config wrangler.deploy.
 
 - `src/index.ts` — the Worker: `GET /health`, `POST /webhook`, queue consumer,
   1-min cron sweep.
+- `src/leave/` — optional leave balances, EH to Connecteam, off by default (ADR-0017).
+  Its own queues, `POST /webhook/eh-leave`, and `clients/self/leave-types.json`. See
+  "Leave balances" in the runbook.
 - `src/mapping/` — pure Connecteam → Employment Hero field mapping (no network).
 - `src/db/schema.ts` + `migrations/` — D1: identifiers, sync state, audit log. **No PII.**
 - `clients/<slug>/field-map.json` — the per-client mapping artifact. Bundled into

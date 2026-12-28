@@ -9,7 +9,7 @@ export interface Call {
   at: number;
 }
 
-export type Answer = { status?: number; body?: unknown; headers?: Record<string, string> } | "hang" | "drop";
+export type Answer = { status?: number; body?: unknown; headers?: Record<string, string> } | "hang" | "drop" | "cut";
 
 export function fakeApi(answer: (call: Call) => Answer) {
   const calls: Call[] = [];
@@ -24,6 +24,8 @@ export function fakeApi(answer: (call: Call) => Answer) {
     calls.push(call);
     const reply = answer(call);
     if (reply === "drop") throw new TypeError("fetch failed: secret detail");
+    // The headers arrive, then the connection goes.
+    if (reply === "cut") return new Response(new ReadableStream({ start: (body) => body.error(new Error("cut off")) }));
     if (reply === "hang") {
       return new Promise((_, reject) => init.signal!.addEventListener("abort", () => reject(new Error("aborted"))));
     }

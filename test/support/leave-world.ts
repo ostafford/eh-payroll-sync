@@ -7,12 +7,14 @@ export interface World {
   /** EH employees by ID, with their end date. */
   employees: Record<number, string | null>;
   /** EH balances by employee, then leave category. */
-  accrued: Record<number, Record<number, number>>;
+  ehBalance: Record<number, Record<number, number>>;
   leave: Array<{ employeeId: number; leaveCategoryId: number; fromDate: string; toDate: string; totalHours: number; hoursApplied: number; status: string }>;
   payRuns: Array<{ id: number; isFinalised: boolean; taken: Array<{ employeeId: number; leaveCategoryId: number; hours: number }> }>;
   /** Connecteam balances by policy type, then user. */
   shown: Record<string, Record<number, number>>;
   requests: Array<{ id: string; userId: number; policyTypeId: string; startDate: string; endDate: string; hours: number }>;
+  /** Archived Connecteam users. Asking for their requests by ID fails for everyone asked for (seen live, 28 December 2026). */
+  archived: number[];
   /** Answers a call instead of the world, when it returns something. */
   intercept: (call: Call) => Answer | undefined;
 }
@@ -20,11 +22,12 @@ export interface World {
 export function world(over: Partial<World> = {}): World {
   return {
     employees: { 501: null },
-    accrued: { 501: { 701: 40, 704: 20 } },
+    ehBalance: { 501: { 701: 40, 704: 20 } },
     leave: [],
     payRuns: [],
     shown: { "type-annual": { 1001: 0 }, "type-personal": { 1001: 0 } },
     requests: [],
+    archived: [],
     intercept: () => undefined,
     ...over,
   };
@@ -61,7 +64,7 @@ function eh(w: World, { url }: Call): Answer {
     return { body: { payRunId: Number(payRunId), leave: lines } };
   }
   if (what === "leavebalances") {
-    return { body: Object.entries(w.accrued[Number(employee)] ?? {}).map(([id, accruedAmount]) => ({ leaveCategoryId: Number(id), accruedAmount, unitType: "Hours" })) };
+    return { body: Object.entries(w.ehBalance[Number(employee)] ?? {}).map(([id, accruedAmount]) => ({ leaveCategoryId: Number(id), accruedAmount, unitType: "Hours" })) };
   }
   if (what === "leaverequest") {
     return page(w.leave.map((one, i) => ({ ...one, id: i + 1 })).filter((one) => one.employeeId === Number(employee)));
@@ -83,8 +86,9 @@ function connecteam(w: World, { url, method, body }: Call): Answer {
   if (url.pathname.endsWith("/requests")) {
     const from = url.searchParams.get("startDate")!;
     const to = url.searchParams.get("endDate")!;
+    if (users.some((id) => w.archived.includes(id))) return { status: 400 };
     const rows = w.requests
-      .filter((r) => users.includes(r.userId) && r.endDate >= from && r.startDate <= to)
+      .filter((r) => (users.length === 0 || users.includes(r.userId)) && r.endDate >= from && r.startDate <= to)
       .map(({ hours, ...r }) => ({ ...r, status: "approved", duration: { units: "hours", amount: hours } }));
     return { body: { data: { requests: rows }, paging: { total: rows.length } } };
   }

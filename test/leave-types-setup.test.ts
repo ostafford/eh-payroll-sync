@@ -57,9 +57,18 @@ describe("npm run deploy:config", () => {
   };
   beforeEach(() => write("clients/self/field-map.json", readFileSync("test/fixtures/demo-field-map.json", "utf8")));
 
-  it("doesn't look at the mapping while leave is off", () => {
-    write(LEAVE_TYPES_FILE, "{ nope");
-    expect(deployConfig("off")).toMatchObject({ status: 0, built: true });
+  it("doesn't care what the mapping says while leave is off", () => {
+    for (const text of [readFileSync(EXAMPLE, "utf8"), '{"pairs":"half done"}']) {
+      write(LEAVE_TYPES_FILE, text);
+      expect(deployConfig("off")).toMatchObject({ status: 0, built: true });
+    }
+  });
+
+  it("stops before anything changes when the file can't be bundled, even with leave off", () => {
+    write(LEAVE_TYPES_FILE, '{ "pairs": [], }');
+    const run = deployConfig("off");
+    expect(run).toMatchObject({ status: 1, built: false });
+    expect(run.output).toContain("isn't valid JSON");
   });
 
   it("refuses the placeholder with leave on, and builds nothing", () => {

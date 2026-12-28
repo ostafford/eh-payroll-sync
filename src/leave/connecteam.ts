@@ -5,7 +5,7 @@
  *
  * It gives way to onboarding, which shares the account's limits: with 40 calls
  * left in the minute it waits for the next one, and with 25% of the day left it
- * stops until tomorrow. Onboarding itself carries on to 20 and 200.
+ * pauses. Each job finds that out from its first answer. Onboarding itself carries on to 20 and 200.
  */
 import { callApi, failed, sleep, type ApiCall, type Result } from "./http.js";
 import { list, number, object, oneOf, orNull, string, unexpected } from "./read-fields.js";
@@ -87,8 +87,12 @@ export class LeaveConnecteamClient {
     return { outcome: "ok", data: balances };
   }
 
-  /** Approved requests that overlap the dates, which can be at most 364 days apart. */
-  async listApprovedRequests(userIds: readonly number[], dates: { from: string; to: string }): Promise<Result<ApprovedRequest[]>> {
+  /**
+   * Everyone's approved requests that overlap the dates, which can be at most
+   * 364 days apart. Not by user: naming one archived user gets a 400 for all of
+   * them (seen live, 28 December 2026).
+   */
+  async listApprovedRequests(dates: { from: string; to: string }): Promise<Result<ApprovedRequest[]>> {
     const requests = new Map<string, ApprovedRequest>();
     for (let offset = 0; ; offset += PAGE - PAGE_OVERLAP) {
       const query = new URLSearchParams({
@@ -98,7 +102,6 @@ export class LeaveConnecteamClient {
         limit: String(PAGE),
         offset: String(offset),
       });
-      for (const id of userIds) query.append("userIds", String(id));
       const page = await this.#call({
         method: "GET",
         path: `/requests?${query}`,

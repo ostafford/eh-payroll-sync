@@ -94,7 +94,7 @@ export async function refreshGroup(people: readonly LeavePerson[], deps: Refresh
         counts.skipped[figure.skipped] = (counts.skipped[figure.skipped] ?? 0) + 1;
         continue;
       }
-      if (toHundredths(figure.current) === figure.next) {
+      if (!isChange(figure)) {
         counts.unchanged++;
         continue;
       }
@@ -156,7 +156,7 @@ export async function planBalances(people: readonly LeavePerson[], deps: Refresh
   // Last, so an approval made while the rest was being read still counts.
   const requests =
     active().length > 0
-      ? await ct.listApprovedRequests(active().map((plan) => plan.person.ctUserId), { from: today, to: perthDate(now + REQUEST_DAYS * DAY_MS) })
+      ? await ct.listApprovedRequests({ from: today, to: perthDate(now + REQUEST_DAYS * DAY_MS) })
       : ok([]);
   if (requests.outcome !== "ok") return requests;
 
@@ -171,7 +171,7 @@ export async function planBalances(people: readonly LeavePerson[], deps: Refresh
       }
       const balance = balances.data.get(ehEmployeeId)?.find((one) => one.leaveCategoryId === type.leaveCategoryId);
       const { hours, notInEh } = mirroredBalance(type, {
-        accrued: balance?.accrued ?? 0,
+        ehBalance: balance?.ehBalance ?? 0,
         leave: theirLeave,
         payRunLeave: payRunLeave.data.filter((one) => one.employeeId === ehEmployeeId),
         requests: requests.data.filter((one) => one.userId === ctUserId),
@@ -179,7 +179,7 @@ export async function planBalances(people: readonly LeavePerson[], deps: Refresh
       });
       plan.notInEh.push(...notInEh);
       const skipped = skipReason(balance, current, hours);
-      plan.figures.push(skipped ? { type, skipped } : { type, ehBalance: balance!.accrued, current: current!, next: hours! });
+      plan.figures.push(skipped ? { type, skipped } : { type, ehBalance: balance!.ehBalance, current: current!, next: hours! });
     }
     const longAgo = perthDate(now - NEVER_APPLIED_DAYS * DAY_MS);
     plan.neverApplied = theirLeave.filter(
@@ -187,6 +187,11 @@ export async function planBalances(people: readonly LeavePerson[], deps: Refresh
     );
   }
   return ok(plans);
+}
+
+/** Connecteam shows something other than it should. */
+export function isChange(figure: Figure): boolean {
+  return !("skipped" in figure) && toHundredths(figure.current) !== figure.next;
 }
 
 /** Today in Perth, where a last day ends. Perth has no daylight saving. */

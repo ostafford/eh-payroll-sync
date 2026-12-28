@@ -12,7 +12,7 @@ import type { LeaveType } from "./leave-types.js";
 /** One person's figures. Lists may hold other leave types too. */
 export interface LeaveFigures {
   /** EH's balance for this leave type. */
-  accrued: number;
+  ehBalance: number;
   /** Every approved leave record EH has for them. */
   leave: readonly ApprovedLeave[];
   /** Their leave in pay runs that aren't finalised. */
@@ -46,7 +46,7 @@ export function mirroredBalance(type: LeaveType, figures: LeaveFigures): Mirrore
   if (notInEh.some((request) => request.hours === null)) return { hours: null, notInEh };
 
   const requested = sum(notInEh.map((request) => request.hours ?? 0));
-  const hours = Math.max(0, toHundredths(figures.accrued - unapplied - inDraftPayRuns - requested));
+  const hours = Math.max(0, toHundredths(figures.ehBalance - unapplied - inDraftPayRuns - requested));
   return { hours, notInEh };
 }
 

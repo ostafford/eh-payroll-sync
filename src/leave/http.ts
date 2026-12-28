@@ -7,7 +7,7 @@
 export type Failure =
   /** `reason` never holds the other system's own words, which could name a person: it's safe to log. */
   | { outcome: "failed"; status: number | null; reason: string }
-  /** Too much of Connecteam's day is used up. Not a fault: leave stops until tomorrow so onboarding can go on. */
+  /** Too much of Connecteam's day is used up. Not a fault: the job stops there, so onboarding can go on. */
   | { outcome: "paused" };
 
 export type Result<T> = { outcome: "ok"; data: T } | Failure;

@@ -10,20 +10,20 @@ export const DEAD_LETTER_ALERT = [
 
 /** `more` is how many others there are besides the ones named. */
 export function notInEhAlert(named: ReadonlyArray<{ request: ApprovedRequest; person: PersonRef }>, more: number): string {
-  const lines = named.map(({ request, person }) => `• ${shorten(personLabel(person))}: ${dates(request)}`);
-  if (more > 0) lines.push(`• and ${more} more, in Connecteam's time off`);
+  const lines = named.map(({ request, person }) => `• ${shorten(personLabel(person))}: ${dates(request.startDate, request.endDate)}`);
+  if (more > 0) lines.push(`• and ${more} more`);
   return [
     "Time off was approved in Connecteam, but Employment Hero doesn't have it:",
     lines.join("\n"),
-    "It won't be paid as leave. Enter it in Employment Hero, or decline it in Connecteam. Until then it's taken off their Connecteam balance.",
+    "It won't be paid as leave. Enter it in Employment Hero, or decline it in Connecteam. Until then, it may be taken off their Connecteam balance.",
   ].join("\n\n");
 }
 
-function dates({ startDate, endDate }: ApprovedRequest): string {
-  return startDate === endDate ? startDate : `${startDate} to ${endDate}`;
+export function dates(from: string, to: string): string {
+  return from === to ? from : `${from} to ${to}`;
 }
 
-/** Five of these and the rest of the message fit in 500 characters. */
+/** So the message fits in 500 characters with the most people named. */
 function shorten(name: string): string {
   return name.length <= 24 ? name : `${name.slice(0, 23)}…`;
 }

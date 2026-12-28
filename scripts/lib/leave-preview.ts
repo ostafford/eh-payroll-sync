@@ -7,8 +7,8 @@
  */
 import type { LeaveType } from "../../src/leave/leave-types.js";
 import { PEOPLE_PER_JOB, type LeavePerson } from "../../src/leave/people.js";
-import { planBalances, type Figure, type PersonPlan, type RefreshDeps, type SkipReason } from "../../src/leave/refresh.js";
-import { toHundredths } from "../../src/leave/balance.js";
+import { isChange, planBalances, type Figure, type PersonPlan, type RefreshDeps, type SkipReason } from "../../src/leave/refresh.js";
+import { dates } from "../../src/leave/messages.js";
 
 const WHY: Record<SkipReason, string> = {
   no_eh_balance: "left alone: EH has no balance for it",
@@ -54,13 +54,13 @@ export async function leavePreview(deps: LeavePreviewDeps): Promise<{ lines: str
     ),
     ...section(
       "Approved in Connecteam, but not in EH. The hours are taken off above. Enter them in EH, or decline them in Connecteam:",
-      plans.flatMap((plan) => plan.notInEh.map((one) => `${nameOf(plan)}: ${span(one.startDate, one.endDate)}`)),
+      plans.flatMap((plan) => plan.notInEh.map((one) => `${nameOf(plan)}: ${dates(one.startDate, one.endDate)}`)),
     ),
     ...section(
       "Approved in EH, ended over 60 days ago, but never put in a pay run. It lowers the balance until payroll deals with it:",
       plans.flatMap((plan) =>
         plan.neverApplied.map(
-          (one) => `${nameOf(plan)}: ${typeName(types, one.leaveCategoryId)}, ${span(one.fromDate, one.toDate)}, ${hours(one.totalHours - one.hoursApplied)} h`,
+          (one) => `${nameOf(plan)}: ${typeName(types, one.leaveCategoryId)}, ${dates(one.fromDate, one.toDate)}, ${hours(one.totalHours - one.hoursApplied)} h`,
         ),
       ),
     ),
@@ -77,10 +77,6 @@ function describe(figure: Figure, plan: PersonPlan): string[] {
     hours(figure.next),
     plan.status === "left" ? `${note}: they've left` : note,
   ];
-}
-
-function isChange(figure: Figure): boolean {
-  return !("skipped" in figure) && toHundredths(figure.current) !== figure.next;
 }
 
 function noFigures(plan: PersonPlan): string | null {
@@ -101,10 +97,6 @@ function table(rows: string[][]): string[] {
 
 function typeName(types: readonly LeaveType[], leaveCategoryId: number): string {
   return types.find((type) => type.leaveCategoryId === leaveCategoryId)?.name ?? "";
-}
-
-function span(from: string, to: string): string {
-  return from === to ? from : `${from} to ${to}`;
 }
 
 function hours(value: number): string {
