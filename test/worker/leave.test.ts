@@ -229,6 +229,7 @@ describe("leave jobs that used up their retries", () => {
     await worker.queue(batchOf(LEAVE_DLQ, [{ ctUserIds: [1003] }]), settings);
     expect(texts).toHaveLength(1);
     expect(texts[0]).toMatch(/leave balances/i);
+    expect(texts[0]).toMatch(/onboarding uses the same keys/i); // A wrong EH key stops both.
     for (const message of first.messages) expect(message.ack).toHaveBeenCalled();
     expect(await store.readMeta(["leave_dl_total", "dl_total"])).toEqual({ leave_dl_total: 3, dl_total: 0 });
     expect(await rows("SELECT * FROM sync_log")).toEqual([]);

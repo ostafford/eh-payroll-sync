@@ -4,8 +4,8 @@ import type { ApprovedRequest } from "./connecteam.js";
 
 export const DEAD_LETTER_ALERT = [
   "Leave balances aren't updating in Connecteam for some or all employees. Every retry failed.",
-  "Until it's fixed they keep showing the last balance. Onboarding isn't affected.",
-  "Check the Employment Hero API key and that Employment Hero and Connecteam are up. The sync tries again every hour, and this message repeats once a day at most.",
+  "Until it's fixed they keep showing the last balance.",
+  "Check that Employment Hero and Connecteam are up, and that the API keys for both still work. Onboarding uses the same keys, so a wrong one stops it too. The sync tries again every hour, and this message repeats once a day at most.",
 ].join("\n\n");
 
 /** `more` is how many others there are besides the ones named. */
