@@ -217,7 +217,7 @@ if (checkLive) {
       console.log("✓ No settings change on the live Worker.");
     } else {
       console.log("! This deploy changes these settings on the live Worker:");
-      for (const c of diff.varChanges) console.log(`    ${c.name}: "${c.live}" → "${c.next}"`);
+      for (const c of diff.varChanges) console.log(`    ${c.name}: "${c.live}" → ${c.next === "" ? "removed" : `"${c.next}"`}`);
     }
   }
 }

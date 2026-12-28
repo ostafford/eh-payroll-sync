@@ -1120,7 +1120,7 @@ The alerts channel gets two messages about leave:
 | Message | What to do |
 |---|---|
 | Time off was approved in Connecteam, but Employment Hero doesn't have it | Enter it in EH, or decline it in Connecteam. Sent once for each request |
-| Leave balances aren't updating | Check the EH API key, and that both systems are up. Sent once a day at most. It tries again every hour |
+| Leave balances aren't updating | Check that both systems are up, and that both API keys still work. A wrong key stops onboarding too. Sent once a day at most. It tries again every hour |
 
 If you add a leave type to the mapping later, people who had already left and
 been set to 0 aren't looked at again. Set the new type to 0 for them by hand.

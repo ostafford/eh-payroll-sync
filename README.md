@@ -36,7 +36,9 @@ covers the same steps by hand and day-to-day operations.
 4. If Employment Hero rejects something (e.g. an invalid bank BSB), the employee
    gets a Connecteam chat message telling them exactly what to fix.
 
-One-way only: nothing from Employment Hero is written back to Connecteam.
+One-way only: no employee details from Employment Hero are written back to
+Connecteam. The one exception is [leave balances](docs/RUNBOOK.md#leave-balances),
+which is off unless you turn it on.
 
 ## Documentation
 
