@@ -1,0 +1,22 @@
+{
+  "requestId": "00000000-0000-4000-8000-000000000001",
+  "data": {
+    "balances": [
+      {
+        "userId": 1001,
+        "units": "hours",
+        "balance": 38.5,
+        "policyId": "policy-2"
+      },
+      {
+        "userId": 1003,
+        "units": "hours",
+        "balance": 0.0,
+        "policyId": "policy-1"
+      }
+    ]
+  },
+  "paging": {
+    "offset": 2
+  }
+}

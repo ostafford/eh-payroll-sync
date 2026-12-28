@@ -1,0 +1,26 @@
+[
+  {
+    "id": 801,
+    "dateFinalised": "2027-01-13T09:00:00",
+    "payScheduleId": 301,
+    "payPeriodStarting": "2027-01-04T00:00:00",
+    "payPeriodEnding": "2027-01-10T00:00:00",
+    "datePaid": "2027-01-10T00:00:00",
+    "isFinalised": true,
+    "paySlipsPublished": true,
+    "notation": null,
+    "externalId": null
+  },
+  {
+    "id": 802,
+    "dateFinalised": null,
+    "payScheduleId": 301,
+    "payPeriodStarting": "2027-01-18T00:00:00",
+    "payPeriodEnding": "2027-01-24T00:00:00",
+    "datePaid": "2027-01-24T00:00:00",
+    "isFinalised": false,
+    "paySlipsPublished": false,
+    "notation": null,
+    "externalId": null
+  }
+]

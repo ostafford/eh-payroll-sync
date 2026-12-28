@@ -381,7 +381,8 @@ The field map, `clients/self/field-map.json`, is git-ignored for a related
 reason. If git tracked it, a client who committed their tuned map would split
 their history from the repo's, and `git pull --ff-only` in
 `scripts/update.sh` would refuse every update after that. The field check's
-choices, `clients/self/field-picks.json`, are ignored the same way.
+choices, `clients/self/field-picks.json`, are ignored the same way, and so is
+the leave type mapping, `clients/self/leave-types.json` ("Leave balances").
 
 Before a deploy changes anything, `deploy:config --check-live` refuses when:
 
@@ -624,6 +625,9 @@ npx wrangler queues resume-delivery eh-payroll-sync-queue
 
 `ops.queueBacklog` on `/health` should fall back to `0` within a minute or two.
 
+This doesn't stop leave balances, which have their own queue. To stop them too,
+see "Stopping them in a hurry" under [Leave balances](#leave-balances).
+
 > **Resume within 4 days.** A held job still expires at the queue's message
 > retention period, Cloudflare's default of 4 days. A profile edit that expired
 > is caught up by the employee's next edit. A first-time **approval** that
@@ -825,6 +829,8 @@ employees to it.
 rotate the far side. Run `npm run deploy:config` first if `wrangler.deploy.json`
 isn't there. A key kept locally for testing also lives in `.dev.vars`. `CT_WEBHOOK_SECRET`
 must be updated on the Connecteam webhook registration at the same time.
+For `EH_WEBHOOK_SECRET` (leave balances), change it in `.dev.vars`, put it, then
+run `npm run leave:webhook`, which updates EH.
 
 `BASELINE_KEY` has no far side: the sync made it, and it keys the Baselines of
 Linked employees (ADR-0009). Don't rotate it unless it has leaked. Keep it
@@ -969,6 +975,187 @@ took their Baseline, so their edits made while blocked are lost.
 field map again. Pairs keep the Baselines step 5 took, and anyone already
 linked stays linked under their Connecteam User ID.
 
+## Leave balances
+
+Optional, and off unless `LEAVE_SYNC` says otherwise (ADR-0017). Copies each
+linked person's leave balances from EH into Connecteam: soon after leave changes
+in EH (usually within a minute, or up to a few minutes while the hourly run is
+going), and once an hour for everyone. It never changes anything
+in EH, and onboarding carries on the same with it on, off or broken.
+
+The balance Connecteam shows is EH's balance, less leave that's approved but not
+yet in a finalised pay run, and never below 0. EH says 40 h and 7.6 h is approved
+for next month: Connecteam shows 32.4 h.
+
+Leave that payroll types straight into a pay run, with no approved leave record,
+only comes off when that pay run is finalised.
+
+| `LEAVE_SYNC` in `.dev.vars` | What it does |
+|---|---|
+| blank or `off` | Nothing |
+| `preview` | Works everything out every hour, and writes nothing to Connecteam |
+| `on` | Sets the balances |
+
+The deployed sync only changes mode when you deploy.
+
+### Before you start
+
+- Connecteam **Expert** plan or higher on all three hubs.
+- Ask the client: which leave types should show, and are they all in **hours** in
+  EH? Does anyone rely on the balances in Connecteam today? The first `on`
+  overwrites them for the mapped types.
+- **Leave is still requested in EH.** The client tells staff this before go-live.
+  Managers decline requests made in Connecteam, and point the person to EH.
+
+On **every** Connecteam policy to be synced (Time off → Policies):
+
+- it counts hours, has a limit, and gives **0 hours** per cycle, so only the sync
+  changes it
+- "Limit negative balance" is on, at **0 hours**
+- visibility is **Fully visible**
+- "Time off request requires admins approval" is **on**. Off, requests approve
+  themselves, and the balance drops with nothing in EH
+
+### Set up, in preview
+
+1. **Map the leave types.** Run the check. It changes nothing, and lists both
+   systems' leave types with their IDs:
+
+   ```bash
+   npm run leave:check
+   ```
+
+   Fill in `clients/self/leave-types.json`: one pair for each leave type, with the
+   IDs and names from that list. `confirmedPolicyIds` holds every policy of that
+   type, once you've checked its settings above. Run the check again until it
+   passes. Then back the file up with `field-map.json` and `.dev.vars`: git
+   ignores it.
+
+2. **Make the webhook's secret and choose preview.** Run this once. Afterwards,
+   edit the `LEAVE_SYNC` line instead of adding another:
+
+   ```bash
+   printf '\nLEAVE_SYNC=preview\nEH_WEBHOOK_SECRET=%s\n' "$(node -e 'console.log(require("crypto").randomBytes(32).toString("hex"))')" >> .dev.vars
+   ```
+
+3. **Store the secret in Cloudflare.** The deploy refuses without it:
+
+   ```bash
+   npm run deploy:config
+   grep '^EH_WEBHOOK_SECRET=' .dev.vars | cut -d= -f2- | tr -d '\n' | npx wrangler secret put EH_WEBHOOK_SECRET --config wrangler.deploy.json
+   ```
+
+4. **Deploy.** `update.sh` also makes the two leave queues. A plain
+   `npm run deploy` doesn't, and fails if they aren't there:
+
+   ```bash
+   ./scripts/update.sh
+   ```
+
+5. **Register EH's webhook.** It first sends the sync a signed test, so a wrong
+   secret shows now. It's safe to run again:
+
+   ```bash
+   npm run leave:webhook
+   ```
+
+### Check the figures
+
+```bash
+npm run leave:preview
+```
+
+It lists each person's EH balance, what Connecteam shows now, and what it would
+become. It takes a second or so for each person. **It prints names and hours, so
+don't paste it into an issue or a chat.** The client checks the figures against EH.
+It also lists:
+
+- time off approved in Connecteam that EH doesn't have: enter it in EH, or
+  decline it in Connecteam
+- approved EH leave that ended over 60 days ago and never went into a pay run. It
+  lowers the balance until payroll applies it or removes it. Several of these
+  can mean payroll types leave straight into pay runs. Stop and tell the integrator
+
+**The pay run check. Don't turn leave on until it passes.** Around one of the
+client's normal pay runs with leave in it, run the preview just before they
+finalise it, and again just after. For a person whose leave is in that pay run:
+
+- **EH balance** drops by those hours
+- **Would be** stays the same, except for new leave the pay run added
+
+If EH's balance doesn't drop, leave `LEAVE_SYNC=preview` and tell the integrator:
+the sums would be wrong.
+
+> Never finalise a pay run in the test EH business. Its Single Touch Payroll is
+> on, so it could lodge with the ATO.
+
+### Turn it on
+
+Change the line in `.dev.vars` to `LEAVE_SYNC=on`, then run `npm run deploy`.
+Balances are set at the next hourly run. Run `npm run leave:preview` after it:
+no row should say "changes".
+
+### What to watch
+
+`/health` has a `leave` block while it's in preview or on. If the block is missing,
+leave is off, or its tables can't be read. It never makes `ok`
+false, so the health watch doesn't report leave problems.
+
+| Field | Meaning | Watch for |
+|---|---|---|
+| `leave.mode` | `preview` or `on` | not what `.dev.vars` says = it wasn't deployed |
+| `leave.leaveTypes` | whether the mapping can be used | anything other than `ok` |
+| `leave.lastHourlyRunAt` | when everyone was last queued | more than about an hour old |
+| `leave.lastRefreshAt` | the last refresh that worked, for anyone | well behind `lastHourlyRunAt` |
+| `leave.pausedAt` | when it last stopped for the day, to leave Connecteam's daily calls for onboarding | a time from today, day after day |
+| `leave.deadLettered` | leave jobs that failed every retry, since the start | a number that grows |
+| `leave.people` | how each person's last refresh went | `failed`, or `not_in_eh` |
+
+`people` counts: `ok`; `partly_skipped` (a leave type was left alone, and the
+preview says why); `left` (past their last day: set to 0 once, when on); `not_in_eh` (EH has no
+employee with the stored ID); `failed`.
+
+The alerts channel gets two messages about leave:
+
+| Message | What to do |
+|---|---|
+| Time off was approved in Connecteam, but Employment Hero doesn't have it | Enter it in EH, or decline it in Connecteam. Sent once for each request |
+| Leave balances aren't updating | Check that both systems are up, and that both API keys still work. A wrong key stops onboarding too. Sent once a day at most. It tries again every hour |
+
+If you add a leave type to the mapping later, people who had already left and
+been set to 0 aren't looked at again. Set the new type to 0 for them by hand.
+
+### Stopping them in a hurry
+
+```bash
+npx wrangler queues pause-delivery eh-payroll-sync-leave-queue
+```
+
+Balances stay as they are, and go out of date. `npx wrangler queues resume-delivery eh-payroll-sync-leave-queue`
+starts them again. Nothing is lost: the next hourly run covers everyone.
+
+### Turn it off
+
+1. Change the line in `.dev.vars` to `LEAVE_SYNC=off`, then run `npm run deploy`.
+   That stops everything.
+2. **Connecteam keeps showing the last balances, and they go out of date.** Set
+   each policy's visibility to "Policy visible, balances hidden".
+3. If it isn't coming back, take out the EH webhook, then the queues:
+
+   ```bash
+   npm run leave:webhook -- --remove
+   npx wrangler queues consumer remove eh-payroll-sync-leave-queue eh-payroll-sync
+   npx wrangler queues consumer remove eh-payroll-sync-leave-dlq eh-payroll-sync
+   npx wrangler queues delete eh-payroll-sync-leave-queue
+   npx wrangler queues delete eh-payroll-sync-leave-dlq
+   ```
+
+   Cloudflare may say a consumer isn't there. That's fine: go on. To turn leave on
+   again later, `update.sh` makes the queues and `npm run leave:webhook` puts the
+   webhook back.
+
+---
+
 ## Updating the deployment
 
 ```bash
@@ -994,6 +1181,11 @@ this unaided.
 What to do for a given release, beyond the update itself: usually after
 `update.sh`, but a note that says "before" comes first.
 
+- **Leave balances (ADR-0017):** nothing to do. They're off until you set them up
+  ("Leave balances"). The update adds two empty tables, and `npm install` puts a
+  placeholder at `clients/self/leave-types.json`. Leave it there: a deploy fails
+  if that file is missing or isn't valid JSON, even with leave off. It says so before
+  anything on Cloudflare changes.
 - **#225–#229 (Link list Baselines, Link and replace External ID, the
   Can't-link alert, the EH External ID setup check, a saved pair retried by
   the sweep):** re-run the link stage
@@ -1296,6 +1488,12 @@ Employment Hero accounts) is steps 1–7. **Removing for good** adds step 8.
    rather than add a second one, but a new deployment with a different URL
    would leave the old one posting to nothing.
 
+   If leave balances were ever set up, take EH's webhook out too:
+
+   ```bash
+   npm run leave:webhook -- --remove
+   ```
+
 3. **Disconnect the Worker from both queues.** Cloudflare refuses both
    deletes while the Worker is still attached (checked on a throwaway Worker
    and queues, 2026-10-04):
@@ -1309,6 +1507,13 @@ Employment Hero accounts) is steps 1–7. **Removing for good** adds step 8.
    ```bash
    npx wrangler queues consumer remove eh-payroll-sync-queue eh-payroll-sync
    npx wrangler queues consumer remove eh-payroll-sync-dlq eh-payroll-sync
+   ```
+
+   And, if leave balances were ever set up:
+
+   ```bash
+   npx wrangler queues consumer remove eh-payroll-sync-leave-queue eh-payroll-sync
+   npx wrangler queues consumer remove eh-payroll-sync-leave-dlq eh-payroll-sync
    ```
 
    Until step 4, the cron can still add messages to the sync queue with
@@ -1327,6 +1532,13 @@ Employment Hero accounts) is steps 1–7. **Removing for good** adds step 8.
    ```bash
    npx wrangler queues delete eh-payroll-sync-queue
    npx wrangler queues delete eh-payroll-sync-dlq
+   ```
+
+   And the leave queues, if they're there (`npx wrangler queues list`):
+
+   ```bash
+   npx wrangler queues delete eh-payroll-sync-leave-queue
+   npx wrangler queues delete eh-payroll-sync-leave-dlq
    ```
 
 6. **Delete the D1 database.** This is the step that makes it a real reset,
@@ -1378,7 +1590,7 @@ teardown.
 ## What is never stored or logged
 
 No employee value — tax file number, bank BSB / account number / name, super
-member number — is ever written to D1 or to a log:
+member number, leave hours — is ever written to D1 or to a log:
 
 | Sink | Holds |
 |---|---|
@@ -1387,6 +1599,8 @@ member number — is ever written to D1 or to a log:
 | `sync_log` | userId, time, outcome, and a `detail` string of field **NAMES** + status only |
 | `sync_meta` | counters and a "last sweep ok" timestamp |
 | `notice_rollup` | userId, notice kind, time, whether a Bulk summary is still to count them, and which summary picked them |
+| `leave_person` | userId, last leave refresh time and how it went, when their balances were set to 0 after leaving |
+| `leave_alert` | which leave alert was sent (a Connecteam request id, or its kind) and when |
 | `console` logs | routed through `src/redact.ts`, which drops anything under a sensitive key |
 | integrator telemetry | ids, outcomes, counts only (see §9); redacted regardless |
 

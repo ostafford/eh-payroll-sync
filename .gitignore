@@ -45,6 +45,8 @@ clients/*/field-map.draft.json
 clients/self/field-map.json
 # the field check's choices (#112): this deployment's own data, the same way
 clients/self/field-picks.json
+# the Leave type mapping (ADR-0017), likewise
+clients/self/leave-types.json
 
 # the EH before/after diff's snapshot (#157): full employee records, TFN included
 eh-snapshot*.json

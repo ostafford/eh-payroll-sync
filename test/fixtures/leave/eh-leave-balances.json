@@ -1,0 +1,14 @@
+[
+  {
+    "leaveCategoryId": 701,
+    "leaveCategoryName": "Annual Leave",
+    "accruedAmount": 8.0,
+    "unitType": "Hours"
+  },
+  {
+    "leaveCategoryId": 703,
+    "leaveCategoryName": "Unpaid Pandemic Leave",
+    "accruedAmount": 0.0,
+    "unitType": "Weeks"
+  }
+]

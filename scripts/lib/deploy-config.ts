@@ -11,6 +11,7 @@
  *
  * Pure: no file or network access, so it is tested directly.
  */
+import { LEAVE_DLQ_NAME, LEAVE_QUEUE_NAME, leaveMode } from "../../src/leave/settings.js";
 
 /** The output file. Git-ignored; regenerated on every deploy. */
 export const DEPLOY_CONFIG_PATH = "wrangler.deploy.json";
@@ -72,6 +73,7 @@ export function parseDevVars(text: string): Record<string, string> {
 interface WranglerConfig {
   vars?: Record<string, string>;
   d1_databases?: Array<{ binding: string; database_id: string }>;
+  queues?: { producers?: object[]; consumers?: object[] };
   [key: string]: unknown;
 }
 
@@ -108,7 +110,42 @@ export function renderDeployConfig(templateText: string, devVars: Record<string,
   if (missing.length > 0 || !databaseId) return { ok: false, missing };
 
   db!.database_id = databaseId;
+  addLeave(config, vars, devVars.LEAVE_SYNC);
   return { ok: true, config: { ...config, vars }, databaseId, vars };
+}
+
+/**
+ * Adds the leave module's setting and queues (ADR-0017), only when it isn't
+ * off. They aren't in the template: with leave off, the built config must stay
+ * what it was before leave existed, and naming a queue that doesn't exist
+ * fails the deploy.
+ */
+function addLeave(config: WranglerConfig, vars: Record<string, string>, leaveSync: string | undefined): void {
+  const mode = leaveMode(leaveSync);
+  if (mode === "off") return;
+  vars.LEAVE_SYNC = mode;
+  config.queues = {
+    producers: [...(config.queues?.producers ?? []), { binding: "LEAVE_QUEUE", queue: LEAVE_QUEUE_NAME }],
+    consumers: [
+      ...(config.queues?.consumers ?? []),
+      {
+        queue: LEAVE_QUEUE_NAME,
+        max_batch_size: 1,
+        max_batch_timeout: 0,
+        max_retries: 5,
+        // One leave job at a time: it's what keeps two jobs off one person, and EH calls to one pace.
+        max_concurrency: 1,
+        dead_letter_queue: LEAVE_DLQ_NAME,
+      },
+      { queue: LEAVE_DLQ_NAME, max_batch_size: 10, max_batch_timeout: 5, max_retries: 3 },
+    ],
+  };
+}
+
+/** A `LEAVE_SYNC` that isn't blank or one of the modes: most likely a typo, and it means off. */
+export function unrecognisedLeaveSync(value: string | undefined): boolean {
+  const text = value?.trim().toLowerCase() ?? "";
+  return text !== "" && text !== "off" && leaveMode(text) === "off";
 }
 
 /**
@@ -121,8 +158,17 @@ export const REQUIRED_SECRETS = ["CT_API_KEY", "EH_API_KEY", "CT_WEBHOOK_SECRET"
 
 /** The required secrets the live Worker doesn't have, in {@link REQUIRED_SECRETS} order. */
 export function missingSecrets(live: readonly LiveBinding[]): string[] {
+  return missingFrom(live, REQUIRED_SECRETS);
+}
+
+/** The secrets the leave module needs that the live Worker doesn't have: none while leave is off. */
+export function missingLeaveSecrets(live: readonly LiveBinding[], leaveSync: string | undefined): string[] {
+  return leaveMode(leaveSync) === "off" ? [] : missingFrom(live, ["EH_WEBHOOK_SECRET"]);
+}
+
+function missingFrom(live: readonly LiveBinding[], names: readonly string[]): string[] {
   const present = new Set(live.filter((b) => b.type === "secret_text").map((b) => b.name));
-  return REQUIRED_SECRETS.filter((name) => !present.has(name));
+  return names.filter((name) => !present.has(name));
 }
 
 /**
@@ -155,7 +201,7 @@ export interface LiveBinding {
 export interface LiveComparison {
   /** Set when the deploy would point the Worker at a different database. */
   databaseChange: { live: string; next: string } | null;
-  /** Plain-text vars whose value the deploy would change. */
+  /** Plain-text vars whose value the deploy would change or remove. */
   varChanges: Array<{ name: string; live: string; next: string }>;
 }
 
@@ -166,9 +212,10 @@ export function compareWithLive(
 ): LiveComparison {
   const liveDb = live.find((b) => b.type === "d1" && b.name === "DB")?.database_id;
   const liveVars = new Map(live.filter((b) => b.type === "plain_text").map((b) => [b.name, b.text ?? ""]));
-  const varChanges = Object.entries(rendered.vars)
-    .filter(([name, next]) => (liveVars.get(name) ?? "") !== next)
-    .map(([name, next]) => ({ name, live: liveVars.get(name) ?? "", next }));
+  // Both sides' names: a deploy also removes a setting that's only on the live Worker.
+  const varChanges = [...new Set([...Object.keys(rendered.vars), ...liveVars.keys()])]
+    .map((name) => ({ name, live: liveVars.get(name) ?? "", next: rendered.vars[name] ?? "" }))
+    .filter(({ live, next }) => live !== next);
   return {
     databaseChange: liveDb && liveDb !== rendered.databaseId ? { live: liveDb, next: rendered.databaseId } : null,
     varChanges,

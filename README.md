@@ -36,7 +36,9 @@ covers the same steps by hand and day-to-day operations.
 4. If Employment Hero rejects something (e.g. an invalid bank BSB), the employee
    gets a Connecteam chat message telling them exactly what to fix.
 
-One-way only: nothing from Employment Hero is written back to Connecteam.
+One-way only: no employee details from Employment Hero are written back to
+Connecteam. The one exception is [leave balances](docs/RUNBOOK.md#leave-balances),
+which is off unless you turn it on.
 
 ## Documentation
 
@@ -61,6 +63,9 @@ npm run deploy:config && npx wrangler deploy --dry-run --config wrangler.deploy.
 
 - `src/index.ts` — the Worker: `GET /health`, `POST /webhook`, queue consumer,
   1-min cron sweep.
+- `src/leave/` — optional leave balances, EH to Connecteam, off by default (ADR-0017).
+  Its own queues, `POST /webhook/eh-leave`, and `clients/self/leave-types.json`. See
+  "Leave balances" in the runbook.
 - `src/mapping/` — pure Connecteam → Employment Hero field mapping (no network).
 - `src/db/schema.ts` + `migrations/` — D1: identifiers, sync state, audit log. **No PII.**
 - `clients/<slug>/field-map.json` — the per-client mapping artifact. Bundled into

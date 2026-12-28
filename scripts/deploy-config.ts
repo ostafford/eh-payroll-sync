@@ -10,12 +10,14 @@
  *  - `.dev.vars` is missing the database id or a required var;
  *  - `clients/self/field-map.json` is missing, invalid, or still the placeholder
  *    `npm install` copies in (it is git-ignored, so it is never pulled);
+ *  - leave balances aren't off and `clients/self/leave-types.json` is missing,
+ *    invalid, or still the placeholder;
  *  - with --check-live: that database isn't on the Cloudflare account wrangler
  *    is logged in to (wrong account, or a stale id), the live Worker can't be
  *    read, or the deploy would point the live Worker at a different database.
  *    --allow-database-change permits the last one, for a deliberate move;
  *  - with --check-live: the live Worker is missing a secret it needs
- *    (REQUIRED_SECRETS, names only). The built config is kept, so the secret
+ *    (REQUIRED_SECRETS, plus EH_WEBHOOK_SECRET when leave isn't off; names only). The built config is kept, so the secret
  *    can be put with it. --allow-missing-secrets skips this, for the setup
  *    wizard, which puts every secret itself just before it deploys.
  * With --put-baseline-key (update.sh): a live Worker missing only BASELINE_KEY
@@ -32,12 +34,16 @@ import {
   DEPLOY_CONFIG_PATH,
   DATABASE_ID_KEY,
   compareWithLive,
+  missingLeaveSecrets,
   missingSecrets,
   parseDevVars,
   planBaselineKey,
   renderDeployConfig,
+  unrecognisedLeaveSync,
   type LiveBinding,
 } from "./lib/deploy-config.js";
+import { LEAVE_TYPES_FILE, checkLeaveTypesFile } from "../src/leave/leave-types.js";
+import { readIfThere } from "./lib/dev-vars-file.js";
 import { checkDeployableFieldMap } from "./lib/validate-field-map.js";
 
 const checkLive = process.argv.includes("--check-live");
@@ -79,6 +85,15 @@ function json<T>(text: string): T {
   return JSON.parse(text.slice(start)) as T;
 }
 
+function isJson(text: string | undefined): boolean {
+  try {
+    JSON.parse(text ?? "");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const template = readText("wrangler.jsonc", "✗ wrangler.jsonc not found - run this from the eh-payroll-sync repo root.");
 const devVars = parseDevVars(
   readText(".dev.vars", "✗ .dev.vars not found. The setup wizard creates it; or copy .dev.vars.example and fill it in."),
@@ -102,8 +117,20 @@ try {
 const fieldMap = checkDeployableFieldMap(fieldMapText);
 if (!fieldMap.ok) stop(`✗ ${FIELD_MAP_PATH} can't be deployed:`, ...fieldMap.problems.map((p) => `    ${p}`));
 
+// The Worker bundles this file even with leave off, so it has to be there and be JSON, or the deploy fails later,
+// after the migrations. What it says only matters when leave isn't off: until then it's a placeholder.
+const leaveTypesText = readIfThere(LEAVE_TYPES_FILE);
+const { problems: leaveTypesProblems } = checkLeaveTypesFile(leaveTypesText);
+if (leaveTypesProblems.length > 0 && (rendered.vars.LEAVE_SYNC || !isJson(leaveTypesText))) {
+  stop("✗ The Leave type mapping can't be deployed:", ...leaveTypesProblems.map((p) => `    ${p}`));
+}
+
 writeFileSync(DEPLOY_CONFIG_PATH, `${JSON.stringify(rendered.config, null, 2)}\n`);
 console.log(`✓ ${DEPLOY_CONFIG_PATH} written (database ${rendered.databaseId}).`);
+if (rendered.vars.LEAVE_SYNC) console.log(`✓ Leave balances: ${rendered.vars.LEAVE_SYNC}.`);
+if (unrecognisedLeaveSync(devVars.LEAVE_SYNC)) {
+  console.log(`! LEAVE_SYNC="${devVars.LEAVE_SYNC}" in .dev.vars isn't off, preview or on, so leave balances are off.`);
+}
 
 if (checkLive) {
   // 1. The database must exist on this account - catches the wrong account and a stale id.
@@ -173,6 +200,7 @@ if (checkLive) {
         missing = missing.filter((k) => k !== "BASELINE_KEY");
       }
     }
+    missing.push(...(allowMissingSecrets ? [] : missingLeaveSecrets(bindings, devVars.LEAVE_SYNC)));
     if (missing.length > 0) {
       // Kept, unlike stop(): the config is right, and putting the secret needs it.
       for (const l of [
@@ -189,17 +217,24 @@ if (checkLive) {
       console.log("✓ No settings change on the live Worker.");
     } else {
       console.log("! This deploy changes these settings on the live Worker:");
-      for (const c of diff.varChanges) console.log(`    ${c.name}: "${c.live}" → "${c.next}"`);
+      for (const c of diff.varChanges) console.log(`    ${c.name}: "${c.live}" → ${c.next === "" ? "removed" : `"${c.next}"`}`);
     }
   }
 }
 
 /**
- * How to put one missing secret. BASELINE_KEY is the sync's own random key:
- * reuse the one in .dev.vars if it's there, otherwise make one and keep it there.
+ * How to put one missing secret. BASELINE_KEY and EH_WEBHOOK_SECRET are the
+ * sync's own random values: reuse the one in .dev.vars if it's there, otherwise
+ * make one and keep it there.
  */
 function putSecretHint(name: string, inDevVars: boolean): string {
   const put = `npx wrangler secret put ${name} --config ${DEPLOY_CONFIG_PATH}`;
+  if (name === "EH_WEBHOOK_SECRET") {
+    const save = inDevVars
+      ? ""
+      : `echo "EH_WEBHOOK_SECRET=$(node -e 'console.log(require("crypto").randomBytes(32).toString("hex"))')" >> .dev.vars && `;
+    return `${save}grep '^EH_WEBHOOK_SECRET=' .dev.vars | tail -n1 | cut -d= -f2- | tr -d '\\n' | ${put}`;
+  }
   if (name !== "BASELINE_KEY") return `printf %s "<value>" | ${put}`;
   if (inDevVars) return `grep '^BASELINE_KEY=' .dev.vars | tail -n1 | cut -d= -f2- | tr -d '\\n' | ${put}`;
   return (
