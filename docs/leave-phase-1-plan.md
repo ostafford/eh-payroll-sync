@@ -1,6 +1,6 @@
 # Plan: leave balances, phase 1
 
-Status: **approved 28 December 2026. Steps 0 to 9 are built. Next is the rehearsal, which must pass before anything merges.**
+Status: **approved 28 December 2026. Steps 0 to 9 are built, and the rehearsal passed on 28 December 2026. Next is the pull request, then the client.**
 
 Copy each linked person's leave balances from EH Payroll into Connecteam, soon after leave is approved in EH and at least once an hour. Off by default. Leave requests are phase 2 and aren't in this plan.
 
@@ -211,9 +211,25 @@ Then `code-review`, fixes, and a pull request when you ask for one. Nothing merg
 | 7 | Cancel that leave in EH | It goes back up, within the hour at the latest |
 | 8 | Put leave in a **draft** pay run, then delete the draft | The balance doesn't jump either time |
 | 9 | Give a test person a past end date | Set to 0 once, then left alone |
-| 9a | Archive a test person in Connecteam who is still active in EH, on a policy with a limit | The others in their group still refresh. Whether Connecteam lets an archived person's balance be set isn't known yet: see what `leave.people` says |
+| 9a | Archive a test person in Connecteam who is still active in EH, on a policy with a limit | The others in their group still refresh, and the archived person's balance changes too |
 | 10 | Put a wrong EH key on the rehearsal Worker | One grouped leave alert. Onboarding alerts too, because it uses the same key. Put the key back afterwards |
 | 11 | Set **off** and deploy | Balances stop changing. Onboarding carries on |
+
+**Results, 28 December 2026 (UTC).** Every step passed, on the test Worker with demo accounts:
+
+| Step | What happened |
+|---|---|
+| 1, 2 | Onboarding worked as before. A bad BSB got one message, and the fix and a phone number change reached EH |
+| 3 | The check refused a policy in days and passed one in hours |
+| 4, 5 | Preview showed one change (0 to 40) and changed nothing. On set it to 40 |
+| 6, 7 | Leave entered on EH's screens, then declined there. EH's webhook moved the balance to 32.4 and back to 40 |
+| 8 | 32.4 before, during and after the draft. EH's own balance stayed at 40 throughout |
+| 9 | Terminated in EH: 40 to 0, then a balance set by hand was left alone. Reactivated: back to 40. EH wants a termination reason with an end date |
+| 9a | An archived person's balance can be set. All 11 people refreshed in one group with them in it |
+| 10 | Four jobs used up their retries in about 16 minutes and raised one alert. Refreshes worked again once the key was back. Onboarding's own alert wasn't seen, because nothing was being onboarded |
+| 11 | A leave change in EH no longer reached Connecteam. A phone number change still reached EH |
+
+It also found three bugs, now fixed: the tests failed wherever `.dev.vars` had leave on, which would have blocked `update.sh`; the leave alert said onboarding wasn't affected, which is wrong for a bad key; and the deploy check didn't mention a setting being removed.
 
 Never finalise a pay run in the test EH business: its Single Touch Payroll is on, so it could lodge with the ATO.
 
@@ -235,8 +251,7 @@ Never finalise a pay run in the test EH business: its Single Touch Payroll is on
 
 | Fact | Settled by |
 |---|---|
-| Whether EH retries a failed webhook delivery | Rehearsal. The hourly refresh covers it |
-| Whether an archived person's balance can be set | Rehearsal step 9a. Reading archived people's balances works. Asking for their requests by ID gives a 400 for everyone asked for, so the sync reads requests without IDs (seen live, 28 December 2026) |
+| Whether EH retries a failed webhook delivery | Not tested in the rehearsal. The hourly refresh covers it |
 | What a `PayRunFinalised` delivery looks like | The name is accepted. The hourly refresh covers pay runs |
 | Whether `asAtDate` with a future date adds expected accruals | Not needed: we leave the date out. Approved future leave wasn't deducted with or without it (tested 22 December 2026) |
 | EH's balance drops when a pay run is finalised | The pay run check at the client, in preview, before switching on. If it doesn't, balances read too high after a pay run |
