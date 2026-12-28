@@ -1,0 +1,20 @@
+{
+  "pairs": [
+    {
+      "connecteam": {
+        "policyTypeId": "type-annual",
+        "name": "Annual Leave",
+        "confirmedPolicyIds": ["policy-full-time", "policy-part-time"]
+      },
+      "eh": { "leaveCategoryId": 701, "name": "Annual Leave" }
+    },
+    {
+      "connecteam": {
+        "policyTypeId": "type-personal",
+        "name": "Sick Leave",
+        "confirmedPolicyIds": ["policy-personal"]
+      },
+      "eh": { "leaveCategoryId": 704, "name": "Personal Leave" }
+    }
+  ]
+}

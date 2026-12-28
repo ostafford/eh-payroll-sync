@@ -1,0 +1,12 @@
+{
+  "pairs": [
+    {
+      "connecteam": {
+        "policyTypeId": "example-annual-leave",
+        "name": "Annual Leave",
+        "confirmedPolicyIds": ["example-policy-full-time"]
+      },
+      "eh": { "leaveCategoryId": 0, "name": "Annual Leave" }
+    }
+  ]
+}

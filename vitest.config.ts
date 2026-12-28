@@ -21,6 +21,12 @@ const fieldMapFixture = {
   replacement: path.join(import.meta.dirname, "test/fixtures/demo-field-map.json"),
 };
 
+/** The same for the leave module's mapping (ADR-0017). */
+const leaveTypesFixture = {
+  find: /^.*\/clients\/self\/leave-types\.json$/,
+  replacement: path.join(import.meta.dirname, "test/fixtures/leave-types.json"),
+};
+
 export default defineConfig(async () => {
   const migrations = await readD1Migrations(path.join(import.meta.dirname, "migrations"));
 
@@ -28,7 +34,7 @@ export default defineConfig(async () => {
     test: {
       projects: [
         {
-          resolve: { alias: [fieldMapFixture] },
+          resolve: { alias: [fieldMapFixture, leaveTypesFixture] },
           test: {
             name: "node",
             include: ["test/**/*.test.ts"],
@@ -38,7 +44,7 @@ export default defineConfig(async () => {
           },
         },
         {
-          resolve: { alias: [fieldMapFixture] },
+          resolve: { alias: [fieldMapFixture, leaveTypesFixture] },
           test: {
             name: "integration",
             include: ["test/**/*.integration.test.ts"],
@@ -51,7 +57,7 @@ export default defineConfig(async () => {
           },
         },
         {
-          resolve: { alias: [fieldMapFixture] },
+          resolve: { alias: [fieldMapFixture, leaveTypesFixture] },
           plugins: [
             cloudflareTest({
               wrangler: { configPath: "./wrangler.jsonc" },

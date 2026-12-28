@@ -10,6 +10,8 @@
  *  - `.dev.vars` is missing the database id or a required var;
  *  - `clients/self/field-map.json` is missing, invalid, or still the placeholder
  *    `npm install` copies in (it is git-ignored, so it is never pulled);
+ *  - leave balances aren't off and `clients/self/leave-types.json` is missing,
+ *    invalid, or still the placeholder;
  *  - with --check-live: that database isn't on the Cloudflare account wrangler
  *    is logged in to (wrong account, or a stale id), the live Worker can't be
  *    read, or the deploy would point the live Worker at a different database.
@@ -40,6 +42,7 @@ import {
   unrecognisedLeaveSync,
   type LiveBinding,
 } from "./lib/deploy-config.js";
+import { LEAVE_TYPES_FILE, checkLeaveTypesFile } from "../src/leave/leave-types.js";
 import { checkDeployableFieldMap } from "./lib/validate-field-map.js";
 
 const checkLive = process.argv.includes("--check-live");
@@ -103,6 +106,18 @@ try {
 }
 const fieldMap = checkDeployableFieldMap(fieldMapText);
 if (!fieldMap.ok) stop(`✗ ${FIELD_MAP_PATH} can't be deployed:`, ...fieldMap.problems.map((p) => `    ${p}`));
+
+// Only when leave isn't off: until then the file is a placeholder.
+if (rendered.vars.LEAVE_SYNC) {
+  let leaveTypesText: string | undefined;
+  try {
+    leaveTypesText = readFileSync(LEAVE_TYPES_FILE, "utf8");
+  } catch {
+    leaveTypesText = undefined;
+  }
+  const { problems } = checkLeaveTypesFile(leaveTypesText);
+  if (problems.length > 0) stop("✗ LEAVE_SYNC isn't off, but the Leave type mapping can't be used:", ...problems.map((p) => `    ${p}`));
+}
 
 writeFileSync(DEPLOY_CONFIG_PATH, `${JSON.stringify(rendered.config, null, 2)}\n`);
 console.log(`✓ ${DEPLOY_CONFIG_PATH} written (database ${rendered.databaseId}).`);
