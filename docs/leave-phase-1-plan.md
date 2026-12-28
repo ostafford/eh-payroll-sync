@@ -1,6 +1,6 @@
 # Plan: leave balances, phase 1
 
-Status: **approved 28 December 2026. Step 0's webhook test passed. Its Connecteam checks are still to do.**
+Status: **approved 28 December 2026. Step 0 is done. Next is build step 1.**
 
 Copy each linked person's leave balances from EH Payroll into Connecteam, soon after leave is approved in EH and at least once an hour. Off by default. Leave requests are phase 2 and aren't in this plan.
 
@@ -133,6 +133,18 @@ Existing files that change, and nothing else in the Worker:
 
 **Size check**, for 250 people and 3 leave types: 10 groups an hour, each making about 4 Connecteam reads, is about 960 a day. Onboarding's sweep uses 1,440. Balances are written only when they change. Expert allows 10,000 a day. EH takes about 2 calls per person, so an hourly run takes about 5 minutes at our pace.
 
+### Requests in Connecteam during phase 1
+
+Checked in the Connecteam policy settings, 28 December 2026: **no setting shows a balance and blocks requests.** "Fully visible" shows balances and allows requests. "Policy visible, balances hidden" allows requests without balances. "Hidden" removes both.
+
+So for each synced policy:
+- Visibility is **Fully visible**. Hidden would hide the balances this feature exists to show.
+- **"Time off request requires admins approval" stays on.** If it's off, requests are approved automatically and the balance drops, with nothing in EH.
+- Managers decline requests made in Connecteam and point the person to EH. The client tells staff this before go-live.
+- The safety net covers a mistaken approval: the sync subtracts the hours and alerts the admin channel.
+
+Whoever sets up the client confirms the first two by hand in Connecteam.
+
 ### The EH webhook
 
 Tested 28 December 2026: `docs/research/2026-12-28-eh-leave-webhook.md`.
@@ -224,6 +236,5 @@ Never finalise a pay run in the test EH business: its Single Touch Payroll is on
 |---|---|
 | Whether EH retries a failed webhook delivery | Rehearsal. The hourly refresh covers it |
 | What a `PayRunFinalised` delivery looks like | The name is accepted. The hourly refresh covers pay runs |
-| Whether Connecteam can show a balance but block requests | Step 0. If it can't, the client tells staff not to request there, and the safety net alerts |
 | Whether `asAtDate` with a future date adds expected accruals | Not needed: we leave the date out. Approved future leave wasn't deducted with or without it (tested 22 December 2026) |
 | EH's balance drops when a pay run is finalised | The pay run check at the client, in preview, before switching on. If it doesn't, balances read too high after a pay run |
