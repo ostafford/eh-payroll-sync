@@ -5,40 +5,7 @@
  * tables stay out of onboarding's schema.ts.
  */
 
-/** Someone whose balances leave can refresh: they have a stored EH employee ID. */
-export interface LeavePerson {
-  ctUserId: number;
-  ehEmployeeId: number;
-  /** Their balances were set to 0 after their last day. */
-  zeroed: boolean;
-}
-
-/** How a person's last refresh went. */
-export type PersonResult =
-  /** Every mapped leave type was read, and written if it had changed. */
-  | "ok"
-  /** At least one mapped leave type was left alone: see the log for why. */
-  | "partly_skipped"
-  /** Past their last day. */
-  | "left"
-  /** EH has no employee with the stored ID. */
-  | "not_in_eh"
-  /** A read or write failed. */
-  | "failed";
-
-export interface PersonRecord {
-  ctUserId: number;
-  result: PersonResult;
-  /** Set to say they have, or haven't, been set to 0 after leaving. Left out: as it was. */
-  zeroed?: boolean;
-}
-
-const PEOPLE = `SELECT m.ct_user_id AS ctUserId, m.eh_employee_id AS ehEmployeeId, p.zeroed_at AS zeroedAt
-  FROM employee_map m LEFT JOIN leave_person p ON p.ct_user_id = m.ct_user_id
-  WHERE m.eh_employee_id IS NOT NULL`;
-
-/** Everyone linked, as SQL. The preview script runs the same query from outside the Worker. */
-export const LEAVE_PEOPLE_SQL = `${PEOPLE} ORDER BY m.ct_user_id`;
+import { LEAVE_PEOPLE_SQL, PEOPLE_SQL, toPeople, type LeavePerson, type PersonRecord } from "./people.js";
 
 export class LeaveStore {
   readonly #db: D1Database;
@@ -53,7 +20,7 @@ export class LeaveStore {
 
   /** The people named who are still linked. Lists go in as JSON: D1 takes at most 100 parameters. */
   async getPeople(ctUserIds: readonly number[]): Promise<LeavePerson[]> {
-    const sql = `${PEOPLE} AND m.ct_user_id IN (SELECT value FROM json_each(?)) ORDER BY m.ct_user_id`;
+    const sql = `${PEOPLE_SQL} AND m.ct_user_id IN (SELECT value FROM json_each(?)) ORDER BY m.ct_user_id`;
     return toPeople((await this.#db.prepare(sql).bind(JSON.stringify(ctUserIds)).all()).results);
   }
 
@@ -97,11 +64,4 @@ export class LeaveStore {
   async releaseAlert(key: string): Promise<void> {
     await this.#db.prepare("DELETE FROM leave_alert WHERE alert_key = ?").bind(key).run();
   }
-}
-
-/** Rows of {@link LEAVE_PEOPLE_SQL}. A stored ID that isn't a whole number can't be an EH employee's, so it's left out. */
-export function toPeople(rows: readonly unknown[]): LeavePerson[] {
-  return (rows as Array<{ ctUserId: number; ehEmployeeId: string; zeroedAt: number | null }>)
-    .map((r) => ({ ctUserId: r.ctUserId, ehEmployeeId: Number(r.ehEmployeeId), zeroed: r.zeroedAt !== null }))
-    .filter((p) => Number.isSafeInteger(p.ehEmployeeId) && p.ehEmployeeId > 0);
 }

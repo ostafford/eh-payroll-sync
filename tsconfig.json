@@ -15,6 +15,6 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src/mapping", "src/http", "src/eh", "src/connecteam", "src/sync", "src/cron", "src/webhook", "src/leave/settings.ts", "src/leave/leave-types.ts", "src/leave/config.ts", "src/leave/balance.ts", "src/health.ts", "src/redact.ts", "src/log.ts", "src/integrator.ts", "scripts", "test", "vitest.config.ts", "drizzle.config.ts"],
+  "include": ["src/mapping", "src/http", "src/eh", "src/connecteam", "src/sync", "src/cron", "src/webhook", "src/leave/refresh.ts", "src/leave/config.ts", "src/health.ts", "src/redact.ts", "src/log.ts", "src/integrator.ts", "scripts", "test", "vitest.config.ts", "drizzle.config.ts"],
   "exclude": ["test/worker"]
 }

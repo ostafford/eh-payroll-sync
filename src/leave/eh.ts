@@ -52,6 +52,8 @@ export interface LeaveEhConfig {
   businessId: string;
   /** No call starts after this (epoch ms). */
   giveUpAt?: number;
+  /** Time between calls. Only tests change it. */
+  paceMs?: number;
   fetchImpl?: typeof fetch;
 }
 
@@ -64,11 +66,14 @@ const UNITS = ["Hours", "Days", "Weeks"] as const;
 
 export class LeaveEhClient {
   readonly #config: LeaveEhConfig;
-  /** The first call waits too: the job before this one may have only just made its last. */
-  #nextTurn = Date.now() + PACE_MS;
+  readonly #paceMs: number;
+  #nextTurn: number;
 
   constructor(config: LeaveEhConfig) {
     this.#config = config;
+    this.#paceMs = config.paceMs ?? PACE_MS;
+    // The first call waits too: the job before this one may have only just made its last.
+    this.#nextTurn = Date.now() + this.#paceMs;
   }
 
   getBalances(employeeId: number): Promise<Result<LeaveBalance[]>> {
@@ -135,7 +140,7 @@ export class LeaveEhClient {
   async #get<T>(path: string, query: Record<string, string>, read: (body: unknown) => T): Promise<Result<T>> {
     const turn = Math.max(Date.now(), this.#nextTurn);
     if (turn >= (this.#config.giveUpAt ?? Infinity)) return failed(null, "ran out of time");
-    this.#nextTurn = turn + PACE_MS;
+    this.#nextTurn = turn + this.#paceMs;
     await sleep(turn - Date.now());
 
     const params = new URLSearchParams(query).toString();
