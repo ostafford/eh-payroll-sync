@@ -1,6 +1,6 @@
 # Plan: leave balances, phase 1
 
-Status: **approved 28 December 2026. Step 0 is done. Next is build step 1.**
+Status: **approved 28 December 2026. Steps 0 to 9 are built. Next is the rehearsal, which must pass before anything merges.**
 
 Copy each linked person's leave balances from EH Payroll into Connecteam, soon after leave is approved in EH and at least once an hour. Off by default. Leave requests are phase 2 and aren't in this plan.
 
