@@ -1,0 +1,41 @@
+{
+  "payRunId": 802,
+  "leave": {
+    "501": [
+      {
+        "id": 1,
+        "leaveCategoryName": "Annual Leave",
+        "leaveCategoryId": "701",
+        "amount": 2.9231,
+        "notes": null,
+        "accrualType": "LeaveAccrued"
+      },
+      {
+        "id": 2,
+        "leaveCategoryName": "Annual Leave",
+        "leaveCategoryId": "701",
+        "amount": -7.6,
+        "notes": null,
+        "accrualType": "LeaveRequest"
+      }
+    ],
+    "502": [
+      {
+        "id": 3,
+        "leaveCategoryName": "Annual Leave",
+        "leaveCategoryId": "701",
+        "amount": 2.9231,
+        "notes": null,
+        "accrualType": "LeaveAccrued"
+      },
+      {
+        "id": 4,
+        "leaveCategoryName": "Annual Leave",
+        "leaveCategoryId": "701",
+        "amount": -3.8,
+        "notes": null,
+        "accrualType": "LeaveTaken"
+      }
+    ]
+  }
+}

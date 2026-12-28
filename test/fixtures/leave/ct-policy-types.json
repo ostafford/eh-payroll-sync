@@ -1,0 +1,61 @@
+{
+  "requestId": "00000000-0000-4000-8000-000000000001",
+  "data": {
+    "policyTypes": [
+      {
+        "id": "policy-type-1",
+        "name": "Leave type 1",
+        "policies": [
+          {
+            "id": "policy-1",
+            "name": "Policy 1",
+            "unit": "hours",
+            "accrualType": "unlimited"
+          },
+          {
+            "id": "policy-2",
+            "name": "Policy 2",
+            "unit": "hours",
+            "accrualType": "unlimited"
+          }
+        ]
+      },
+      {
+        "id": "policy-type-2",
+        "name": "Leave type 2",
+        "policies": [
+          {
+            "id": "policy-3",
+            "name": "Policy 3",
+            "unit": "hours",
+            "accrualType": "unlimited"
+          }
+        ]
+      },
+      {
+        "id": "policy-type-3",
+        "name": "Leave type 3",
+        "policies": [
+          {
+            "id": "policy-4",
+            "name": "Policy 4",
+            "unit": "days",
+            "accrualType": "unlimited"
+          }
+        ]
+      },
+      {
+        "id": "policy-type-4",
+        "name": "Leave type 4",
+        "policies": [
+          {
+            "id": "policy-5",
+            "name": "Policy 5",
+            "unit": "days",
+            "accrualType": "fixed"
+          }
+        ]
+      }
+    ]
+  }
+}

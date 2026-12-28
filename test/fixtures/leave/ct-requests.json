@@ -1,0 +1,83 @@
+{
+  "requestId": "00000000-0000-4000-8000-000000000001",
+  "data": {
+    "requests": [
+      {
+        "id": "request-1",
+        "timeClockId": 5001,
+        "policyTypeId": "policy-type-2",
+        "userId": 1001,
+        "isAllDay": false,
+        "duration": {
+          "units": "hours",
+          "amount": 1.0
+        },
+        "startDate": "2027-02-01",
+        "endDate": "2027-02-01",
+        "startTime": "09:00:00",
+        "endTime": "10:00:00",
+        "timezone": "Australia/Melbourne",
+        "status": "approved",
+        "employeeNote": "A made-up note",
+        "replyingManagerId": 1001,
+        "createdAt": 1798000000
+      },
+      {
+        "id": "request-2",
+        "timeClockId": 5001,
+        "policyTypeId": "policy-type-2",
+        "userId": 1001,
+        "isAllDay": true,
+        "duration": {
+          "units": "hours",
+          "amount": 16.0
+        },
+        "startDate": "2027-02-02",
+        "endDate": "2027-02-03",
+        "startTime": "00:00:00",
+        "endTime": "23:59:59",
+        "timezone": "Australia/Melbourne",
+        "status": "approved",
+        "employeeNote": "A made-up note",
+        "replyingManagerId": 1001,
+        "createdAt": 1798000060
+      },
+      {
+        "id": "request-3",
+        "timeClockId": 5001,
+        "policyTypeId": "policy-type-1",
+        "userId": 1001,
+        "isAllDay": true,
+        "startDate": "2027-02-03",
+        "endDate": "2027-02-04",
+        "startTime": "00:00:00",
+        "endTime": "23:59:59",
+        "timezone": "Australia/Melbourne",
+        "status": "denied",
+        "employeeNote": "A made-up note",
+        "replyingManagerId": 1001,
+        "createdAt": 1798000120
+      },
+      {
+        "id": "request-4",
+        "timeClockId": 5001,
+        "policyTypeId": "policy-type-deleted",
+        "userId": 1002,
+        "isAllDay": false,
+        "startDate": "2027-02-04",
+        "endDate": "2027-02-04",
+        "startTime": "09:00:00",
+        "endTime": "11:00:00",
+        "timezone": "Australia/Melbourne",
+        "status": "denied",
+        "employeeNote": "A made-up note",
+        "replyingManagerId": 1001,
+        "createdAt": 1798000180
+      }
+    ]
+  },
+  "paging": {
+    "offset": 4,
+    "total": 4
+  }
+}

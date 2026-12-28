@@ -1,0 +1,29 @@
+[
+  {
+    "id": 701,
+    "name": "Annual Leave",
+    "externalId": null,
+    "leaveUnitType": "Hours",
+    "isBalanceUntracked": false,
+    "leaveCategoryType": "Standard",
+    "automaticallyAccrues": true
+  },
+  {
+    "id": 702,
+    "name": "Compassionate Leave",
+    "externalId": null,
+    "leaveUnitType": "Days",
+    "isBalanceUntracked": true,
+    "leaveCategoryType": "Standard",
+    "automaticallyAccrues": false
+  },
+  {
+    "id": 703,
+    "name": "Unpaid Pandemic Leave",
+    "externalId": null,
+    "leaveUnitType": "Weeks",
+    "isBalanceUntracked": false,
+    "leaveCategoryType": "Standard",
+    "automaticallyAccrues": false
+  }
+]

@@ -1,0 +1,30 @@
+[
+  {
+    "totalHours": 15.2,
+    "hoursApplied": 0.0,
+    "id": 9001,
+    "employeeId": 503,
+    "leaveCategoryId": 701,
+    "employee": "Kim Placeholder",
+    "leaveCategory": "Annual Leave",
+    "fromDate": "2027-01-18T00:00:00",
+    "toDate": "2027-01-19T00:00:00",
+    "notes": "CT:request-1#1",
+    "status": "Cancelled",
+    "attachmentId": null
+  },
+  {
+    "totalHours": 7.6,
+    "hoursApplied": 0.0,
+    "id": 9002,
+    "employeeId": 503,
+    "leaveCategoryId": 701,
+    "employee": "Kim Placeholder",
+    "leaveCategory": "Annual Leave",
+    "fromDate": "2027-02-01T00:00:00",
+    "toDate": "2027-02-01T00:00:00",
+    "notes": "CT:request-2#1",
+    "status": "Cancelled",
+    "attachmentId": null
+  }
+]
