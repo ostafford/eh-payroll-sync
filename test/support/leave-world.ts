@@ -15,6 +15,8 @@ export interface World {
   requests: Array<{ id: string; userId: number; policyTypeId: string; startDate: string; endDate: string; hours: number }>;
   /** Archived Connecteam users. Asking for their requests by ID fails for everyone asked for (seen live, 28 December 2026). */
   archived: number[];
+  /** People whose Connecteam policy is in days, by policy type. */
+  inDays: Record<string, number[]>;
   /** Answers a call instead of the world, when it returns something. */
   intercept: (call: Call) => Answer | undefined;
 }
@@ -28,6 +30,7 @@ export function world(over: Partial<World> = {}): World {
     shown: { "type-annual": { 1001: 0 }, "type-personal": { 1001: 0 } },
     requests: [],
     archived: [],
+    inDays: {},
     intercept: () => undefined,
     ...over,
   };
@@ -81,7 +84,7 @@ function connecteam(w: World, { url, method, body }: Call): Answer {
   }
   if (type) {
     const shown = Object.entries(w.shown[type] ?? {}).filter(([id]) => users.includes(Number(id)));
-    return { body: { data: { balances: shown.map(([id, balance]) => ({ userId: Number(id), units: "hours", balance })) } } };
+    return { body: { data: { balances: shown.map(([id, balance]) => ({ userId: Number(id), units: w.inDays[type]?.includes(Number(id)) ? "days" : "hours", balance })) } } };
   }
   if (url.pathname.endsWith("/requests")) {
     const from = url.searchParams.get("startDate")!;

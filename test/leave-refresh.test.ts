@@ -123,6 +123,14 @@ describe("a leave type that can't be worked out is left alone, never set to 0", 
     expect(done).toMatchObject({ status: "done", records: [{ result: "partly_skipped" }], counts: { skipped: { [reason]: 1 } } });
   });
 
+  it("a Connecteam policy in days, without stopping anyone else", async () => {
+    const w = both({ inDays: { "type-annual": [1001] } });
+    const done = await refresh(w, [JANE, SAM]);
+    expect(w.shown).toEqual({ "type-annual": { 1001: 0, 1002: 10 }, "type-personal": { 1001: 20, 1002: 5 } });
+    expect(done.records.map((r) => r.result)).toEqual(["partly_skipped", "ok"]);
+    expect(done.counts.skipped).toEqual({ connecteam_balance_not_in_hours: 1 });
+  });
+
   it("someone EH doesn't have", async () => {
     const done = await refresh(both({ employees: { 502: null } }), [JANE, SAM]);
     expect(done.records).toEqual([{ ctUserId: 1001, result: "not_in_eh" }, { ctUserId: 1002, result: "ok" }]);
@@ -147,6 +155,13 @@ describe("leavers (last day by Perth's date)", () => {
     const later = await refresh(w, [{ ...JANE, zeroed: true }]);
     expect(later.writes).toEqual([]);
     expect(later.records).toEqual([{ ctUserId: 1001, result: "left" }]);
+  });
+
+  it("aren't marked done while a policy is in days, so they're set to 0 once it's fixed", async () => {
+    const w = world({ employees: { 501: "2027-01-09" }, shown: { "type-annual": { 1001: 5 }, "type-personal": { 1001: 5 } }, inDays: { "type-annual": [1001] } });
+    const done = await refresh(w);
+    expect(w.shown).toEqual({ "type-annual": { 1001: 5 }, "type-personal": { 1001: 0 } });
+    expect(done.records).toEqual([{ ctUserId: 1001, result: "left" }]);
   });
 
   it("aren't marked done when setting one balance to 0 failed", async () => {

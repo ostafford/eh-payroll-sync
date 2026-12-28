@@ -99,12 +99,12 @@ async function runJob(job: LeaveJob, env: LeaveEnv, mode: Exclude<LeaveMode, "of
     notInEh: notInEh.length,
   });
   // Only once leave is on: the message says the hours were taken off, and in preview they weren't.
-  if (mode === "on") await alertNotInEh(notInEh, env, store, now);
+  if (mode === "on") await alertNotInEh(notInEh, env, store, now, deps.ct);
   return status;
 }
 
 /** Tells the admin channel about time off approved in Connecteam that EH doesn't have, once for each request. */
-async function alertNotInEh(requests: readonly ApprovedRequest[], env: LeaveEnv, store: LeaveStore, now: number): Promise<void> {
+async function alertNotInEh(requests: readonly ApprovedRequest[], env: LeaveEnv, store: LeaveStore, now: number, limits: LeaveConnecteamClient): Promise<void> {
   const claimed: string[] = [];
   await sendOrRelease(env, store, claimed, async (ct) => {
     const fresh: ApprovedRequest[] = [];
@@ -115,6 +115,8 @@ async function alertNotInEh(requests: readonly ApprovedRequest[], env: LeaveEnv,
       fresh.push(request);
     }
     if (fresh.length === 0) return null;
+    // Onboarding's client doesn't give way. The alert can wait for a later run.
+    if ((await limits.giveWay()).outcome !== "ok") throw new Error("too few Connecteam calls left");
     const named = [];
     for (const request of fresh.slice(0, NAMED)) {
       const user = await ct.getUser(request.userId);

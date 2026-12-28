@@ -1,6 +1,7 @@
 /**
  * The leave module's switch and names (ADR-0017). Shared with the deploy
- * scripts, so the queues a deploy creates are the ones the Worker answers to.
+ * config, so the queues it names are the ones the Worker answers to. `update.sh`
+ * has its own copy of the queue names, and a test compares them.
  */
 
 /** `preview` works everything out and writes nothing to Connecteam. */

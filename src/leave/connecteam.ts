@@ -8,11 +8,12 @@
  * pauses. Each job finds that out from its first answer. Onboarding itself carries on to 20 and 200.
  */
 import { callApi, failed, sleep, type ApiCall, type Result } from "./http.js";
-import { list, number, object, oneOf, orNull, string, unexpected } from "./read-fields.js";
+import { list, number, object, oneOf, orNull, string } from "./read-fields.js";
 
 export interface CtBalance {
   userId: number;
-  hours: number;
+  /** Null when their policy is in days. */
+  hours: number | null;
 }
 
 /** A time-off request a manager approved in Connecteam. Dates are `YYYY-MM-DD`, both inclusive. */
@@ -130,14 +131,20 @@ export class LeaveConnecteamClient {
     });
   }
 
-  async #call<T>(call: Pick<ApiCall<T>, "method" | "body" | "read"> & { path: string }): Promise<Result<T>> {
+  /** Waits, pauses or gives up to leave calls for onboarding. Also for leave's calls that go through onboarding's client. */
+  async giveWay(): Promise<Result<null>> {
     const now = Date.now();
     const limits = this.#limits;
     if (limits && limits.dayLeft <= limits.dayLimit * DAY_RESERVE && now < limits.dayResetsAt) return { outcome: "paused" };
     const wait = limits && limits.minuteLeft <= MINUTE_RESERVE ? Math.max(0, limits.minuteResetsAt - now) : 0;
     if (now + wait >= (this.#config.giveUpAt ?? Infinity)) return failed(null, "ran out of time");
     if (wait > 0) await sleep(wait);
+    return { outcome: "ok", data: null };
+  }
 
+  async #call<T>(call: Pick<ApiCall<T>, "method" | "body" | "read"> & { path: string }): Promise<Result<T>> {
+    const room = await this.giveWay();
+    if (room.outcome !== "ok") return room;
     const { path, ...rest } = call;
     return callApi({
       ...rest,
@@ -192,8 +199,7 @@ function readPolicyType(value: unknown): PolicyType {
 
 function readBalance(value: unknown): CtBalance {
   const from = object(value, "balance");
-  if (string(from, "units") !== "hours") throw unexpected("units");
-  return { userId: number(from, "userId"), hours: number(from, "balance") };
+  return { userId: number(from, "userId"), hours: string(from, "units") === "hours" ? number(from, "balance") : null };
 }
 
 function readRequest(value: unknown): ApprovedRequest {

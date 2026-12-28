@@ -14,6 +14,7 @@ import {
   unrecognisedLeaveSync,
   type LiveBinding,
 } from "../scripts/lib/deploy-config.js";
+import { LEAVE_DLQ_NAME, LEAVE_QUEUE_NAME } from "../src/leave/settings.js";
 
 const template = readFileSync("wrangler.jsonc", "utf8");
 const devVars = {
@@ -120,12 +121,13 @@ describe("the leave settings are wired into every deploy", () => {
   });
 
   it("update.sh creates the leave queues before it deploys, and only when the built config uses them", () => {
-    const guard = update.indexOf('if grep -q eh-payroll-sync-leave-queue wrangler.deploy.json');
+    const guard = update.indexOf('if grep -q ' + LEAVE_QUEUE_NAME + ' wrangler.deploy.json');
     const create = update.indexOf("queues create");
     expect(guard).toBeGreaterThan(update.indexOf("deploy:config -- --check-live"));
     expect(create).toBeGreaterThan(guard);
     expect(update.indexOf("fi\n", create)).toBeLessThan(update.indexOf("wrangler deploy --config"));
-    for (const queue of ["eh-payroll-sync-leave-queue", "eh-payroll-sync-leave-dlq"]) expect(update).toContain(queue);
+    // update.sh has its own copy of the names: this is what stops the two drifting apart.
+    expect(update).toContain(`for queue in ${LEAVE_QUEUE_NAME} ${LEAVE_DLQ_NAME}; do`);
   });
 
   it(".dev.vars.example shows both settings, left out by default", () => {

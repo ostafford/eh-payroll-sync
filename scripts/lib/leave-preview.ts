@@ -14,6 +14,7 @@ const WHY: Record<SkipReason, string> = {
   no_eh_balance: "left alone: EH has no balance for it",
   eh_balance_not_in_hours: "left alone: EH keeps it in days or weeks, not hours",
   not_on_policy: "left alone: the person isn't on this Connecteam policy",
+  connecteam_balance_not_in_hours: "left alone: this person's Connecteam policy is in days, not hours",
   request_without_hours: "left alone: Connecteam doesn't say how long an approved request is",
 };
 const HEADER = ["Name", "Leave type", "EH balance", "Connecteam now", "Would be", ""];

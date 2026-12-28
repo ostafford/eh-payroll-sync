@@ -5,7 +5,7 @@ import type { ApprovedRequest } from "./connecteam.js";
 export const DEAD_LETTER_ALERT = [
   "Leave balances aren't updating in Connecteam for some or all employees. Every retry failed.",
   "Until it's fixed they keep showing the last balance.",
-  "Check that Employment Hero and Connecteam are up, and that the API keys for both still work. Onboarding uses the same keys, so a wrong one stops it too. The sync tries again every hour, and this message repeats once a day at most.",
+  "Check that Employment Hero and Connecteam are up, and that the API keys for both still work. Onboarding uses the same keys, so a wrong one stops it too. It tries again every hour, and this message repeats once a day at most.",
 ].join("\n\n");
 
 /** `more` is how many others there are besides the ones named. */
@@ -15,7 +15,7 @@ export function notInEhAlert(named: ReadonlyArray<{ request: ApprovedRequest; pe
   return [
     "Time off was approved in Connecteam, but Employment Hero doesn't have it:",
     lines.join("\n"),
-    "It won't be paid as leave. Enter it in Employment Hero, or decline it in Connecteam. Until then, it may be taken off their Connecteam balance.",
+    "It won't be paid as leave. Enter it in Employment Hero, or decline it in Connecteam. Until then, it may be taken off the balance they see in Connecteam.",
   ].join("\n\n");
 }
 

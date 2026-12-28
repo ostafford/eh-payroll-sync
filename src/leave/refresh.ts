@@ -30,6 +30,7 @@ export type SkipReason =
   | "eh_balance_not_in_hours"
   /** They aren't on the Connecteam policy type, so there's nothing to set. */
   | "not_on_policy"
+  | "connecteam_balance_not_in_hours"
   /** A request counts, but Connecteam doesn't say how many hours it is. */
   | "request_without_hours";
 
@@ -112,7 +113,9 @@ export async function refreshGroup(people: readonly LeavePerson[], deps: Refresh
       outcome.records.push({ ctUserId, result: "failed" });
     } else if (status === "left") {
       // Preview set nothing to 0, so it mustn't say it did.
-      outcome.records.push({ ctUserId, result: "left", ...(mode === "on" && !person.zeroed ? { zeroed: true } : {}) });
+      // Nor while a policy is in days: that balance still has to go to 0 once it's fixed.
+      const done = !figures.some((figure) => "skipped" in figure && figure.skipped === "connecteam_balance_not_in_hours");
+      outcome.records.push({ ctUserId, result: "left", ...(mode === "on" && !person.zeroed && done ? { zeroed: true } : {}) });
     } else if (status === "not_in_eh") {
       outcome.records.push({ ctUserId, result: "not_in_eh" });
     } else {
@@ -138,6 +141,7 @@ export async function planBalances(people: readonly LeavePerson[], deps: Refresh
 
   // The order matters. Leave moves from a record, to a draft pay run, to off the balance. Reading in that
   // order means leave that moves while we read is taken off twice until the next refresh, never not at all.
+  // The exception is a draft deleted in between: its leave can be missed until the next refresh.
   const leave = await readEach(active(), (id) => eh.listApprovedLeave(id));
   if (leave.outcome !== "ok") return leave;
   const payRunLeave = active().length > 0 ? await eh.listUnfinalisedPayRunLeave() : ok([]);
@@ -147,7 +151,7 @@ export async function planBalances(people: readonly LeavePerson[], deps: Refresh
 
   const toSet = plans.filter((plan) => plan.status === "active" || (plan.status === "left" && !plan.person.zeroed));
   if (toSet.length === 0) return ok(plans);
-  const shown = new Map<string, Map<number, number>>();
+  const shown = new Map<string, Map<number, number | null>>();
   for (const { policyTypeId } of types) {
     const found = await ct.listBalances(policyTypeId, toSet.map((plan) => plan.person.ctUserId));
     if (found.outcome !== "ok") return found;
@@ -166,7 +170,8 @@ export async function planBalances(people: readonly LeavePerson[], deps: Refresh
     for (const type of types) {
       const current = shown.get(type.policyTypeId)?.get(ctUserId);
       if (plan.status === "left") {
-        plan.figures.push(current === undefined ? { type, skipped: "not_on_policy" } : { type, ehBalance: null, current, next: 0 });
+        const skipped = currentSkip(current);
+        plan.figures.push(skipped ? { type, skipped } : { type, ehBalance: null, current: current!, next: 0 });
         continue;
       }
       const balance = balances.data.get(ehEmployeeId)?.find((one) => one.leaveCategoryId === type.leaveCategoryId);
@@ -211,11 +216,15 @@ async function readEach<T>(plans: readonly PersonPlan[], read: (ehEmployeeId: nu
   return ok(found);
 }
 
-function skipReason(balance: LeaveBalance | undefined, current: number | undefined, hours: number | null): SkipReason | null {
+function skipReason(balance: LeaveBalance | undefined, current: number | null | undefined, hours: number | null): SkipReason | null {
   if (!balance) return "no_eh_balance";
   if (!balance.inHours) return "eh_balance_not_in_hours";
+  return currentSkip(current) ?? (hours === null ? "request_without_hours" : null);
+}
+
+function currentSkip(current: number | null | undefined): SkipReason | null {
   if (current === undefined) return "not_on_policy";
-  return hours === null ? "request_without_hours" : null;
+  return current === null ? "connecteam_balance_not_in_hours" : null;
 }
 
 function ok<T>(data: T): Exclude<Result<T>, Failure> {

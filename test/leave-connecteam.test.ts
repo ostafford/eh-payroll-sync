@@ -38,11 +38,13 @@ describe("LeaveConnecteamClient", () => {
     expect(found.outcome === "ok" && found.data[0]).toEqual({ userId: 1001, hours: 38.5 });
   });
 
-  it("refuses a balance in days, rather than reading it as hours", async () => {
+  it("gives a balance in days no hours, and still reads everyone else's", async () => {
     const body = fixture("ct-balances");
     body.data.balances[0].units = "days";
     const { ct } = client(() => ({ body }));
-    expect(await run(ct.listBalances("t", [1001]))).toMatchObject({ outcome: "failed", status: 200 });
+    const found = await run(ct.listBalances("t", [1001]));
+    expect(found.outcome === "ok" && found.data[0]).toEqual({ userId: 1001, hours: null });
+    expect(found.outcome === "ok" && found.data).toHaveLength(body.data.balances.length);
   });
 
   it("reads the approved requests of the people named, without anyone's notes", async () => {

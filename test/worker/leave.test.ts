@@ -185,7 +185,7 @@ describe("the alert for time off approved in Connecteam", () => {
     const { texts } = api(w);
     await runJob(leaveEnv("on").settings, [1001]);
     expect(texts[0]).toContain("116 more");
-    expect(texts[0]).toMatch(/taken off their Connecteam balance\.$/);
+    expect(texts[0]).toMatch(/taken off the balance they see in Connecteam\.$/);
   });
 
   it.each(["/users/v1/users", "/chat/"])("comes with the next run when the connection is cut on %s", async (path) => {
@@ -208,6 +208,27 @@ describe("the alert for time off approved in Connecteam", () => {
     const { settings } = leaveEnv("on");
     expect((await runJob(settings, [1001])).ack).toHaveBeenCalled();
     chatDown = false;
+    await runJob(settings, [1001]);
+    expect(texts).toHaveLength(1);
+  });
+
+  it("gives way to onboarding: with 25% of Connecteam's day left it waits for a later run", async () => {
+    const w = world({ requests: [upcoming()] });
+    let dayLeft = 2500;
+    const reset = String(Date.now() / 1000 + 3600);
+    // Only the write says so: earlier, the refresh itself would have paused.
+    w.intercept = (c) =>
+      c.method === "PUT"
+        ? { body: { data: {} }, headers: { "x-ratelimit-minute-remaining": "90", "x-ratelimit-minute-reset": reset, "x-ratelimit-day-limit": "10000", "x-ratelimit-day-remaining": String(dayLeft), "x-ratelimit-day-reset": reset } }
+        : undefined;
+    const { texts, calls } = api(w);
+    // One leave type to write, so the write is the last call before the alert.
+    w.shown["type-personal"]![1001] = 20;
+    const { settings } = leaveEnv("on");
+    await runJob(settings, [1001]);
+    expect(texts).toEqual([]);
+    expect(calls.filter((c) => c.url.pathname === "/users/v1/users")).toEqual([]);
+    dayLeft = 9000;
     await runJob(settings, [1001]);
     expect(texts).toHaveLength(1);
   });
