@@ -14,6 +14,7 @@ const wrangler = read("wrangler.jsonc");
 const runbook = read("docs/RUNBOOK.md");
 
 const workerName = /^\s*"name":\s*"([^"]+)"/m.exec(wrangler)?.[1];
+const healthWatchName = /^\s*"name":\s*"([^"]+)"/m.exec(read("health-watch/wrangler.jsonc"))?.[1];
 const databases = [...wrangler.matchAll(/"database_name":\s*"([^"]+)"/g)].map((m) => m[1]!);
 const queues = [...new Set([...wrangler.matchAll(/"queue":\s*"([^"]+)"/g)].map((m) => m[1]!))];
 
@@ -57,8 +58,9 @@ describe("runbook teardown section (issue #61)", () => {
     }
   });
 
-  it("covers the Connecteam webhook and the GitHub health watch", () => {
+  it("covers the Connecteam webhook and both health watches", () => {
     expect(teardown).toMatch(/connecteam webhook/i);
-    expect(teardown).toMatch(/health-watch/);
+    expect(teardown).toContain("health-watch.yml");
+    expect(teardown).toContain(healthWatchName!);
   });
 });
