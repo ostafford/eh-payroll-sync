@@ -107,6 +107,11 @@ export class LeaveEhClient {
     return { outcome: "ok", data: new Map(found.data.filter((e) => wanted.has(e.id)).map((e) => [e.id, e.endDate])) };
   }
 
+  /** Anyone's EH employee ID, for the setup check to try the other reads with. Null when EH has nobody. */
+  anyEmployeeId(): Promise<Result<number | null>> {
+    return this.#get("/employee/unstructured", { $select: "Id,EndDate", $top: "1" }, (body) => rows(body).map(readEndDate)[0]?.id ?? null);
+  }
+
   listCategories(): Promise<Result<LeaveCategory[]>> {
     return this.#list("/leavecategory", readCategory);
   }
