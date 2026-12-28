@@ -160,7 +160,8 @@ This repo is at `0010`, so there is one new file, **`0011_leave_balances.sql`**.
 
 Each step is a failing test, then code, then a small commit on `claude/adoring-pascal-4mdzgq`. Never on main.
 
-0. **Prove the EH webhook on the rehearsal copy.** Throwaway code, not merged. Find the event name, the delivery's shape and how it's signed. Also try the Connecteam checks marked "step 0" under Open questions. Record the results in `docs/research/`. If the webhook fails, step 7 is dropped and the rest is unaffected.
+0. **Prove the EH webhook on the rehearsal copy.** Throwaway code, not merged. Find the event name, the delivery's shape and how it's signed. Also try the Connecteam checks marked "step 0" under Open questions. Also finalise a test pay run, as below. Record the results in `docs/research/`. If the webhook fails, step 7 is dropped and the rest is unaffected.
+   **The pay run test** decides whether the formula is right, so it comes before step 5. It runs only in the EH business that isn't connected to the ATO. First read `GET /stpregister` and stop unless Single Touch Payroll is off. Then, for one test employee: approve leave, apply it to a pay run, finalise it, and read the balance before and after each move. If the balance doesn't drop when the pay run is finalised, the formula changes and this plan comes back for approval.
 1. An ADR for leave living in this repo as an isolated module. It reverses the time off repo's 0014 and records the risk. New terms go in `CONTEXT.md`.
 2. The switch and deploy config, with the test that "off" is identical to today.
 3. Migration `0011` and the store.
@@ -199,15 +200,15 @@ Then `code-review`, fixes, and a pull request when you ask for one. Nothing merg
 | 10 | Put a wrong EH key on the rehearsal Worker | One grouped leave alert. Onboarding alerts too, because it uses the same key. Put the key back afterwards |
 | 11 | Set **off** and deploy | Balances stop changing. Onboarding carries on |
 
-Don't finalise a pay run in the test EH business: its Single Touch Payroll is on, so it could lodge with the ATO.
+Finalise pay runs only in the EH business that isn't connected to the ATO. The time off repo's test business has Single Touch Payroll on, so finalising there could lodge with the ATO.
 
 **3. At the client.** Update with leave off and leave it for a few days. Then preview, the client checks the figures, and only then on.
 
 ## Open questions
 
-### For you
-1. Can EH's API key for the client read leave and pay runs, and register webhooks? It's the key onboarding uses, so its user's permissions matter.
-2. Is there an EH business not connected to the ATO where a pay run can be finalised? That's the only way to prove the balance drops at that point.
+### Answered
+1. The client's EH API key can read leave and pay runs, and register webhooks (owner, 28 December 2026). `npm run leave:check` confirms the two reads before leave is turned on.
+2. There is an EH business not connected to the ATO where a test pay run can be finalised (owner, 28 December 2026). Step 0 uses it.
 
 ### For the client
 3. Which leave types should show, and are they all in hours in EH?
@@ -223,4 +224,4 @@ Don't finalise a pay run in the test EH business: its Single Touch Payroll is on
 | Whether EH also sends an event for cancelled leave | Step 0. The hourly refresh covers it |
 | Whether Connecteam can show a balance but block requests | Step 0. If it can't, the client tells staff not to request there, and the safety net alerts |
 | Whether `asAtDate` with a future date adds expected accruals | Not needed: we leave the date out. Approved future leave wasn't deducted with or without it (tested 22 December 2026) |
-| EH's balance drops when a pay run is finalised | Question 2. If it doesn't, balances read too high after a pay run |
+| EH's balance drops when a pay run is finalised | Step 0, the pay run test. If it doesn't, balances read too high after a pay run |
