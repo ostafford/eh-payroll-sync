@@ -18,7 +18,8 @@ function leaveEnv(mode: string | undefined, send = vi.fn(async () => {})) {
     CT_API_KEY: "ct", EH_API_KEY: "eh", EH_BUSINESS_ID: "555", CT_ONBOARDING_PACK_ID: "5474",
     CT_CUSTOM_PUBLISHER_ID: "9", ADMIN_CONNECTEAM_CHANNEL_ID: "admin",
     LEAVE_QUEUE: { sendBatch: send },
-    ...(mode === undefined ? {} : { LEAVE_SYNC: mode }),
+    // Always set: the test runner puts this clone's own .dev.vars in `env`, and update.sh runs these tests on live clones.
+    LEAVE_SYNC: mode,
   } as unknown as Env;
   return { settings, send };
 }
