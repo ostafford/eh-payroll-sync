@@ -29,6 +29,15 @@ npm test
 echo "▸ building the deploy config and checking it against the live Worker"
 npm run --silent deploy:config -- --check-live --put-baseline-key
 
+# Leave balances (ADR-0017): the built config names their queues only when they
+# aren't off, and a deploy that names a queue that doesn't exist fails.
+if grep -q eh-payroll-sync-leave-queue wrangler.deploy.json; then
+  echo "▸ making sure the leave queues exist"
+  for queue in eh-payroll-sync-leave-queue eh-payroll-sync-leave-dlq; do
+    npx --yes wrangler queues info "$queue" >/dev/null 2>&1 || npx --yes wrangler queues create "$queue"
+  done
+fi
+
 echo "▸ applying new D1 migrations (remote)"
 npx --yes wrangler d1 migrations apply eh-payroll-sync --remote --config wrangler.deploy.json
 

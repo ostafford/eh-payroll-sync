@@ -45,4 +45,9 @@ export interface Env {
   INTEGRATOR_ALERT_SECRET?: string;
   /** Short slug identifying this client on the shared relay (e.g. "acme"). */
   INTEGRATOR_CLIENT_ID?: string;
+
+  /** Leave balances (ADR-0017): `off` (also unset, or anything unrecognised), `preview` or `on`. */
+  LEAVE_SYNC?: string;
+  /** Secret. Signs EH's leave webhook. Needed only when leave isn't off. */
+  EH_WEBHOOK_SECRET?: string;
 }

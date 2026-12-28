@@ -41,3 +41,12 @@ BASELINE_KEY=
 # Shared secret for integrator telemetry, sent as `x-eh-sync-secret` to
 # INTEGRATOR_ALERT_URL (wrangler.jsonc). Unset = off (issue #23).
 # INTEGRATOR_ALERT_SECRET=
+
+# --- Leave balances (optional, ADR-0017) ---
+# Copy each linked person's EH leave balances into Connecteam. off (the
+# default), preview (works them out, writes nothing) or on. Set up the leave
+# types first: see "Leave balances" in docs/RUNBOOK.md.
+# LEAVE_SYNC=
+# Signs EH's leave webhook. Any random 64-hex-character value works. Needed
+# only when LEAVE_SYNC isn't off.
+# EH_WEBHOOK_SECRET=
