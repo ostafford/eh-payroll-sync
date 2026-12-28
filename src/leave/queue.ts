@@ -10,6 +10,7 @@ import { loadLeaveTypes } from "./config.js";
 import { LeaveConnecteamClient, type ApprovedRequest } from "./connecteam.js";
 import { LeaveEhClient } from "./eh.js";
 import { DEAD_LETTER_ALERT, notInEhAlert } from "./messages.js";
+import { PEOPLE_PER_JOB } from "./people.js";
 import { refreshGroup, type RefreshOutcome } from "./refresh.js";
 import { LEAVE_DLQ_NAME, LEAVE_QUEUE_NAME, leaveMode, type LeaveMode } from "./settings.js";
 import { LeaveStore } from "./store.js";
@@ -33,8 +34,6 @@ export interface LeaveEnv {
 }
 
 const HOUR_MS = 60 * 60 * 1000;
-/** Small enough that a job stays well inside Cloudflare's 15 minutes. */
-const GROUP = 25;
 /** The most messages one `sendBatch` takes. */
 const SEND_BATCH = 100;
 /** No call starts after this long: under Cloudflare's 15 minutes, so the job can still finish properly. */
@@ -172,7 +171,7 @@ export async function runLeaveCron(env: LeaveEnv): Promise<void> {
 export async function queueRefresh(env: LeaveEnv, ctUserIds: readonly number[]): Promise<void> {
   // Only bound when the deploy was built with leave not off.
   if (!env.LEAVE_QUEUE) throw new Error("the leave queue isn't bound: deploy with npm run deploy");
-  const jobs = chunk(ctUserIds, GROUP).map((group) => ({ body: { ctUserIds: group } }));
+  const jobs = chunk(ctUserIds, PEOPLE_PER_JOB).map((group) => ({ body: { ctUserIds: group } }));
   for (const some of chunk(jobs, SEND_BATCH)) await env.LEAVE_QUEUE.sendBatch(some);
 }
 

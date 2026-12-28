@@ -11,6 +11,9 @@ export interface LeavePerson {
   zeroed: boolean;
 }
 
+/** Small enough that a job stays well inside Cloudflare's 15 minutes. */
+export const PEOPLE_PER_JOB = 25;
+
 /** How a person's last refresh went. */
 export type PersonResult =
   /** Every mapped leave type was read, and written if it had changed. */

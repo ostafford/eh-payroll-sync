@@ -33,7 +33,10 @@ export type SkipReason =
   /** A request counts, but Connecteam doesn't say how many hours it is. */
   | "request_without_hours";
 
-export type Figure = { type: LeaveType; current: number; next: number } | { type: LeaveType; skipped: SkipReason };
+export type Figure =
+  /** `ehBalance` is null for someone who's left: theirs goes to 0 whatever EH says. */
+  | { type: LeaveType; ehBalance: number | null; current: number; next: number }
+  | { type: LeaveType; skipped: SkipReason };
 
 export interface PersonPlan {
   person: LeavePerson;
@@ -163,7 +166,7 @@ export async function planBalances(people: readonly LeavePerson[], deps: Refresh
     for (const type of types) {
       const current = shown.get(type.policyTypeId)?.get(ctUserId);
       if (plan.status === "left") {
-        plan.figures.push(current === undefined ? { type, skipped: "not_on_policy" } : { type, current, next: 0 });
+        plan.figures.push(current === undefined ? { type, skipped: "not_on_policy" } : { type, ehBalance: null, current, next: 0 });
         continue;
       }
       const balance = balances.data.get(ehEmployeeId)?.find((one) => one.leaveCategoryId === type.leaveCategoryId);
@@ -176,7 +179,7 @@ export async function planBalances(people: readonly LeavePerson[], deps: Refresh
       });
       plan.notInEh.push(...notInEh);
       const skipped = skipReason(balance, current, hours);
-      plan.figures.push(skipped ? { type, skipped } : { type, current: current!, next: hours! });
+      plan.figures.push(skipped ? { type, skipped } : { type, ehBalance: balance!.accrued, current: current!, next: hours! });
     }
     const longAgo = perthDate(now - NEVER_APPLIED_DAYS * DAY_MS);
     plan.neverApplied = theirLeave.filter(

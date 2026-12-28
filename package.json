@@ -19,6 +19,7 @@
     "link": "tsx scripts/link.ts",
     "eh-diff": "tsx scripts/eh-diff.ts",
     "leave:check": "tsx scripts/leave-check.ts",
+    "leave:preview": "tsx scripts/leave-preview.ts",
     "leave:webhook": "tsx scripts/leave-webhook.ts",
     "workers-subdomain": "tsx scripts/workers-subdomain.ts",
     "validate-field-map": "tsx scripts/validate-field-map.ts",
