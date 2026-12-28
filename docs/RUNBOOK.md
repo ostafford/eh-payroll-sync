@@ -652,28 +652,37 @@ effect). Holding and expiry are from Cloudflare's Queues docs.
 Full request / queue / sweep detail is in the Cloudflare **Workers Logs** for the
 Worker — one JSON line per event, every line passed through `src/redact.ts` first.
 
-### External health watch — GitHub Actions
+### External health watch
 
-`/health` is also polled every 10 minutes by
-[`.github/workflows/health-watch.yml`](../.github/workflows/health-watch.yml),
-running on GitHub's infrastructure rather than the client's Cloudflare account.
-This exists because the Sync's own **System alert** is sent over Connecteam
-chat — so a broken `CT_API_KEY` silently breaks the alert about itself too (this
-happened for real: ~15h of failed sweeps with no notice, see §14 of the
-deployment history). The workflow checks are independent of both `CT_API_KEY`
-and `EH_API_KEY`, and a failed run emails whoever GitHub notifies on workflow
-failures for the repo (check **Settings → Notifications → Actions** on
-github.com).
+`/health` is also checked from outside the Sync, because the Sync's own
+**System alert** is sent over Connecteam chat — so a broken `CT_API_KEY` silently
+breaks the alert about itself too (this happened for real: ~15h of failed sweeps
+with no notice, see §14 of the deployment history). Neither watch below holds
+`CT_API_KEY` or `EH_API_KEY`.
 
-It fails the run — and so sends the email — when any of:
+**The one to rely on: the health-watch Worker.** [`health-watch/`](../health-watch/README.md)
+is a separate Cloudflare Worker (`eh-payroll-sync-health-watch`) that checks
+every 10 minutes and posts to a chat webhook. Its README has the setup. Its
+`HEALTH_URL` is in `health-watch/wrangler.jsonc`.
 
-- `/health` doesn't return `200` with `ok: true`
-- `ops.lastSweepOkAt` is more than 15 minutes stale
-- `ops.broken` is above `0`
+**The backup: GitHub Actions.** [`.github/workflows/health-watch.yml`](../.github/workflows/health-watch.yml)
+makes the same checks from outside Cloudflare, and a failed run emails whoever
+GitHub notifies on workflow failures for the repo (check **Settings →
+Notifications → Actions** on github.com). Don't count on it: it asks for every 10
+minutes, but GitHub can delay or drop scheduled runs. In November 2026 it ran 2
+to 5 times a day, then not at all after 28-11-2026, with no error. Point it at a
+different deployment with the repository variable `HEALTH_URL` (Settings →
+Secrets and variables → Actions → Variables); it defaults to this client's `self`
+Worker URL otherwise.
 
-Point it at a different deployment by setting the repository variable
-`HEALTH_URL` (Settings → Secrets and variables → Actions → Variables); it
-defaults to this client's `self` Worker URL otherwise.
+Both fail when any of these is true. What to do about each:
+
+- `/health` doesn't answer, or doesn't return `200` with `ok: true`: open
+  `/health` in a browser. `d1` or `fieldMap` says which part is failing.
+- `ops.lastSweepOkAt` is more than 15 minutes stale: the sweep can't finish.
+  Look for the error in the Worker's **Workers Logs**. If an API key was
+  rejected, see [Rotating keys](#rotating-keys).
+- `ops.broken` is above `0`: `GET /status` below lists who, and why.
 
 ### Sync-status roster — `GET /status`
 
@@ -1331,12 +1340,21 @@ Employment Hero accounts) is steps 1–7. **Removing for good** adds step 8.
    `.dev.vars` (`D1_DATABASE_ID`). On the manual path, replace it yourself (§5).
    The next deploy would otherwise stop, saying the database isn't on the account.
 
-7. **The GitHub health watch.** `.github/workflows/health-watch.yml`
-   polls `/health` every 10 minutes and emails on failure, so once the Worker
-   is gone it fails every run. For a restart, leave it: it recovers once the
-   new deployment answers on the same URL (or set the `HEALTH_URL` repository
-   variable to the new one). For good, disable it: GitHub → **Actions → Health watch →
-   ⋯ → Disable workflow**.
+7. **The health watches.** Both check `/health`, so once the Worker is gone they
+   report it as failing.
+   - **The health-watch Worker**, if it was set up. For a restart, leave it: it
+     says "healthy again" once the new deployment answers on the same URL. For
+     good, delete it, then its KV namespace (`npx wrangler kv namespace list`
+     shows the id):
+
+     ```bash
+     npx wrangler delete eh-payroll-sync-health-watch
+     npx wrangler kv namespace delete --namespace-id <id>
+     ```
+   - **GitHub Actions**, `.github/workflows/health-watch.yml`. For a restart,
+     leave it, or set the `HEALTH_URL` repository variable to the new URL. For
+     good, disable it: GitHub → **Actions → Health watch → ⋯ → Disable
+     workflow**.
 
 8. **Removing for good only:**
    - **API keys:** revoke the Connecteam API key (Integrations → API Keys,

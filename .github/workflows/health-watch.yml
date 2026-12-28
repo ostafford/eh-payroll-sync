@@ -4,6 +4,9 @@ name: Health watch
 # infra, not the Worker's - so a broken CT_API_KEY or EH_API_KEY (which also
 # breaks the Sync's own admin-channel alert, see ADR-0002/§14 incident) still
 # gets caught here. A failed run triggers GitHub's own workflow-failure email.
+#
+# This is the backup. GitHub can drop scheduled runs, and it stopped starting
+# this one after 28-11-2026. The one to rely on is the health-watch/ Worker.
 
 on:
   schedule:

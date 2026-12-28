@@ -1,0 +1,20 @@
+{
+  "name": "eh-payroll-sync-health-watch",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone Worker that checks an eh-payroll-sync deployment's GET /health every 10 minutes and posts to a chat webhook when it fails.",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json",
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev --test-scheduled"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20260830.1",
+    "@types/node": "^22.10.2",
+    "typescript": "^5.7.2",
+    "vitest": "^4.1.12",
+    "wrangler": "^4.160.0"
+  }
+}
