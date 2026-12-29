@@ -398,7 +398,7 @@ describe("link screen on a re-run: To review, External ID and Details (#225)", (
     expect(lineOf(f, "Avery Lin")).toContain("2 details differ · all EH's kept");
     expect(lineOf(f, "Casey Duarte")).toContain("1 detail differs · all EH's kept");
     expect(lineOf(f, "Finley Rowe")).toContain("link will be blocked: Payroll ID on another EH employee");
-    expect(lineOf(f, "Harper Quinn")).toContain("EH External ID doesn't match · held at approval");
+    expect(lineOf(f, "Harper Quinn")).toContain("EH External ID doesn't match · link will be blocked");
   });
 
   it("e opens one Edit pop-up for the pair, with sections 1 EH External ID and 2 Details, and a ✓ where there's nothing to choose", () => {
@@ -424,7 +424,7 @@ describe("link screen on a re-run: To review, External ID and Details (#225)", (
     expect(f).toContain("Edit · Harper Quinn");
     expect(f).toMatch(/EH External ID +306 +\[!\] this is their EH Employee ID/);
     expect(f).toMatch(/Connecteam User ID +206/);
-    expect(f).toContain("[x] They don't match: they're held at approval.");
+    expect(f).toContain("[x] They don't match: the link will be blocked.");
   });
 
   it("Enter picks the option under the bar, and Esc or Backspace goes back with the picks kept", () => {
@@ -482,7 +482,7 @@ describe("link screen on a re-run: To review, External ID and Details (#225)", (
     // Avery was saved before Baselines: re-saved with one.
     expect(f).toMatch(/Re-confirmed +1 /);
     // Finley's link would be blocked, Harper's External ID doesn't match.
-    expect(f).toMatch(/Held at approval +2 /);
+    expect(f).toMatch(/Link will be blocked +2 /);
     expect(f).toMatch(/Sent from Connecteam at link +nothing /);
     expect(f).toMatch(/Kept as EH's +3 details /);
   });
@@ -503,7 +503,7 @@ describe("link screen on a re-run: To review, External ID and Details (#225)", (
     expect(avery).toMatch(/Details +2 differ · all EH's kept/);
     expect(avery).toContain("Enter / e edit");
     const harper = frame(press(rerunScreen(), "<down>", "<down>", "<down>"));
-    expect(harper).toMatch(/EH External ID +doesn't match · held at approval/);
+    expect(harper).toMatch(/EH External ID +doesn't match · link will be blocked/);
     expect(harper).toMatch(/Details +all the same/);
   });
 
@@ -578,9 +578,9 @@ describe("link screen: Link and replace External ID (#226)", () => {
     const f = frame(press(replaceScreen(), "e"));
     expect(f).toContain("Edit · Kai Moss");
     expect(f).toMatch(/> \(x\) Keep EH's External ID \(500\)/);
-    expect(f).toContain("Nothing changes in EH. They're held at approval.");
+    expect(f).toContain("Nothing changes in EH. The link is blocked, and an alert is posted.");
     expect(f).toMatch(/\( \) Replace it with the Connecteam User ID \(400\)/);
-    expect(f).toContain("Overwritten at approval, only if EH still holds 500.");
+    expect(f).toContain("Overwritten at the link, only if EH still holds 500.");
   });
 
   it("asks before a replace, naming both values: y chooses it, n keeps EH's", () => {
@@ -591,7 +591,7 @@ describe("link screen: Link and replace External ID (#226)", () => {
     const yes = press(replaceScreen(), "e", "<down>", "<return>", "y", "<escape>");
     expect(decisionFor(yes, 400)).toEqual({ ctUserId: 400, onList: true, ehEmployeeId: "500", externalIdToReplace: "500" });
     expect(lineOf(frame(yes), "Kai Moss")).toContain("EH External ID will be replaced");
-    expect(frame(yes)).toMatch(/EH External ID +will be replaced at approval/);
+    expect(frame(yes)).toMatch(/EH External ID +will be replaced at the link/);
 
     const no = press(replaceScreen(), "e", "<down>", "<return>", "n", "<escape>");
     expect(decisionFor(no, 400)).toEqual({ ctUserId: 400, onList: true, ehEmployeeId: "500" });
@@ -606,7 +606,7 @@ describe("link screen: Link and replace External ID (#226)", () => {
     expect(f).toMatch(/\[x\] TFN +not in both to compare/);
     expect(f).toMatch(/\[x\] Name \+ date of birth +different in Connecteam and EH/);
     expect(f).toContain("To fix: make one of these agree in Connecteam or EH");
-    expect(f).toMatch(/> \(x\) Leave them held/);
+    expect(f).toMatch(/> \(x\) Leave the link blocked/);
     expect(f).toMatch(/\( \) Don't link this person/);
     expect(f).toMatch(/\( \) Pick a different EH employee/);
     expect(decisionFor(press(replaceScreen(), "<down>", "e", "<escape>"), 401)).toEqual({ ctUserId: 401, onList: true, ehEmployeeId: "501" });
@@ -630,7 +630,7 @@ describe("link screen: Link and replace External ID (#226)", () => {
     const f = frame(s);
     expect(f).toMatch(/EH External ID replaced +2 /);
     // Lou is still held: his can't be replaced.
-    expect(f).toMatch(/Held at approval +1 /);
+    expect(f).toMatch(/Link will be blocked +1 /);
   });
 
   it("shows their EH Employee ID hint agreeing on a row already matched by Payroll ID", () => {

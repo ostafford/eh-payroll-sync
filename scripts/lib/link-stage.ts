@@ -1,21 +1,25 @@
 /**
  * The wizard's link stage (#154), end to end: load what it needs, build the
  * link list, let the admin work through the screen, and write the changed
- * `pending_link` rows. The script supplies the I/O: the API calls and D1 reads,
+ * `pending_link` rows, then offer to start or release linking (./link-trial.ts,
+ * #258). The script supplies the I/O: the API calls and D1 reads,
  * the terminal and `wrangler d1 execute`. No file is written; names and
  * emails stay on screen.
  */
 import type { ConnecteamUser } from "../../src/connecteam/types.js";
-import { applyFieldMap } from "../../src/mapping/apply.js";
+import { applyFieldMap, leftOutBy } from "../../src/mapping/apply.js";
 import type { FieldMap } from "../../src/mapping/schema.js";
-import { baselineAtConfirm } from "../../src/sync/baseline.js";
+import { baselineAtConfirm, heldUnits } from "../../src/sync/baseline.js";
+import type { LinkList } from "../../src/sync/linking.js";
 import type { EhEmployeePayload } from "../../src/eh/types.js";
 import { compareKeys, type MatchKey } from "../../src/sync/precheck.js";
-import { clearLinkBlockedSql, linkChanges, pendingLinkSql, requeueLinksSql, type LinkChanges, type LinkUpsert } from "./link-changes.js";
+import { clearLinkBlockedSql, linkChanges, pendingLinkSql, requeueLinksSql, type LinkChanges, type LinkDecision, type LinkUpsert } from "./link-changes.js";
 import { differingDetails, withSuperFunds, type DifferingDetail } from "./link-details.js";
 import { linkListInput, type LinkStageData } from "./link-input.js";
-import { buildLinkList, type LinkPendingRow } from "./link-list.js";
+import { buildLinkList, type LinkListInput, type LinkPendingRow } from "./link-list.js";
 import { createLinkScreen, linkScreenPeople, type LinkScreen } from "./link-screen.js";
+import { offerLinking, type TrialCandidate } from "./link-trial.js";
+import { linkBlockOf } from "./preflight.js";
 
 export interface LinkStageDeps {
   load(): Promise<LinkStageData>;
@@ -23,6 +27,10 @@ export interface LinkStageDeps {
   drive(screen: LinkScreen): Promise<"save" | "cancel">;
   /** Runs SQL against the deployment's D1, through the built config. */
   execute(sql: string): Promise<void>;
+  /** Where linking is (#258), read afresh each time. Not called in a rehearsal. */
+  readLinking(): Promise<LinkList>;
+  /** Asks a yes / no question; anything but a yes is a no. */
+  confirm(question: string): Promise<boolean>;
   print(line: string): void;
   now(): number;
   /** Rehearsing against saved data: show the SQL, run nothing. */
@@ -35,7 +43,7 @@ export interface LinkStageDeps {
   /**
    * Take each confirmed pair's Baseline now and store it with the link
    * (#230), keyed by `BASELINE_KEY`. Without it, no Baseline is stored and
-   * the link takes one at approval, as before.
+   * the link takes one itself, as before.
    */
   baseline?: { secret: string; fieldMap: FieldMap };
 }
@@ -53,11 +61,31 @@ function listSizeAfter(existing: readonly LinkPendingRow[], changes: LinkChanges
   return ids.size;
 }
 
-/** The last screen: when the people on the Link list sync. */
-function whenTheySync(print: (line: string) => void): void {
-  print("");
-  print("Held people sync at the next daily recheck, or straight away if their Connecteam profile is edited.");
-  print("Everyone else on the Link list is linked when their onboarding pack is approved.");
+/**
+ * The pairs the save left on the Link list that the sync would try, in the
+ * list's order. Someone archived or left out by the field map isn't one: the
+ * sync skips them, so a trial with them in it would never finish.
+ */
+function trialCandidates(
+  data: LinkStageData,
+  input: LinkListInput,
+  decisions: readonly LinkDecision[],
+  lookup: ReturnType<typeof detailsLookup> | undefined,
+  fieldMap: FieldMap | undefined,
+): TrialCandidate[] {
+  const people = new Map(input.ctUsers.map((u) => [u.ctUserId, u]));
+  const ownerOf = new Map(input.employeeMap.flatMap((m) => (m.ehEmployeeId ? [[m.ehEmployeeId, m.ctUserId] as const] : [])));
+  const leftOut = new Set(fieldMap ? data.ctUsers.filter((u) => leftOutBy(u, fieldMap)).map((u) => u.userId) : []);
+  return decisions.flatMap((d) => {
+    const u = people.get(d.ctUserId);
+    if (!d.onList || d.ehEmployeeId === null || !u || leftOut.has(d.ctUserId)) return [];
+    const { ctUserId, ehEmployeeId, externalIdToReplace } = d;
+    const replacing = externalIdToReplace
+      ? { externalIdToReplace, keysAgree: (lookup?.checks(ctUserId, ehEmployeeId).agree.length ?? 0) > 0 }
+      : null;
+    const wouldBlock = linkBlockOf({ ctUserId, target: ehEmployeeId, payrollId: u.payrollId.trim(), eh: input.ehEmployees, ownerOf, replacing }) !== null;
+    return [{ ctUserId, ehEmployeeId, name: `${u.firstName} ${u.lastName}`.trim(), wouldBlock }];
+  });
 }
 
 /**
@@ -65,7 +93,9 @@ function whenTheySync(print: (line: string) => void): void {
  * bulk-list record, in memory only. The record has the super funds read for
  * it filled in first (#236), the one per-person read. TFN and date of birth
  * are read here and never shown, logged or stored: only the names of the
- * details that differ leave it.
+ * details that differ leave it. A bank account the sync would hold because
+ * it isn't filled in (#258) isn't offered: it's sent whole once it is,
+ * whatever is picked now.
  */
 function detailsLookup(data: LinkStageData, fieldMap: FieldMap) {
   const users = new Map<number, ConnecteamUser>(data.ctUsers.map((u) => [u.userId, u]));
@@ -98,7 +128,7 @@ function detailsLookup(data: LinkStageData, fieldMap: FieldMap) {
       if (hit) return hit;
       const user = users.get(ctUserId);
       const eh = ehById.get(ehEmployeeId);
-      const found = user && eh ? differingDetails(mappedOf(user).payload, eh, fieldMap) : [];
+      const found = user && eh ? differingDetails(mappedOf(user).payload, eh, fieldMap).filter((d) => !heldUnits(mappedOf(user), fieldMap).some((unit) => unit === d.unit)) : [];
       cache.set(key, found);
       return found;
     },
@@ -160,6 +190,9 @@ async function writeOrRehearse(deps: LinkStageDeps, statements: string, would: s
 }
 
 export async function runLinkStage(deps: LinkStageDeps): Promise<LinkStageOutcome> {
+  // Before anything else, so a database without the linking state (the
+  // migration not applied yet) stops here and not after a save.
+  if (!deps.rehearsal) await deps.readLinking();
   const data = await deps.load();
   const input = linkListInput(data);
   const lookup = deps.baseline ? detailsLookup(data, deps.baseline.fieldMap) : undefined;
@@ -177,18 +210,28 @@ export async function runLinkStage(deps: LinkStageDeps): Promise<LinkStageOutcom
   }
   const { changes, reconfirmed } =
     deps.baseline && lookup ? await withBaselines(data, decided, lookup, deps.baseline) : { changes: decided, reconfirmed: 0 };
+  /** Runs once the list is saved, so a failure here says so rather than looking like nothing was saved. */
+  const offer = async () => {
+    try {
+      await offerLinking({ ...deps, beforeDeploy: deps.beforeDeploy !== undefined }, trialCandidates(data, input, decisions, lookup, deps.baseline?.fieldMap));
+    } catch (err) {
+      deps.print(err instanceof Error ? err.message : String(err));
+      deps.print("The Link list is as you saved it, but the step after it failed: linking may not have been started or released. Run the link stage again to see.");
+    }
+  };
   const at = deps.now();
   const sql = pendingLinkSql(changes, at);
   // Saving a pair, changed or not, lets its Can't-link alert post again if it still blocks (#227),
-  // and lets the sweep retry it if it's already approved (#229).
+  // and lets the sweep try it again (#229), once its turn comes (#258).
   const pairUserIds = decisions.flatMap((d) => (d.onList && d.ehEmployeeId !== null ? [d.ctUserId] : []));
   const release = pairUserIds.length ? `${clearLinkBlockedSql(pairUserIds, at)}\n${requeueLinksSql(pairUserIds)}` : null;
   const released = `let Can't-link alerts for ${pairUserIds.length} pair${pairUserIds.length === 1 ? "" : "s"} post again and the sweep retry them`;
   if (!sql) {
     deps.print("No changes to the Link list.");
     const rehearsed = release !== null && (await writeOrRehearse(deps, release, released)) === "rehearsed";
-    whenTheySync(deps.print);
-    return rehearsed ? "rehearsed" : "unchanged";
+    if (rehearsed || deps.rehearsal) return rehearsed ? "rehearsed" : "unchanged";
+    await offer();
+    return "unchanged";
   }
   const changed = changes.upsert.length - reconfirmed + changes.replaceChoiceOnly.length;
   const parts = [
@@ -200,6 +243,6 @@ export async function runLinkStage(deps: LinkStageDeps): Promise<LinkStageOutcom
   const would = release ? `save ${what}, and ${released}` : `save ${what}`;
   if ((await writeOrRehearse(deps, release ? `${sql}\n${release}` : sql, would)) === "rehearsed") return "rehearsed";
   deps.print(`Saved: ${what}.`);
-  whenTheySync(deps.print);
+  await offer();
   return "saved";
 }

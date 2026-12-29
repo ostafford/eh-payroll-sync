@@ -42,8 +42,11 @@
  * name + date of birth) agrees, compared in memory and shown by name only;
  * else it says which checks fail and offers held / don't link / pick another.
  * The choice is stored with the EH External ID shown, and the link replaces
- * it at approval only if EH still holds that value. The field map's EH
+ * it only if EH still holds that value. The field map's EH
  * Employee ID hint, when set, only suggests links or confirms one.
+ *
+ * After a save it offers the next step of linking (#258, ADR-0018): start the
+ * trial, or release the rest. A no changes nothing, and nobody links until a yes.
  *
  * Each load step's time is printed to stderr, so a slow run measures itself.
  *
@@ -63,6 +66,7 @@ import { ConnecteamClient } from "../src/connecteam/client.js";
 import { EhPayrollClient } from "../src/eh/client.js";
 import { loadFieldMap } from "../src/mapping/loader.js";
 import { baselineKeyId } from "../src/sync/baseline.js";
+import { LINK_LIST_SQL, parseLinkList } from "../src/sync/linking.js";
 import { readSuperFunds, type EhSuperFundsRead } from "./lib/link-details.js";
 import type { LinkStageData, LinkStageMapRow } from "./lib/link-input.js";
 import { linkListInput } from "./lib/link-input.js";
@@ -245,6 +249,15 @@ async function main(): Promise<void> {
       return driveLinkScreen(screen, { stdin: process.stdin, stdout: process.stdout, color: !process.env.NO_COLOR, ...(background ? { background } : {}) });
     },
     execute: async (sql) => d1Script(sql),
+    readLinking: async () => {
+      try {
+        return parseLinkList(d1(LINK_LIST_SQL));
+      } catch (err) {
+        if (!/no such table: link_trial/.test(String(err))) throw err;
+        throw new Error("The database is from before this version. Update the deployment first (./scripts/update.sh), then run the link stage again.");
+      }
+    },
+    confirm,
     print: (line) => console.log(line),
     now: () => Date.now(),
     rehearsal: file !== undefined,
