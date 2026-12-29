@@ -198,6 +198,12 @@ export function withSuperBlank(before: Baseline): Baseline {
   return { ...before, filled: { ...before.filled, [UNIT.super]: [] } };
 }
 
+/** Undoes {@link withSuperBlank}: super goes back to undecided, so the next sync asks EH again. */
+export function withSuperUndecided(before: Baseline): Baseline {
+  const { [UNIT.super]: _super, ...filled } = before.filled ?? {};
+  return { ...before, filled };
+}
+
 /**
  * The EH fields that held a value in `before` and are blank in `now`, by
  * unit: a cleared field, or a group now partly blank (#152). Empty for a

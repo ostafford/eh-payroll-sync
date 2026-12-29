@@ -2,16 +2,13 @@ import { describe, it, expect } from "vitest";
 import { renderSuperCheck, superCheck, type SuperCheckInput } from "../scripts/lib/super-check.js";
 import type { ConnecteamUser } from "../src/mapping/apply.js";
 import type { EhSuperFund } from "../src/eh/types.js";
-import { cloneUser, fieldMap } from "./support/sync-fakes.js";
-
-const SUPER_FIELDS = [42920803, 42920783, 42920782, 42920804];
+import { cloneUser, fieldMap, userWithoutSuper } from "./support/sync-fakes.js";
 
 const user = (userId: number, over: Record<number, string> = {}): ConnecteamUser => {
   const u = { ...cloneUser(), userId };
   for (const f of u.customFields) if (over[f.customFieldId] !== undefined) f.value = over[f.customFieldId];
   return u;
 };
-const noSuper = Object.fromEntries(SUPER_FIELDS.map((id) => [id, ""]));
 
 /** The synthetic pack's own fund, as EH returns it. */
 const SAME: EhSuperFund = {
@@ -43,9 +40,18 @@ describe("superCheck (#266)", () => {
     expect(await check([user(1), user(2)], { "101": [SAME], "102": [OTHER, SAME] })).toMatchObject({ checked: 2, noFund: [], differs: [], unchecked: [] });
   });
 
+  it("lists a self-managed fund (an ABN, no USI), which the sync never sends", async () => {
+    const smsf = { 42920803: "", 42920804: "" };
+    // EH's fund can't be compared with an ABN alone, so it's one to check, never an all-clear.
+    expect(await check([user(1, smsf), user(2, smsf)], { "101": [], "102": [OTHER] })).toMatchObject({
+      noFund: [{ ctUserId: 1, ehEmployeeId: "101" }],
+      differs: [{ ctUserId: 2, ehEmployeeId: "102" }],
+    });
+  });
+
   it("doesn't read EH for someone with no super in Connecteam", async () => {
     const read: string[] = [];
-    const result = await check([user(1, noSuper)], {}, { readFunds: async (id) => (read.push(id), []) });
+    const result = await check([{ ...userWithoutSuper(), userId: 1 }], {}, { readFunds: async (id) => (read.push(id), []) });
     expect(read).toEqual([]);
     expect(result).toMatchObject({ noFund: [], differs: [], unchecked: [] });
   });

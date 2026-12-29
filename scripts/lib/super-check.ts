@@ -10,7 +10,9 @@
 import { applyFieldMap, leftOutBy, type ConnecteamUser } from "../../src/mapping/apply.js";
 import type { FieldMap } from "../../src/mapping/schema.js";
 import type { EhSuperFund } from "../../src/eh/types.js";
+import { FOLLOW_UP } from "../../src/mapping/rules.js";
 import { UNIT, unitsOf } from "../../src/sync/baseline.js";
+import { mapAtOnce } from "./map-at-once.js";
 import { differingDetails, withSuperFunds } from "./link-details.js";
 
 /** A Linked employee, by id. */
@@ -32,7 +34,7 @@ export interface SuperCheckResult {
   checked: number;
   /** Super in Connecteam, no fund in EH: almost certainly never sent. */
   noFund: LinkedPair[];
-  /** Super in Connecteam, and none of EH's funds is it: never sent, or EH was kept up to date by hand. */
+  /** Super in Connecteam, and none of EH's funds is known to be it: never sent, or EH was kept up to date by hand. A self-managed fund can't be compared, so it's here. */
   differs: LinkedPair[];
   /** Not an active Connecteam user, or EH's funds couldn't be read. */
   unchecked: LinkedPair[];
@@ -50,24 +52,19 @@ export async function superCheck({ linked, users, fieldMap, readFunds }: SuperCh
     const user = byId.get(pair.ctUserId);
     if (!user) return "unchecked";
     if (leftOutBy(user, fieldMap)) return null;
-    const ours = unitsOf(applyFieldMap(user, fieldMap).payload, fieldMap)[UNIT.super];
-    if (!ours) return null;
+    const mapped = applyFieldMap(user, fieldMap);
+    const ours = unitsOf(mapped.payload, fieldMap)[UNIT.super];
+    // A self-managed fund maps to nothing: the sync never sends it.
+    if (!ours && !mapped.followUps.includes(FOLLOW_UP.smsfSuper)) return null;
     const funds = pair.ehEmployeeId === null ? null : await readFunds(pair.ehEmployeeId);
     if (funds === null) return "unchecked";
     if (funds.length === 0) return "noFund";
+    if (!ours) return "differs";
     const fund = Object.fromEntries(Object.entries(ours).filter(([field]) => IDENTIFYING.includes(field)));
     return funds.some((f) => differingDetails(fund, withSuperFunds({}, [f]), fieldMap).length === 0) ? null : "differs";
   };
 
-  const verdicts: Array<Awaited<ReturnType<typeof verdictOf>>> = new Array(linked.length).fill(null);
-  let next = 0;
-  const worker = async () => {
-    while (next < linked.length) {
-      const i = next++;
-      verdicts[i] = await verdictOf(linked[i]!);
-    }
-  };
-  await Promise.all(Array.from({ length: READS_AT_ONCE }, worker));
+  const verdicts = await mapAtOnce(linked, READS_AT_ONCE, verdictOf);
   const all = (verdict: string) => linked.filter((_, i) => verdicts[i] === verdict);
   return { checked: linked.length, noFund: all("noFund"), differs: all("differs"), unchecked: all("unchecked") };
 }
@@ -85,7 +82,7 @@ export function renderSuperCheck(r: SuperCheckResult): string {
   const lines = [
     `Linked employees: ${r.checked}. Nothing was changed.`,
     ...group("Super in Connecteam, no super fund in EH. Enter it in EH by hand", r.noFund),
-    ...group("EH holds a different super fund. Check which is right, and fix EH by hand if it's Connecteam's", r.differs),
+    ...group("EH holds a different super fund, or Connecteam has a self-managed one, which can't be compared. Check which is right, and fix EH by hand if it's Connecteam's", r.differs),
     ...group("Couldn't be checked (not an active Connecteam user, or EH's funds couldn't be read). Check by hand", r.unchecked),
   ];
   if (!needsLook(r)) lines.push("", "Nobody to look at: every Linked employee's super in Connecteam is in EH.");

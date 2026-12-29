@@ -17,6 +17,7 @@
  * someone it shows no fund for, EH's fund list is read and filled in first
  * ({@link withSuperFunds}).
  */
+import { mapAtOnce } from "./map-at-once.js";
 import { UNIT, unitsOf } from "../../src/sync/baseline.js";
 import { fieldLabel, groupLabel } from "../../src/sync/labels.js";
 import type { FieldMap } from "../../src/mapping/schema.js";
@@ -279,14 +280,5 @@ export async function readSuperFunds(
   concurrency: number,
 ): Promise<EhSuperFundsRead[]> {
   const ids = records.filter(bulkShowsNoFund).map((r) => String(r.id));
-  const out: EhSuperFundsRead[] = new Array(ids.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < ids.length) {
-      const i = next++;
-      out[i] = { ehEmployeeId: ids[i]!, funds: await read(ids[i]!) };
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(concurrency, ids.length) }, worker));
-  return out;
+  return mapAtOnce(ids, concurrency, async (ehEmployeeId) => ({ ehEmployeeId, funds: await read(ehEmployeeId) }));
 }

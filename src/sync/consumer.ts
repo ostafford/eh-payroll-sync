@@ -76,6 +76,7 @@ import {
   unitOf,
   UNIT,
   withSuperBlank,
+  withSuperUndecided,
   type GroupUnit,
   type PayRunKey,
 } from "./baseline.js";
@@ -862,12 +863,16 @@ async function linkOnApproval(
   const weSetIt = (meta[wroteKey] ?? 0) > 0;
   const replaced = (meta[replacedKey] ?? 0) > 0;
 
-  // Super the stored Baseline can't decide on (#266) is settled before the
-  // Link notice, so the notice names it when it's sent.
-  const settled = linking.confirmed ? await settleSuper(deps, linking.confirmed, now, ehEmployeeId) : null;
-  if (settled && settled.outcome !== "ok") return ehRetry(settled);
-  const confirmed = settled?.data ?? null;
+  // EH is asked about super the stored Baseline can't decide on (#266) before
+  // the Link notice, so the notice names it when it's sent. The Baseline is
+  // stored as it was: the changed-units sync asks again just before it writes.
+  let confirmed = linking.confirmed ?? null;
   const baseline = confirmed ?? now;
+  if (confirmed) {
+    const asked = await askEhAboutSuper(deps, confirmed, now, ehEmployeeId);
+    if (asked.outcome !== "ok") return ehRetry(asked);
+    if (asked.data === "no_fund") confirmed = withSuperBlank(confirmed);
+  }
   // What the changed-units sync right after the link sends (#230), named in
   // the Link notice: changed since confirmation, less units new to the
   // Baseline, cleared ones and ones with a mapping issue (none of them sent).
@@ -995,15 +1000,12 @@ async function syncChangedUnits(
   const unmapped = [...mapped.issues.map((i) => i.ehField), ...payRunUnmapped];
   const current = await takeBaseline(mapped.payload, deps.fieldMap, deps.baselineKey, unmapped);
   // Super filled in, and a Baseline from before #266 can't say whether that's
-  // a change: sent only if EH holds no fund. Saved before the write, so a
-  // retry after it doesn't take the fund the sync just added for EH's own.
-  const settled = await settleSuper(deps, baseline, current, link.ehEmployeeId);
-  if (settled.outcome !== "ok") return ehRetry(settled);
-  if (settled.data !== baseline) {
-    baseline = settled.data;
-    await deps.store.saveBaseline(ctUserId, baseline);
-  }
-  if (superUndecided(baseline, current)) {
+  // a change: sent only if EH holds no fund.
+  const asked = await askEhAboutSuper(deps, baseline, current, link.ehEmployeeId);
+  if (asked.outcome !== "ok") return ehRetry(asked);
+  const superSettledNow = asked.data === "no_fund";
+  if (superSettledNow) baseline = withSuperBlank(baseline);
+  if (asked.data === "holds_fund") {
     const key = await noticeKey("super_not_sent", ctUserId, [sync.hash]);
     if (await shouldPostNotice(deps.store, key, FOLLOW_UP_NOTICE_DEDUPE_MS, sync.now())) {
       const sent = await sendClaimed(deps.store, key, ctUserId, "super_not_sent", () =>
@@ -1039,11 +1041,13 @@ async function syncChangedUnits(
   let movedBaseline = baseline;
   if (absorbed.length > 0) {
     movedBaseline = moveUnits(baseline, current, absorbed);
-    await deps.store.saveBaseline(ctUserId, movedBaseline);
+    // EH's "no fund" is saved only just before the write (below).
+    await deps.store.saveBaseline(ctUserId, superSettledNow ? withSuperUndecided(movedBaseline) : movedBaseline);
     for (const unit of absorbed) changed.delete(unit);
   }
   if (changed.size === 0) {
     if (clearedUnits.length > 0) return skip(CLEARED_DETAIL);
+    if (asked.data === "holds_fund") return skip(SUPER_NOT_SENT_DETAIL);
     // e.g. only a constant moved
     return skip(fresh.length > 0 ? NEW_UNITS_DETAIL : "no change since the link");
   }
@@ -1078,6 +1082,9 @@ async function syncChangedUnits(
       // Only the unusable rate changed: nothing to write, the reasons go to the admin.
       decision = decide({ payRunUnresolved: payRunIssues, followUps });
     } else {
+      // Saved before the write, so a retry after a lost response doesn't take
+      // the fund this sync just added for EH's own.
+      if (superSettledNow) await deps.store.saveBaseline(ctUserId, movedBaseline);
       const step = await writeAndDecide(deps, {
         matchKey: sync.matchKey,
         payload,
@@ -1087,6 +1094,9 @@ async function syncChangedUnits(
       });
       if ("outcome" in step) return step.outcome;
       decision = step.decision;
+      // EH rejected the write, so it added no fund: ask again next time, as
+      // payroll may enter one by hand before the employee's fix.
+      if (superSettledNow && step.ehEmployeeId === undefined) await deps.store.saveBaseline(ctUserId, withSuperUndecided(movedBaseline));
       if (step.ehEmployeeId !== undefined) {
         ehEmployeeId = step.ehEmployeeId;
         // A unit counts as sent only if the write carried a key of it.
@@ -1121,6 +1131,9 @@ export const CLEARED_DETAIL = "cleared in Connecteam: follow-up posted, nothing 
 /** The `skipped` reason when a Linked employee's Baseline was made with another key (#152). */
 export const KEY_CHANGED_DETAIL = "Baseline key changed: re-baselined, nothing sent";
 
+/** The `skipped` reason when a Linked employee's super wasn't sent as EH already holds a fund (#266). */
+export const SUPER_NOT_SENT_DETAIL = "super not sent: Employment Hero already holds a fund, admin told";
+
 /** The `skipped` reason when a Linked employee's only change was units new to the field map (#152). */
 export const NEW_UNITS_DETAIL = "new in the field map: baselined, nothing sent";
 
@@ -1136,22 +1149,24 @@ function unitsToSend(before: Baseline, now: Baseline, unmapped: readonly string[
 }
 
 /**
- * A Baseline from before #266 that can't say whether super was blank when it
- * was taken ({@link superUndecided}): EH decides (ADR-0009). With no super
- * fund in EH there's nothing to overwrite, so super counts as blank then, and
- * is sent as a change. Otherwise `before` comes back as it was, so super is
- * new to it: baselined, not sent. Reads EH only when undecided.
+ * EH's say on super a Baseline from before #266 can't decide on
+ * ({@link superUndecided}, ADR-0009). `no_fund`: there's nothing to overwrite,
+ * so super counts as blank when the Baseline was taken, and is sent as a
+ * change. `holds_fund`: super is new to the Baseline, so baselined, not sent.
+ * `not_asked`: the Baseline can say, and EH isn't read.
  */
-async function settleSuper(
+async function askEhAboutSuper(
   deps: Pick<SyncDeps, "eh">,
   before: Baseline,
   now: Baseline,
   ehEmployeeId: string | null,
-): Promise<EhResult<Baseline>> {
-  if (ehEmployeeId === null || !superUndecided(before, now)) return { outcome: "ok", data: before };
+): Promise<EhResult<"not_asked" | "no_fund" | "holds_fund">> {
+  if (!superUndecided(before, now)) return { outcome: "ok", data: "not_asked" };
+  // A link always records the EH employee. Without one, guess nothing.
+  if (ehEmployeeId === null) return { outcome: "retryable", status: null, detail: "no EH employee recorded to read super funds for" };
   const funds = await deps.eh.listSuperFunds(ehEmployeeId);
   if (funds.outcome !== "ok") return funds;
-  return { outcome: "ok", data: funds.data.length === 0 ? withSuperBlank(before) : before };
+  return { outcome: "ok", data: funds.data.length === 0 ? "no_fund" : "holds_fund" };
 }
 
 /** `before` with `units` taken from `now`, fingerprint and filled fields both. A unit now blank keeps an empty `filled` entry. */

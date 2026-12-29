@@ -1195,16 +1195,21 @@ What to do for a given release, beyond the update itself: usually after
   - **No super fund in EH:** almost certainly missed. Enter their super in EH by
     hand from their Connecteam profile. Saving the same super again in
     Connecteam doesn't send it.
-  - **EH holds a different super fund:** may be missed, or EH may have been kept
-    up to date by hand. Check with payroll which is right.
+  - **EH holds a different super fund, or Connecteam has a self-managed one:**
+    may be missed, or EH may have been kept up to date by hand. Check with
+    payroll which is right. A self-managed fund is always listed when EH holds
+    any fund, since the sync can't compare it.
   - **Couldn't be checked:** archived in Connecteam, or EH didn't answer. Run it
     again, then check whoever is left by hand.
 
   Nothing to do for waiting pairs. For anyone linked or confirmed before this
-  release, the first sync that finds super newly filled in asks EH: with no fund
-  there it's sent, otherwise it isn't, and the alerts channel gets one "super in
-  Connecteam was not sent" notice to compare the two by hand.
-
+  release, their next sync settles super once:
+  - **Still blank in Connecteam:** nothing happens, and super filled in later is
+    sent like any other change, even if EH holds a fund.
+  - **Already filled in, and EH holds no fund:** it's sent.
+  - **Already filled in, and EH holds a fund:** it isn't sent, and the alerts
+    channel gets one "super in Connecteam was not sent" notice to compare the
+    two by hand.
 - **Leave balances (ADR-0017):** nothing to do. They're off until you set them up
   ("Leave balances"). The update adds two empty tables, and `npm install` puts a
   placeholder at `clients/self/leave-types.json`. Leave it there: a deploy fails

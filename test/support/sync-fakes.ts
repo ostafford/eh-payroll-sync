@@ -27,6 +27,20 @@ export const fieldMap = parseFieldMap(
 
 export const cloneUser = (): ConnecteamUser => structuredClone(syntheticUser);
 
+/** The synthetic pack with every super answer blank. */
+export function userWithoutSuper(): ConnecteamUser {
+  const user = cloneUser();
+  const { usiField, abnField, fundNameField, memberNumberField } = fieldMap.rules!.super!;
+  for (const f of user.customFields) if ([usiField, abnField, fundNameField, memberNumberField].includes(f.customFieldId)) f.value = "";
+  return user;
+}
+
+/** A Baseline taken while super was blank, as the code before #266 stored it: no `super` entry, no `rulesKnown`. */
+export function baselineBeforeRulesKnown({ keyId, units, filled }: Baseline): Baseline {
+  const { super: _super, ...rest } = filled!;
+  return { keyId, units, filled: rest };
+}
+
 // --- fakes -----------------------------------------------------------------
 
 export function fakeGateway(
@@ -176,6 +190,7 @@ export function fakeGateway(
         lastPayloadHash: prev?.lastPayloadHash ?? null,
         failureCycleCount: count,
         ...keepKey(prev),
+        ...(prev?.linkedAt !== undefined ? { linkedAt: prev.linkedAt, baseline: prev.baseline ?? null } : {}),
       });
     },
     async appendSyncLog(entry) {
