@@ -51,7 +51,7 @@ export interface MappingResult {
   /**
    * The ABN of a self-managed super fund, which `payload` leaves out as the
    * sync never sends one: null when there's none, absent when the field map
-   * has no super rule. As sensitive as the payload: fingerprint it only.
+   * has no super rule. As sensitive as the payload: only ever hashed, never stored, logged or sent.
    */
   smsfAbn?: string | null;
   /**

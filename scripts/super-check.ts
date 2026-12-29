@@ -3,7 +3,7 @@
  *
  * Read-only. Lists, by id only, each Linked employee whose super in Connecteam
  * may never have reached EH (#266): EH holds no fund for them, or a different
- * one. Run it once after updating to the release that fixed it. See
+ * one, or theirs is self-managed and can't be compared. Run it once after updating to the release that fixed it. See
  * scripts/lib/super-check.ts.
  *
  * Reads the live database through the checked config, as the preflight does.

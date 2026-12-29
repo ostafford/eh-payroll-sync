@@ -3384,7 +3384,7 @@ describe("runSyncJob - super filled in after the link (#266, ADR-0009)", () => {
 
       expect(await runSyncJob(edit(2000), deps({ store, eh, ct }))).toEqual({
         status: "skipped",
-        reason: "super not sent: Employment Hero already holds a fund, admin told",
+        reason: "super not sent: EH already holds a fund, admin told",
       });
 
       expect(eh.upserts).toEqual([]);
@@ -3417,18 +3417,37 @@ describe("runSyncJob - super filled in after the link (#266, ADR-0009)", () => {
       expect(store.rows.get(ME)!.baseline).toEqual(stored);
     });
 
-    it("sends it again on a retry after EH took the write but its response was lost (ADR-0007)", async () => {
+    it("on a retry after EH took the write but its response was lost, finds the same fund there: quiet, and not sent twice (ADR-0007)", async () => {
       const store = await linkedBefore();
       const lost = fakeEh({ id: 40213, superFunds: [], write: { outcome: "retryable", status: 504, detail: "timed out" } });
       expect(await runSyncJob(edit(2000), deps({ store, eh: lost, ct: fakeCt(cloneUser()) }))).toMatchObject({ status: "retry" });
 
-      // EH now holds a fund: the one the lost write added, not the admin's.
-      const eh = fakeEh({ id: 40213, superFunds: [FUND] });
+      // The fund the lost write added, as EH returns it.
+      const ours = { id: 9, name: "HOSTPLUS Super", memberNumber: "M123456", superProduct: { productCode: "HOS 0100 AU" } };
+      const eh = fakeEh({ id: 40213, superFunds: [ours] });
       const ct = fakeCt(cloneUser());
-      expect(await runSyncJob(edit(2000), deps({ store, eh, ct }))).toMatchObject({ status: "synced" });
+      expect(await runSyncJob(edit(2000), deps({ store, eh, ct }))).toMatchObject({ status: "skipped" });
 
-      expect(sentFields(eh)).toEqual([SUPER_FIELDS]);
+      expect(eh.upserts).toEqual([]);
       expect(ct.channels).toEqual([]);
+      // Baselined: a real edit to it is sent.
+      await runSyncJob(edit(3000), deps({ store, eh, ct: fakeCt(set(cloneUser(), MEMBER_NUMBER, "M999999")) }));
+      expect(eh.upserts.map((u) => u.payload)).toEqual([expect.objectContaining({ superFund1_MemberNumber: "M999999" })]);
+    });
+
+    it.each([
+      ["EH was down", { outcome: "retryable", status: 503, detail: "down" }],
+      ["EH refused it", { outcome: "client_error", status: 403, detail: "forbidden" }],
+    ])("never sends super over a fund payroll entered after the write failed because %s", async (_why, write) => {
+      const store = await linkedBefore();
+      expect(await runSyncJob(edit(2000), deps({ store, eh: fakeEh({ id: 40213, superFunds: [], write }), ct: fakeCt(cloneUser()) }))).toMatchObject({ status: "retry" });
+
+      const eh = fakeEh({ id: 40213, superFunds: [FUND] });
+      const ct = fakeCt(set(cloneUser(), 25145108, "Team Lead"));
+      await runSyncJob(edit(3000), deps({ store, eh, ct }));
+
+      expect(eh.upserts.map((u) => u.payload)).toEqual([{ jobTitle: "Team Lead" }]);
+      expect(ct.channels).toEqual([{ id: "chan-1", text: expect.stringMatching(/super.*not sent/i) }]);
     });
 
     it.each([
@@ -3447,6 +3466,20 @@ describe("runSyncJob - super filled in after the link (#266, ADR-0009)", () => {
 
       expect(eh.upserts).toEqual([]);
       expect(ct.channels).toEqual([{ id: "chan-1", text: expect.stringMatching(/super.*not sent/i) }]);
+    });
+
+    it("sends the employee's fix to super when EH took the first write but it still needed a Correction", async () => {
+      const store = await linkedBefore();
+      const incomplete = fakeEh({ id: 40213, superFunds: [], status: "Incomplete", detailedStatus: "Super fund details are incomplete" });
+      expect(await runSyncJob(edit(2000), deps({ store, eh: incomplete, ct: fakeCt(cloneUser()) }))).toMatchObject({ status: "correction" });
+
+      // The fund in EH is the sync's own, and the fix no longer matches it.
+      const eh = fakeEh({ id: 40213, superFunds: [FUND] });
+      const ct = fakeCt(set(cloneUser(), MEMBER_NUMBER, "M999999"));
+      await runSyncJob(edit(3000), deps({ store, eh, ct }));
+
+      expect(eh.upserts.map((u) => u.payload)).toEqual([expect.objectContaining({ superFund1_MemberNumber: "M999999" })]);
+      expect(ct.channels.filter((c) => /not sent/.test(c.text))).toEqual([]);
     });
 
     it("never says EH holds a fund it couldn't look for: with no EH employee recorded, the job retries", async () => {
@@ -3511,7 +3544,7 @@ describe("runSyncJob - a self-managed super fund added after the link (ADR-0009)
 
     expect(await runSyncJob(edit(2000), deps({ store, eh, ct }))).toEqual({
       status: "skipped",
-      reason: "self-managed super fund added: admin told, nothing sent",
+      reason: "self-managed super fund added or changed: admin told, nothing sent",
     });
 
     expect(eh.upserts).toEqual([]);
@@ -3544,6 +3577,40 @@ describe("runSyncJob - a self-managed super fund added after the link (ADR-0009)
     await runSyncJob(edit(2000), deps({ store, ct }));
 
     expect(ct.channels).toEqual([{ id: "chan-1", text: expect.stringMatching(NOTICE) }]);
+  });
+
+  it("tells the admin each time the fund changes, back to an earlier one included", async () => {
+    const store = await linked(userWithoutSuper());
+    const ct = fakeCt(withSmsf());
+    await runSyncJob(edit(2000), deps({ store, ct }));
+    const second = fakeCt(withSmsf("11 111 111 111"));
+    await runSyncJob(edit(3000), deps({ store, ct: second }));
+    const back = fakeCt(withSmsf());
+    await runSyncJob(edit(4000), deps({ store, ct: back }));
+
+    expect([ct, second, back].map((c) => c.channels.length)).toEqual([1, 1, 1]);
+  });
+
+  it("sends one Correction when the job that made the link is delivered again before it finished (ADR-0007)", async () => {
+    const store = fakeGateway();
+    const mapped = applyFieldMap(withSmsf(), fieldMap);
+    const baseline = await baselineAtConfirm(mapped.payload, fieldMap, "test-baseline-key", { smsfAbn: mapped.smsfAbn });
+    store.pending.set(ME, { ctUserId: ME, ehEmployeeId: "40213", confirmedAt: 1, baseline });
+    const eh = fakeEh({ id: 40213, write: { outcome: "validation", status: 400, issues: [{ field: "jobTitle", reason: "too long" }] } });
+    const ct = fakeCt(set(withSmsf(), JOB_TITLE, "Team Lead"));
+    const d = deps({ store, eh, ct });
+    // Evicted after the Correction went out, before the row was saved.
+    const save = store.saveEmployeeLink;
+    store.saveEmployeeLink = async () => {
+      throw new Error("evicted");
+    };
+    await expect(runSyncJob(job(), d)).rejects.toThrow("evicted");
+    store.saveEmployeeLink = save;
+
+    await runSyncJob(job(), d);
+
+    expect(ct.dms).toHaveLength(1);
+    expect(store.rows.get(ME)!.failureCycleCount).toBe(1);
   });
 
   it("sends the notice on the retry when it failed (ADR-0007)", async () => {
@@ -3590,7 +3657,18 @@ describe("runSyncJob - a self-managed super fund added after the link (ADR-0009)
       // It's kept now, so a changed fund is told.
       await runSyncJob(edit(3000), deps({ store, eh, ct: fakeCt(withSmsf("11 111 111 111")) }));
       expect(eh.fundReads).toHaveLength(1);
-      expect(store.rows.get(ME)!.baseline!.smsf).toMatch(/^[0-9a-f]{64}$/);
+      expect(store.rows.get(ME)!.baseline!.smsfFingerprint).toMatch(/^[0-9a-f]{64}$/);
+    });
+
+    it("tells the admin when they switched from a fund with a USI, though EH still holds that one", async () => {
+      const store = await linked(cloneUser());
+      const { smsfFingerprint: _none, ...before } = store.rows.get(ME)!.baseline!;
+      store.rows.set(ME, { ...store.rows.get(ME)!, baseline: before });
+      const ct = fakeCt(withSmsf());
+
+      await runSyncJob(edit(2000), deps({ store, eh: fakeEh({ id: 40213, superFunds: [{ id: 1 }] }), ct }));
+
+      expect(ct.channels.filter((c) => NOTICE.test(c.text))).toHaveLength(1);
     });
 
     it("tells the admin when EH holds no fund, as nobody has set it up", async () => {
@@ -3609,7 +3687,7 @@ describe("runSyncJob - a self-managed super fund added after the link (ADR-0009)
 
       expect(await runSyncJob(edit(2000), deps({ store, eh, ct }))).toMatchObject({ status: "retry" });
       expect(ct.channels).toEqual([]);
-      expect(store.rows.get(ME)!.baseline).not.toHaveProperty("smsf");
+      expect(store.rows.get(ME)!.baseline).not.toHaveProperty("smsfFingerprint");
     });
   });
 });

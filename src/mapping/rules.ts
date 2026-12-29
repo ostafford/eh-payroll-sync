@@ -44,7 +44,7 @@ export interface RuleOutput {
   fields: Record<string, PayloadValue>;
   followUps: string[];
   issues: MappingIssue[];
-  /** A self-managed super fund's ABN, spaces aside. Never sent to EH, logged or stored. */
+  /** A self-managed super fund's ABN, spaces aside. See `MappingResult.smsfAbn`. */
   smsfAbn?: string;
 }
 

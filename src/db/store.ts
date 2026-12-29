@@ -460,7 +460,7 @@ export function parseBaseline(text: string | null): Baseline | null {
       units: b.units,
       ...(filled ? { filled } : {}),
       ...(b.rulesKnown === true ? { rulesKnown: true } : {}),
-      ...(typeof b.smsf === "string" || b.smsf === null ? { smsf: b.smsf } : {}),
+      ...(typeof b.smsfFingerprint === "string" || b.smsfFingerprint === null ? { smsfFingerprint: b.smsfFingerprint } : {}),
     };
   } catch {
     return null;

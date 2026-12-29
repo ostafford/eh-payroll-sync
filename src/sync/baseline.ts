@@ -14,6 +14,7 @@
  */
 import { canonicalJson } from "./canonical.js";
 import type { Baseline } from "./gateway.js";
+import type { EhSuperFund } from "../eh/types.js";
 import type { MappingResult } from "../mapping/apply.js";
 import type { FieldMap } from "../mapping/schema.js";
 
@@ -172,8 +173,8 @@ export async function takeBaseline(
   }
   // A blank unit has no fingerprint, but is known: once filled in, it's a change to send.
   for (const unit of unitsInMap(map)) filled[unit] ??= [];
-  const smsf = smsfAbn == null ? smsfAbn : await hmacHex(key, canonicalJson({ smsfAbn }));
-  return { keyId: await baselineKeyId(secret), units, filled, rulesKnown: true, ...(smsf !== undefined ? { smsf } : {}) };
+  const smsfFingerprint = smsfAbn == null ? smsfAbn : await hmacHex(key, canonicalJson({ smsfAbn }));
+  return { keyId: await baselineKeyId(secret), units, filled, rulesKnown: true, ...(smsfFingerprint !== undefined ? { smsfFingerprint } : {}) };
 }
 
 /**
@@ -202,10 +203,15 @@ export function withSuperBlank(before: Baseline): Baseline {
   return { ...before, filled: { ...before.filled, [UNIT.super]: [] } };
 }
 
-/** Undoes {@link withSuperBlank}: super goes back to undecided, so the next sync asks EH again. */
-export function withSuperUndecided(before: Baseline): Baseline {
-  const { [UNIT.super]: _super, ...filled } = before.filled ?? {};
-  return { ...before, filled };
+/**
+ * Whether an EH super fund is the one in the mapped `payload`: the same USI
+ * and member number, spacing and case aside. A fund's name is typed freely,
+ * so it isn't compared. One missing either (a partly filled one) is never the same.
+ */
+export function isSameFund(payload: Record<string, unknown>, fund: EhSuperFund): boolean {
+  const plain = (v: unknown) => String(v ?? "").replace(/[\s-]/g, "").toLowerCase();
+  const same = (ours: unknown, theirs: unknown) => plain(ours) !== "" && plain(ours) === plain(theirs);
+  return same(payload.superFund1_ProductCode, fund.superProduct?.productCode) && same(payload.superFund1_MemberNumber, fund.memberNumber);
 }
 
 /**

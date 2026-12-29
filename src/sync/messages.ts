@@ -670,7 +670,7 @@ export function clearedFieldsMessage(cleared: readonly string[], heldBack: reado
 export function superNotSentMessage(ref: PersonRef): string {
   return clamp(
     sections(
-      `${personLabel(ref)}: super in Connecteam was not sent, because Employment Hero already holds a super fund for them and the sync can't tell which is newer.`,
+      `${personLabel(ref)}: super in Connecteam was not sent, because Employment Hero already holds a different super fund for them and the sync can't tell which is newer.`,
       "Compare the two, and if Connecteam's is right, update the super fund by hand in Employment Hero. Otherwise no action is needed. Any later change to their super in Connecteam is sent as usual.",
     ),
   );

@@ -1,4 +1,4 @@
-/** `.dev.vars` for the leave scripts: the file first, then the shell. */
+/** `.dev.vars` for the leave scripts and the super check: the file first, then the shell. */
 import { readFileSync } from "node:fs";
 import { parseDevVars } from "./deploy-config.js";
 

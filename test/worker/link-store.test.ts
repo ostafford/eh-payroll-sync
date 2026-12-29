@@ -113,9 +113,9 @@ describe("linked state on employee_map", () => {
 
   it("keeps a Baseline's self-managed fund fingerprint, and that there was none", async () => {
     await store.saveEmployeeLink(link);
-    for (const smsf of ["fp-smsf", null]) {
-      await store.markLinked(7, 5000, { ...baseline, smsf });
-      expect((await store.getEmployeeLink(7))!.baseline).toEqual({ ...baseline, smsf });
+    for (const smsfFingerprint of ["fp-smsf", null]) {
+      await store.markLinked(7, 5000, { ...baseline, smsfFingerprint });
+      expect((await store.getEmployeeLink(7))!.baseline).toEqual({ ...baseline, smsfFingerprint });
     }
   });
 

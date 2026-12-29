@@ -11,9 +11,8 @@ import { applyFieldMap, leftOutBy, type ConnecteamUser } from "../../src/mapping
 import type { FieldMap } from "../../src/mapping/schema.js";
 import type { EhSuperFund } from "../../src/eh/types.js";
 import { FOLLOW_UP } from "../../src/mapping/rules.js";
-import { UNIT, unitsOf } from "../../src/sync/baseline.js";
+import { isSameFund, UNIT, unitsOf } from "../../src/sync/baseline.js";
 import { mapAtOnce } from "./map-at-once.js";
-import { differingDetails, withSuperFunds } from "./link-details.js";
 
 /** A Linked employee, by id. */
 export interface LinkedPair {
@@ -40,9 +39,6 @@ export interface SuperCheckResult {
   unchecked: LinkedPair[];
 }
 
-/** What tells one fund from another. Its name is typed freely, and the allocation is the sync's own constant. */
-const IDENTIFYING = ["superFund1_ProductCode", "superFund1_MemberNumber"];
-
 /** EH fund lists read at once: a few, to stay well inside EH's rate limit. */
 const READS_AT_ONCE = 4;
 
@@ -60,8 +56,7 @@ export async function superCheck({ linked, users, fieldMap, readFunds }: SuperCh
     if (funds === null) return "unchecked";
     if (funds.length === 0) return "noFund";
     if (!ours) return "differs";
-    const fund = Object.fromEntries(Object.entries(ours).filter(([field]) => IDENTIFYING.includes(field)));
-    return funds.some((f) => differingDetails(fund, withSuperFunds({}, [f]), fieldMap).length === 0) ? null : "differs";
+    return funds.some((f) => isSameFund(ours, f)) ? null : "differs";
   };
 
   const verdicts = await mapAtOnce(linked, READS_AT_ONCE, verdictOf);

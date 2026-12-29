@@ -68,7 +68,7 @@ export interface Baseline {
    * admin (ADR-0009). Absent on a Baseline taken before it was kept, or with
    * no super rule in the field map.
    */
-  smsf?: string | null;
+  smsfFingerprint?: string | null;
 }
 
 /** One `pending_link` row: a link the admin confirmed, waiting for the person's first approval. */
