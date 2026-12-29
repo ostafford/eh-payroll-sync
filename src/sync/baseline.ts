@@ -14,6 +14,7 @@
  */
 import { canonicalJson } from "./canonical.js";
 import type { Baseline } from "./gateway.js";
+import type { MappingResult } from "../mapping/apply.js";
 import type { FieldMap } from "../mapping/schema.js";
 
 /**
@@ -149,13 +150,15 @@ export async function baselineKeyId(secret: string): Promise<string> {
 /**
  * The Baseline of a mapped payload: one fingerprint per unit. The unit name is
  * part of what's signed, so two units holding the same values still differ.
- * The pay-run unit signs only {@link PAY_RATE_KEYS}.
+ * The pay-run unit signs only {@link PAY_RATE_KEYS}. `smsfAbn` is the mapping's
+ * own ({@link MappingResult.smsfAbn}): kept beside the units, as a fingerprint.
  */
 export async function takeBaseline(
   payload: Record<string, unknown>,
   map: BaselineMap,
   secret: string,
   unmapped: readonly string[] = [],
+  smsfAbn?: MappingResult["smsfAbn"],
 ): Promise<Baseline> {
   if (!secret) throw new Error("BASELINE_KEY is not set");
   const key = await hmacKey(secret);
@@ -169,7 +172,8 @@ export async function takeBaseline(
   }
   // A blank unit has no fingerprint, but is known: once filled in, it's a change to send.
   for (const unit of unitsInMap(map)) filled[unit] ??= [];
-  return { keyId: await baselineKeyId(secret), units, filled, rulesKnown: true };
+  const smsf = smsfAbn == null ? smsfAbn : await hmacHex(key, canonicalJson({ smsfAbn }));
+  return { keyId: await baselineKeyId(secret), units, filled, rulesKnown: true, ...(smsf !== undefined ? { smsf } : {}) };
 }
 
 /**
@@ -238,9 +242,9 @@ export async function baselineAtConfirm(
   payload: Record<string, unknown>,
   map: BaselineMap,
   secret: string,
-  opts: { useConnecteam?: readonly string[]; unmapped?: readonly string[] } = {},
+  opts: { useConnecteam?: readonly string[]; unmapped?: readonly string[]; smsfAbn?: MappingResult["smsfAbn"] | undefined } = {},
 ): Promise<Baseline> {
-  const b = await takeBaseline(payload, map, secret, opts.unmapped);
+  const b = await takeBaseline(payload, map, secret, opts.unmapped, opts.smsfAbn);
   const units = { ...b.units };
   const filled = { ...b.filled };
   delete units[UNIT.payRun];

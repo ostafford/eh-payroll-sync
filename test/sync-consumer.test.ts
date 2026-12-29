@@ -12,6 +12,7 @@ import {
 } from "../src/sync/consumer.js";
 import { CORRECTION_NOTICE_DEDUPE_MS } from "../src/sync/notices.js";
 import { baselineAtConfirm, takeBaseline } from "../src/sync/baseline.js";
+import { payloadHash } from "../src/sync/canonical.js";
 import type { SyncJob } from "../src/sync/job.js";
 import type { Baseline, EmployeeLink } from "../src/sync/gateway.js";
 import type { CtResult, PayRate } from "../src/connecteam/types.js";
@@ -3470,6 +3471,145 @@ describe("runSyncJob - super filled in after the link (#266, ADR-0009)", () => {
 
       expect(sentFields(eh).at(-1)).toEqual(SUPER_FIELDS);
       expect(eh.fundReads).toEqual([]);
+    });
+  });
+});
+
+describe("runSyncJob - a self-managed super fund added after the link (ADR-0009)", () => {
+  const ME = 17760356;
+  const ABN = 42920783;
+  const JOB_TITLE = 25145108;
+  const NOTICE = /Self-managed super fund/;
+
+  const set = (user: ConnecteamUser, customFieldId: number, value: string) => {
+    user.customFields.find((f) => f.customFieldId === customFieldId)!.value = value;
+    return user;
+  };
+  const withSmsf = (abn = "68 657 495 890") => set(userWithoutSuper(), ABN, abn);
+  const edit = (ts: number) => job({ reason: "profile_update", eventTimestamp: ts });
+
+  /** Linked by one real sync's worth of state: the Baseline and payload hash of `pack`. */
+  async function linked(pack: ConnecteamUser) {
+    const mapped = applyFieldMap(pack, fieldMap);
+    const baseline = await takeBaseline(mapped.payload, fieldMap, "test-baseline-key", [], mapped.smsfAbn);
+    return fakeGateway({
+      ctUserId: ME,
+      ehEmployeeId: "40213",
+      lastSyncedTs: 1000,
+      lastOutcome: "ok",
+      externalId: String(ME),
+      lastPayloadHash: await payloadHash(mapped.payload),
+      linkedAt: 500_000,
+      baseline,
+    });
+  }
+
+  it("tells the admin once to add it by hand, writes nothing to EH, and keeps the ABN out of the notice and the store", async () => {
+    const store = await linked(userWithoutSuper());
+    const eh = fakeEh({ id: 40213 });
+    const ct = fakeCt(withSmsf());
+
+    expect(await runSyncJob(edit(2000), deps({ store, eh, ct }))).toEqual({
+      status: "skipped",
+      reason: "self-managed super fund added: admin told, nothing sent",
+    });
+
+    expect(eh.upserts).toEqual([]);
+    expect(ct.dms).toEqual([]);
+    expect(ct.channels).toHaveLength(1);
+    expect(ct.channels[0]!.text).toContain("Sam Rivera (17760356)");
+    expect(ct.channels[0]!.text).toMatch(NOTICE);
+    const kept = JSON.stringify([ct.channels, [...store.rows], store.log, [...store.meta]]);
+    for (const abn of ["68 657 495 890", "68657495890"]) expect(kept).not.toContain(abn);
+    expect(store.rows.get(ME)!.lastOutcome).toBe("ok");
+  });
+
+  it("says nothing more on a later unrelated edit, which sends only what it changed", async () => {
+    const store = await linked(userWithoutSuper());
+    await runSyncJob(edit(2000), deps({ store, ct: fakeCt(withSmsf()) }));
+
+    const eh = fakeEh({ id: 40213 });
+    // Past the claim's window: it's the Baseline that keeps it quiet. Spacing isn't a change.
+    const ct = fakeCt(set(withSmsf("68657495890"), JOB_TITLE, "Team Lead"));
+    await runSyncJob(edit(3000), deps({ store, eh, ct, now: () => 1_000_000 + 48 * 60 * 60 * 1000 }));
+
+    expect(ct.channels).toEqual([]);
+    expect(eh.upserts.map((u) => u.payload)).toEqual([{ jobTitle: "Team Lead" }]);
+  });
+
+  it("tells the admin again when the fund's ABN changes", async () => {
+    const store = await linked(withSmsf());
+    const ct = fakeCt(withSmsf("11 111 111 111"));
+
+    await runSyncJob(edit(2000), deps({ store, ct }));
+
+    expect(ct.channels).toEqual([{ id: "chan-1", text: expect.stringMatching(NOTICE) }]);
+  });
+
+  it("sends the notice on the retry when it failed (ADR-0007)", async () => {
+    const store = await linked(userWithoutSuper());
+    const ct = fakeCt(withSmsf());
+    ct.failSends.set("chan-1", 1);
+
+    expect(await runSyncJob(edit(2000), deps({ store, ct }))).toMatchObject({ status: "retry" });
+    await runSyncJob(edit(2000), deps({ store, ct }));
+
+    expect(ct.channels).toHaveLength(1);
+  });
+
+  it("tells the admin at the link when it was added since the pair was confirmed (ADR-0014)", async () => {
+    const store = fakeGateway();
+    const mapped = applyFieldMap(userWithoutSuper(), fieldMap);
+    const baseline = await baselineAtConfirm(mapped.payload, fieldMap, "test-baseline-key", { smsfAbn: mapped.smsfAbn });
+    store.pending.set(ME, { ctUserId: ME, ehEmployeeId: "40213", confirmedAt: 1, baseline });
+    const eh = fakeEh({ id: 40213 });
+    const ct = fakeCt(withSmsf());
+
+    expect(await runSyncJob(job(), deps({ store, eh, ct }))).toMatchObject({ status: "synced" });
+
+    expect(ct.channels.map((c) => c.text)).toEqual([expect.stringMatching(/^🔗/), expect.stringMatching(NOTICE)]);
+    expect(eh.upserts).toEqual([]);
+  });
+
+  describe("a Baseline stored before self-managed funds were kept in it", () => {
+    async function linkedBefore() {
+      const store = await linked(userWithoutSuper());
+      const row = store.rows.get(ME)!;
+      store.rows.set(ME, { ...row, baseline: baselineBeforeRulesKnown(row.baseline!) });
+      return store;
+    }
+
+    it("says nothing when EH holds a fund: payroll may have set it up already", async () => {
+      const store = await linkedBefore();
+      const eh = fakeEh({ id: 40213, superFunds: [{ id: 1 }] });
+      const ct = fakeCt(withSmsf());
+
+      await runSyncJob(edit(2000), deps({ store, eh, ct }));
+      expect(ct.channels).toEqual([]);
+
+      // It's kept now, so a changed fund is told.
+      await runSyncJob(edit(3000), deps({ store, eh, ct: fakeCt(withSmsf("11 111 111 111")) }));
+      expect(eh.fundReads).toHaveLength(1);
+      expect(store.rows.get(ME)!.baseline!.smsf).toMatch(/^[0-9a-f]{64}$/);
+    });
+
+    it("tells the admin when EH holds no fund, as nobody has set it up", async () => {
+      const store = await linkedBefore();
+      const ct = fakeCt(withSmsf());
+
+      await runSyncJob(edit(2000), deps({ store, eh: fakeEh({ id: 40213, superFunds: [] }), ct }));
+
+      expect(ct.channels).toEqual([{ id: "chan-1", text: expect.stringMatching(NOTICE) }]);
+    });
+
+    it("retries, telling nobody, when EH's funds can't be read", async () => {
+      const store = await linkedBefore();
+      const eh = fakeEh({ id: 40213, superFunds: { outcome: "retryable", status: 503, detail: "down" } });
+      const ct = fakeCt(withSmsf());
+
+      expect(await runSyncJob(edit(2000), deps({ store, eh, ct }))).toMatchObject({ status: "retry" });
+      expect(ct.channels).toEqual([]);
+      expect(store.rows.get(ME)!.baseline).not.toHaveProperty("smsf");
     });
   });
 });

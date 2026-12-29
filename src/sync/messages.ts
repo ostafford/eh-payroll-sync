@@ -30,6 +30,7 @@
  * audit log only. Each recognised field maps to a curated, actionable line;
  * anything unrecognised falls back to one generic-but-actionable instruction.
  */
+import { FOLLOW_UP } from "../mapping/rules.js";
 import type { EhFieldError, UnusableAnswer } from "../eh/errors.js";
 import type { ExistingMatch, MatchKey } from "./precheck.js";
 import type { RollupKind } from "./gateway.js";
@@ -671,6 +672,20 @@ export function superNotSentMessage(ref: PersonRef): string {
     sections(
       `${personLabel(ref)}: super in Connecteam was not sent, because Employment Hero already holds a super fund for them and the sync can't tell which is newer.`,
       "Compare the two, and if Connecteam's is right, update the super fund by hand in Employment Hero. Otherwise no action is needed. Any later change to their super in Connecteam is sent as usual.",
+    ),
+  );
+}
+
+/**
+ * Manual-follow-up notice -> the admin channel, when a Linked employee's
+ * self-managed super fund is new or its ABN changed since their Baseline
+ * (ADR-0009). Informational, like {@link clearedFieldsMessage}, and never the ABN.
+ */
+export function smsfAddedMessage(ref: PersonRef): string {
+  return clamp(
+    sections(
+      `${personLabel(ref)} added or changed a self-managed super fund in Connecteam, which the sync doesn't send:`,
+      bulletList([FOLLOW_UP.smsfSuper]),
     ),
   );
 }

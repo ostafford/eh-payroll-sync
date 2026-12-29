@@ -44,6 +44,8 @@ export interface RuleOutput {
   fields: Record<string, PayloadValue>;
   followUps: string[];
   issues: MappingIssue[];
+  /** A self-managed super fund's ABN, spaces aside. Never sent to EH, logged or stored. */
+  smsfAbn?: string;
 }
 
 function read(user: ConnecteamUser, customFieldId: number): { value: unknown; label: string } {
@@ -156,6 +158,7 @@ export function applySuper(user: ConnecteamUser, sup: NonNullable<Rules>["super"
   if (hasAbn) {
     // Self-managed fund - not synced; payroll sets it up by hand.
     out.followUps.push(FOLLOW_UP.smsfSuper);
+    out.smsfAbn = String(abn.value).replace(/\s/g, "");
     return out;
   }
 

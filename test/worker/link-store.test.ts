@@ -111,6 +111,14 @@ describe("linked state on employee_map", () => {
     expect((await store.getEmployeeLink(7))!.baseline).toEqual(known);
   });
 
+  it("keeps a Baseline's self-managed fund fingerprint, and that there was none", async () => {
+    await store.saveEmployeeLink(link);
+    for (const smsf of ["fp-smsf", null]) {
+      await store.markLinked(7, 5000, { ...baseline, smsf });
+      expect((await store.getEmployeeLink(7))!.baseline).toEqual({ ...baseline, smsf });
+    }
+  });
+
   it("a baseline that can't be read comes back as null, not an error", async () => {
     await store.saveEmployeeLink(link);
     await env.DB.prepare("UPDATE employee_map SET linked_at = 1, baseline = 'not json' WHERE ct_user_id = 7").run();
