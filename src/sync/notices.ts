@@ -46,6 +46,8 @@ export type NoticeKind =
   | "link_blocked"
   | "payroll_id_changed"
   | "cleared_field"
+  | "super_not_sent"
+  | "smsf_added"
   | "baseline_key_changed"
   | "bulk_summary";
 

@@ -27,6 +27,20 @@ export const fieldMap = parseFieldMap(
 
 export const cloneUser = (): ConnecteamUser => structuredClone(syntheticUser);
 
+/** The synthetic pack with every super answer blank. */
+export function userWithoutSuper(): ConnecteamUser {
+  const user = cloneUser();
+  const { usiField, abnField, fundNameField, memberNumberField } = fieldMap.rules!.super!;
+  for (const f of user.customFields) if ([usiField, abnField, fundNameField, memberNumberField].includes(f.customFieldId)) f.value = "";
+  return user;
+}
+
+/** A Baseline taken while super was blank, as the code before #266 stored it: no `super` entry, no `rulesKnown`. */
+export function baselineBeforeRulesKnown({ keyId, units, filled }: Baseline): Baseline {
+  const { super: _super, ...rest } = filled!;
+  return { keyId, units, filled: rest };
+}
+
 // --- fakes -----------------------------------------------------------------
 
 export function fakeGateway(
@@ -176,6 +190,7 @@ export function fakeGateway(
         lastPayloadHash: prev?.lastPayloadHash ?? null,
         failureCycleCount: count,
         ...keepKey(prev),
+        ...(prev?.linkedAt !== undefined ? { linkedAt: prev.linkedAt, baseline: prev.baseline ?? null } : {}),
       });
     },
     async appendSyncLog(entry) {
@@ -208,6 +223,8 @@ export interface EhStub {
   existing?: Partial<Record<"emailAddress" | "taxFileNumber" | "firstName", Array<Record<string, unknown>>>>;
   /** Forced result for every findEmployees call. */
   find?: unknown;
+  /** The super funds EH holds (none by default), or a forced result (e.g. EH down). Read at each call, so a test can change it. */
+  superFunds?: Array<Record<string, unknown>> | { outcome: string; status: number; detail: string };
 }
 
 export type CtFake = SyncDeps["ct"] & {
@@ -225,6 +242,8 @@ export type EhFake = SyncDeps["eh"] & {
   getKeys: string[];
   /** Every `$filter` the Pre-create check sent. */
   finds: string[];
+  /** The EH employee id of every `listSuperFunds` call, in order. */
+  fundReads: string[];
 };
 
 export function fakeCt(user: ConnecteamUser | null, userOutcome: "ok" | "retryable" | "error" = "ok"): CtFake {
@@ -269,11 +288,18 @@ export function fakeEh(stub: EhStub = {}): EhFake {
   let last: Record<string, unknown> = { ...(stub.current ?? {}) };
   const upserts: Array<{ externalId: string; payload: Record<string, unknown>; current?: unknown }> = [];
   const finds: string[] = [];
+  const fundReads: string[] = [];
   return {
     upserts,
     gets: 0,
     getKeys: [],
     finds,
+    fundReads,
+    async listSuperFunds(ehEmployeeId: string) {
+      fundReads.push(ehEmployeeId);
+      const funds = stub.superFunds ?? [];
+      return Array.isArray(funds) ? { outcome: "ok", data: funds } : funds;
+    },
     async findEmployees(filter: string) {
       finds.push(filter);
       if (stub.find) return stub.find;

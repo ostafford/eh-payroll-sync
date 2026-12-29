@@ -455,7 +455,13 @@ export function parseBaseline(text: string | null): Baseline | null {
       Object.values(b.filled).every((v) => Array.isArray(v) && v.every((f) => typeof f === "string"))
         ? b.filled
         : undefined;
-    return { keyId: b.keyId, units: b.units, ...(filled ? { filled } : {}) };
+    return {
+      keyId: b.keyId,
+      units: b.units,
+      ...(filled ? { filled } : {}),
+      ...(b.rulesKnown === true ? { rulesKnown: true } : {}),
+      ...(typeof b.smsfFingerprint === "string" || b.smsfFingerprint === null ? { smsfFingerprint: b.smsfFingerprint } : {}),
+    };
   } catch {
     return null;
   }

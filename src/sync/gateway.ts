@@ -55,6 +55,20 @@ export interface Baseline {
    * (#152). Absent on a Baseline taken before it existed.
    */
   filled?: Record<string, string[]>;
+  /**
+   * `filled` lists the units the field map's `rules` build (super, tax
+   * declaration) too, blank or not (#266), so one missing from it was added
+   * to the map later. Absent on a Baseline taken before that: a missing
+   * `super` there may just have been blank.
+   */
+  rulesKnown?: true;
+  /**
+   * The fingerprint of their self-managed super fund's ABN, or null for none.
+   * Not a unit: nothing about it is ever sent, but a new one is told to the
+   * admin (ADR-0009). Absent on a Baseline taken before it was kept, or with
+   * no super rule in the field map.
+   */
+  smsfFingerprint?: string | null;
 }
 
 /** One `pending_link` row: a link the admin confirmed, waiting for the person's first approval. */

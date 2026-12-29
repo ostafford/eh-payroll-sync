@@ -49,6 +49,12 @@ export interface MappingResult {
   /** Valid data that still needs a human step in EH (non-resident, SMSF, ...). */
   followUps: string[];
   /**
+   * The ABN of a self-managed super fund, which `payload` leaves out as the
+   * sync never sends one: null when there's none, absent when the field map
+   * has no super rule. As sensitive as the payload: only ever hashed, never stored, logged or sent.
+   */
+  smsfAbn?: string | null;
+  /**
    * Plain-language reasons the all-or-nothing pay-run set could not be completed
    * for this employee while `employmentHero.perEmployeeRate` is on (issue #42) -
    * e.g. no Connecteam pay rate on file, an unsupported `rateType`, or a missing
@@ -433,8 +439,11 @@ export function applyFieldMap(
   if (map.rules?.taxDeclaration) {
     mergeRuleOutput(acc, applyTaxDeclaration(user, map.rules.taxDeclaration));
   }
+  let smsfAbn: string | null | undefined;
   if (map.rules?.super) {
-    mergeRuleOutput(acc, applySuper(user, map.rules.super));
+    const sup = applySuper(user, map.rules.super);
+    mergeRuleOutput(acc, sup);
+    smsfAbn = sup.smsfAbn ?? null;
   }
   for (const [key, value] of Object.entries(map.rules?.constants ?? {})) {
     acc.payload[key] = value;
@@ -470,6 +479,7 @@ export function applyFieldMap(
     payload: acc.payload,
     issues: acc.issues,
     followUps: acc.followUps,
+    ...(smsfAbn !== undefined ? { smsfAbn } : {}),
     payRunIssues,
     payRunBlocking,
     payRunDefaultsComplete,

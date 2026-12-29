@@ -14,6 +14,8 @@
  */
 import { canonicalJson } from "./canonical.js";
 import type { Baseline } from "./gateway.js";
+import type { EhSuperFund } from "../eh/types.js";
+import type { MappingResult } from "../mapping/apply.js";
 import type { FieldMap } from "../mapping/schema.js";
 
 /**
@@ -114,13 +116,15 @@ export function unitsOf(
 }
 
 /**
- * Every unit the field map can fill, blank or not: its `fields` rules, and the
- * pay-run set when the map builds one. A unit missing from a Baseline's
+ * Every unit the field map can fill, blank or not: its `fields` rules, the
+ * units its `rules` build (#266), and the pay-run set when the map builds one. A unit missing from a Baseline's
  * `filled` that's in here now was added to the map after it (#152).
  */
 function unitsInMap(map: BaselineMap): string[] {
   const constants = constantsOf(map);
   const units = new Set((map.fields ?? []).filter((f) => !constants.has(f.eh)).map((f) => unitOf(f.eh)));
+  if (map.rules?.super) units.add(UNIT.super);
+  if (map.rules?.taxDeclaration) units.add(UNIT.taxDeclaration);
   const eh = map.employmentHero;
   if (eh?.defaults || eh?.perEmployeeRate) units.add(UNIT.payRun);
   return [...units];
@@ -147,13 +151,15 @@ export async function baselineKeyId(secret: string): Promise<string> {
 /**
  * The Baseline of a mapped payload: one fingerprint per unit. The unit name is
  * part of what's signed, so two units holding the same values still differ.
- * The pay-run unit signs only {@link PAY_RATE_KEYS}.
+ * The pay-run unit signs only {@link PAY_RATE_KEYS}. `smsfAbn` is the mapping's
+ * own ({@link MappingResult.smsfAbn}): kept beside the units, as a fingerprint.
  */
 export async function takeBaseline(
   payload: Record<string, unknown>,
   map: BaselineMap,
   secret: string,
   unmapped: readonly string[] = [],
+  smsfAbn?: MappingResult["smsfAbn"],
 ): Promise<Baseline> {
   if (!secret) throw new Error("BASELINE_KEY is not set");
   const key = await hmacKey(secret);
@@ -167,7 +173,8 @@ export async function takeBaseline(
   }
   // A blank unit has no fingerprint, but is known: once filled in, it's a change to send.
   for (const unit of unitsInMap(map)) filled[unit] ??= [];
-  return { keyId: await baselineKeyId(secret), units, filled };
+  const smsfFingerprint = smsfAbn == null ? smsfAbn : await hmacHex(key, canonicalJson({ smsfAbn }));
+  return { keyId: await baselineKeyId(secret), units, filled, rulesKnown: true, ...(smsfFingerprint !== undefined ? { smsfFingerprint } : {}) };
 }
 
 /**
@@ -178,6 +185,33 @@ export async function takeBaseline(
 export function newUnits(before: Baseline, now: Baseline): string[] {
   const known = new Set(Object.keys(before.filled ?? before.units));
   return Object.keys(now.filled ?? now.units).filter((unit) => !known.has(unit));
+}
+
+/**
+ * Whether super is filled in `now` but `before` can't say if that's a change
+ * (#266): a Baseline taken before its `rules` units were listed has no
+ * `super` entry both when super was blank and when the map had no super rule
+ * yet. One with no `filled` record at all is left to {@link newUnits}.
+ */
+export function superUndecided(before: Baseline, now: Baseline): boolean {
+  if (before.rulesKnown || !before.filled || UNIT.super in before.filled) return false;
+  return (now.filled?.[UNIT.super] ?? []).length > 0;
+}
+
+/** `before` with super recorded as blank when it was taken, so super filled in since is a change to send. */
+export function withSuperBlank(before: Baseline): Baseline {
+  return { ...before, filled: { ...before.filled, [UNIT.super]: [] } };
+}
+
+/**
+ * Whether an EH super fund is the one in the mapped `payload`: the same USI
+ * and member number, spacing and case aside. A fund's name is typed freely,
+ * so it isn't compared. One missing either (a partly filled one) is never the same.
+ */
+export function isSameFund(payload: Record<string, unknown>, fund: EhSuperFund): boolean {
+  const plain = (v: unknown) => String(v ?? "").replace(/[\s-]/g, "").toLowerCase();
+  const same = (ours: unknown, theirs: unknown) => plain(ours) !== "" && plain(ours) === plain(theirs);
+  return same(payload.superFund1_ProductCode, fund.superProduct?.productCode) && same(payload.superFund1_MemberNumber, fund.memberNumber);
 }
 
 /**
@@ -214,9 +248,9 @@ export async function baselineAtConfirm(
   payload: Record<string, unknown>,
   map: BaselineMap,
   secret: string,
-  opts: { useConnecteam?: readonly string[]; unmapped?: readonly string[] } = {},
+  opts: { useConnecteam?: readonly string[]; unmapped?: readonly string[]; smsfAbn?: MappingResult["smsfAbn"] | undefined } = {},
 ): Promise<Baseline> {
-  const b = await takeBaseline(payload, map, secret, opts.unmapped);
+  const b = await takeBaseline(payload, map, secret, opts.unmapped, opts.smsfAbn);
   const units = { ...b.units };
   const filled = { ...b.filled };
   delete units[UNIT.payRun];
@@ -225,5 +259,5 @@ export async function baselineAtConfirm(
     delete units[unit];
     filled[unit] = [];
   }
-  return { keyId: b.keyId, units, filled };
+  return { ...b, units, filled };
 }

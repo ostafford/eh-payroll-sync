@@ -117,12 +117,15 @@ export class EhPayrollClient {
   /**
    * One employee's super funds (#236). The bulk list leaves out a fund with
    * no USI product, name and member number too; this list holds it. For the
-   * link stage, read-only.
+   * link stage, the super check, and a sync whose Baseline can't say whether
+   * super changed (#266). An answer that isn't a list is a failed read, never
+   * "no funds": the sync sends super when there are none. Read-only.
    */
   async listSuperFunds(employeeId: string): Promise<EhResult<EhSuperFund[]>> {
     const r = await this.#get(`/employee/${encodeURIComponent(employeeId)}/superfund`);
-    if (r.kind === "success") return { outcome: "ok", data: Array.isArray(r.body) ? (r.body as EhSuperFund[]) : [] };
-    return toResult(r);
+    if (r.kind !== "success") return toResult(r);
+    if (!Array.isArray(r.body)) return { outcome: "retryable", status: r.status, detail: "super fund list wasn't a list" };
+    return { outcome: "ok", data: r.body as EhSuperFund[] };
   }
 
   /**
