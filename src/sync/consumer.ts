@@ -58,6 +58,7 @@ import {
   payrollIdChangedMessage,
   clearedFieldsMessage,
   baselineKeyChangedMessage,
+  superNotSentMessage,
   type LinkBlock,
   type LinkBlockContext,
   type PersonRef,
@@ -70,9 +71,11 @@ import {
   changedUnits,
   clearedFields,
   newUnits,
+  superUndecided,
   takeBaseline,
   unitOf,
   UNIT,
+  withSuperBlank,
   type GroupUnit,
   type PayRunKey,
 } from "./baseline.js";
@@ -98,7 +101,7 @@ export interface SyncDeps {
     ConnecteamClient,
     "getUser" | "getPayRate" | "sendDirectMessage" | "sendChannelMessage"
   >;
-  eh: Pick<EhPayrollClient, "upsertByExternalId" | "getByExternalId" | "findEmployees" | "getEmployee" | "setExternalId">;
+  eh: Pick<EhPayrollClient, "upsertByExternalId" | "getByExternalId" | "findEmployees" | "getEmployee" | "setExternalId" | "listSuperFunds">;
   /**
    * `getPendingLink`: a confirmed link is made on the first approval, and a
    * "New hire, not this person" row skips the Pre-create check.
@@ -804,11 +807,6 @@ async function linkOnApproval(
   const { ctUserId } = person;
   // Before any write, so a missing key can't leave a link without a Baseline.
   const now = await takeBaseline(linking.payload, deps.fieldMap, deps.baselineKey, linking.unmapped);
-  const baseline = linking.confirmed ?? now;
-  // What the changed-units sync right after the link sends (#230), named in
-  // the Link notice: changed since confirmation, less units new to the
-  // Baseline, cleared ones and ones with a mapping issue (none of them sent).
-  const toSend = linking.confirmed ? unitsToSend(linking.confirmed, now, linking.unmapped) : [];
 
   const other = await deps.store.findByEhEmployeeId(ehEmployeeId);
   if (other !== null && other !== ctUserId) {
@@ -864,6 +862,17 @@ async function linkOnApproval(
   const weSetIt = (meta[wroteKey] ?? 0) > 0;
   const replaced = (meta[replacedKey] ?? 0) > 0;
 
+  // Super the stored Baseline can't decide on (#266) is settled before the
+  // Link notice, so the notice names it when it's sent.
+  const settled = linking.confirmed ? await settleSuper(deps, linking.confirmed, now, ehEmployeeId) : null;
+  if (settled && settled.outcome !== "ok") return ehRetry(settled);
+  const confirmed = settled?.data ?? null;
+  const baseline = confirmed ?? now;
+  // What the changed-units sync right after the link sends (#230), named in
+  // the Link notice: changed since confirmation, less units new to the
+  // Baseline, cleared ones and ones with a mapping issue (none of them sent).
+  const toSend = confirmed ? unitsToSend(confirmed, now, linking.unmapped) : [];
+
   // In a burst a plain notice rolls up into the Bulk summary (#193). One
   // naming details that differ asks the admin to check them, so it's sent.
   // Counted before the claim, so a failed count leaves nothing claimed.
@@ -904,7 +913,7 @@ async function linkOnApproval(
       // With a Baseline from confirmation the changed-units sync follows, and
       // stores the hash and event time itself: either stored now would stop
       // its retry (as identical, or as stale) before it sent anything.
-      ...(linking.confirmed ? { lastPayloadHash: null, lastSyncedTs: null } : {}),
+      ...(confirmed ? { lastPayloadHash: null, lastSyncedTs: null } : {}),
     },
     linking.now,
     baseline,
@@ -939,7 +948,7 @@ async function syncChangedUnits(
 ): Promise<SyncJobOutcome> {
   const { link, mapped } = sync;
   const { ctUserId } = link;
-  const { baseline } = link;
+  let { baseline } = link;
   // Nothing sent to EH: store the hash so the next identical delivery stops
   // at the hash check. The outcome is saved as it was (the store would clear
   // one it isn't given), so an open follow-up stays open for the recheck.
@@ -985,6 +994,24 @@ async function syncChangedUnits(
   const payRunUnmapped: PayRunKey[] = rateUnusable && baseline.units[UNIT.payRun] ? ["rate"] : [];
   const unmapped = [...mapped.issues.map((i) => i.ehField), ...payRunUnmapped];
   const current = await takeBaseline(mapped.payload, deps.fieldMap, deps.baselineKey, unmapped);
+  // Super filled in, and a Baseline from before #266 can't say whether that's
+  // a change: sent only if EH holds no fund. Saved before the write, so a
+  // retry after it doesn't take the fund the sync just added for EH's own.
+  const settled = await settleSuper(deps, baseline, current, link.ehEmployeeId);
+  if (settled.outcome !== "ok") return ehRetry(settled);
+  if (settled.data !== baseline) {
+    baseline = settled.data;
+    await deps.store.saveBaseline(ctUserId, baseline);
+  }
+  if (superUndecided(baseline, current)) {
+    const key = await noticeKey("super_not_sent", ctUserId, [sync.hash]);
+    if (await shouldPostNotice(deps.store, key, FOLLOW_UP_NOTICE_DEDUPE_MS, sync.now())) {
+      const sent = await sendClaimed(deps.store, key, ctUserId, "super_not_sent", () =>
+        deps.ct.sendChannelMessage(deps.adminChannelId, superNotSentMessage(sync.person)),
+      );
+      if (!sent) return sendFailed("super_not_sent");
+    }
+  }
   const changed = new Set(changedUnits(baseline, current));
   // A field blanked in Connecteam (or a group now partly blank) isn't sent:
   // nothing clears an EH field safely (#135), and a group goes whole or not
@@ -1108,6 +1135,25 @@ function unitsToSend(before: Baseline, now: Baseline, unmapped: readonly string[
   return changedUnits(before, now).filter((u) => !skipped.has(u));
 }
 
+/**
+ * A Baseline from before #266 that can't say whether super was blank when it
+ * was taken ({@link superUndecided}): EH decides (ADR-0009). With no super
+ * fund in EH there's nothing to overwrite, so super counts as blank then, and
+ * is sent as a change. Otherwise `before` comes back as it was, so super is
+ * new to it: baselined, not sent. Reads EH only when undecided.
+ */
+async function settleSuper(
+  deps: Pick<SyncDeps, "eh">,
+  before: Baseline,
+  now: Baseline,
+  ehEmployeeId: string | null,
+): Promise<EhResult<Baseline>> {
+  if (ehEmployeeId === null || !superUndecided(before, now)) return { outcome: "ok", data: before };
+  const funds = await deps.eh.listSuperFunds(ehEmployeeId);
+  if (funds.outcome !== "ok") return funds;
+  return { outcome: "ok", data: funds.data.length === 0 ? withSuperBlank(before) : before };
+}
+
 /** `before` with `units` taken from `now`, fingerprint and filled fields both. A unit now blank keeps an empty `filled` entry. */
 function moveUnits(before: Baseline, now: Baseline, units: readonly string[]): Baseline {
   const fingerprints = { ...before.units };
@@ -1117,7 +1163,7 @@ function moveUnits(before: Baseline, now: Baseline, units: readonly string[]): B
     else delete fingerprints[unit];
     filled[unit] = now.filled?.[unit] ?? [];
   }
-  return { keyId: before.keyId, units: fingerprints, filled };
+  return { ...before, units: fingerprints, filled };
 }
 
 /** The `sync_log` detail of a link (#143 item 2). */

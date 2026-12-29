@@ -115,6 +115,11 @@ describe("EhPayrollClient.listSuperFunds (#236)", () => {
     const f = fakeFetch({ "GET /employee/987/superfund": { status: 429, body: "slow down" } });
     expect(await new EhPayrollClient(cfg(f)).listSuperFunds("987")).toMatchObject({ outcome: "retryable", status: 429 });
   });
+
+  it("never reads an answer that isn't a list as no funds: the sync would overwrite one (#266)", async () => {
+    const f = fakeFetch({ "GET /employee/987/superfund": { status: 200, body: { message: "unexpected" } } });
+    expect(await new EhPayrollClient(cfg(f)).listSuperFunds("987")).toMatchObject({ outcome: "retryable", status: 200 });
+  });
 });
 
 describe("EhPayrollClient.getEmployee", () => {

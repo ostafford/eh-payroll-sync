@@ -114,13 +114,15 @@ export function unitsOf(
 }
 
 /**
- * Every unit the field map can fill, blank or not: its `fields` rules, and the
- * pay-run set when the map builds one. A unit missing from a Baseline's
+ * Every unit the field map can fill, blank or not: its `fields` rules, the
+ * units its `rules` build (#266), and the pay-run set when the map builds one. A unit missing from a Baseline's
  * `filled` that's in here now was added to the map after it (#152).
  */
 function unitsInMap(map: BaselineMap): string[] {
   const constants = constantsOf(map);
   const units = new Set((map.fields ?? []).filter((f) => !constants.has(f.eh)).map((f) => unitOf(f.eh)));
+  if (map.rules?.super) units.add(UNIT.super);
+  if (map.rules?.taxDeclaration) units.add(UNIT.taxDeclaration);
   const eh = map.employmentHero;
   if (eh?.defaults || eh?.perEmployeeRate) units.add(UNIT.payRun);
   return [...units];
@@ -167,7 +169,7 @@ export async function takeBaseline(
   }
   // A blank unit has no fingerprint, but is known: once filled in, it's a change to send.
   for (const unit of unitsInMap(map)) filled[unit] ??= [];
-  return { keyId: await baselineKeyId(secret), units, filled };
+  return { keyId: await baselineKeyId(secret), units, filled, rulesKnown: true };
 }
 
 /**
@@ -178,6 +180,22 @@ export async function takeBaseline(
 export function newUnits(before: Baseline, now: Baseline): string[] {
   const known = new Set(Object.keys(before.filled ?? before.units));
   return Object.keys(now.filled ?? now.units).filter((unit) => !known.has(unit));
+}
+
+/**
+ * Whether super is filled in `now` but `before` can't say if that's a change
+ * (#266): a Baseline taken before its `rules` units were listed has no
+ * `super` entry both when super was blank and when the map had no super rule
+ * yet. One with no `filled` record at all is left to {@link newUnits}.
+ */
+export function superUndecided(before: Baseline, now: Baseline): boolean {
+  if (before.rulesKnown || !before.filled || UNIT.super in before.filled) return false;
+  return (now.filled?.[UNIT.super] ?? []).length > 0;
+}
+
+/** `before` with super recorded as blank when it was taken, so super filled in since is a change to send. */
+export function withSuperBlank(before: Baseline): Baseline {
+  return { ...before, filled: { ...before.filled, [UNIT.super]: [] } };
 }
 
 /**
@@ -225,5 +243,5 @@ export async function baselineAtConfirm(
     delete units[unit];
     filled[unit] = [];
   }
-  return { keyId: b.keyId, units, filled };
+  return { ...b, units, filled };
 }

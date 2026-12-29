@@ -661,6 +661,21 @@ export function clearedFieldsMessage(cleared: readonly string[], heldBack: reado
 }
 
 /**
+ * Manual-follow-up notice -> the admin channel, when a Linked employee's
+ * super is filled in, EH already holds a super fund for them, and a Baseline
+ * from before #266 can't say whether it was filled in since (ADR-0009).
+ * Informational, like {@link clearedFieldsMessage}, and never a value.
+ */
+export function superNotSentMessage(ref: PersonRef): string {
+  return clamp(
+    sections(
+      `${personLabel(ref)}: super in Connecteam was not sent, because Employment Hero already holds a super fund for them and the sync can't tell which is newer.`,
+      "Compare the two, and if Connecteam's is right, update the super fund by hand in Employment Hero. Otherwise no action is needed. Any later change to their super in Connecteam is sent as usual.",
+    ),
+  );
+}
+
+/**
  * System alert -> the admin channel, once per new `BASELINE_KEY` (ADR-0009,
  * #152): Linked employees' Baselines were made with another key, so each is
  * re-baselined on their next sync with nothing sent. Names nobody: it's about

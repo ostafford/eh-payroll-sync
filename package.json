@@ -18,6 +18,7 @@
     "preflight": "tsx scripts/preflight.ts",
     "link": "tsx scripts/link.ts",
     "eh-diff": "tsx scripts/eh-diff.ts",
+    "super-check": "tsx scripts/super-check.ts",
     "leave:check": "tsx scripts/leave-check.ts",
     "leave:preview": "tsx scripts/leave-preview.ts",
     "leave:webhook": "tsx scripts/leave-webhook.ts",

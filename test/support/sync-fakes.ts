@@ -208,6 +208,8 @@ export interface EhStub {
   existing?: Partial<Record<"emailAddress" | "taxFileNumber" | "firstName", Array<Record<string, unknown>>>>;
   /** Forced result for every findEmployees call. */
   find?: unknown;
+  /** The super funds EH holds (none by default), or a forced result (e.g. EH down). Read at each call, so a test can change it. */
+  superFunds?: Array<Record<string, unknown>> | { outcome: string; status: number; detail: string };
 }
 
 export type CtFake = SyncDeps["ct"] & {
@@ -225,6 +227,8 @@ export type EhFake = SyncDeps["eh"] & {
   getKeys: string[];
   /** Every `$filter` the Pre-create check sent. */
   finds: string[];
+  /** The EH employee id of every `listSuperFunds` call, in order. */
+  fundReads: string[];
 };
 
 export function fakeCt(user: ConnecteamUser | null, userOutcome: "ok" | "retryable" | "error" = "ok"): CtFake {
@@ -269,11 +273,18 @@ export function fakeEh(stub: EhStub = {}): EhFake {
   let last: Record<string, unknown> = { ...(stub.current ?? {}) };
   const upserts: Array<{ externalId: string; payload: Record<string, unknown>; current?: unknown }> = [];
   const finds: string[] = [];
+  const fundReads: string[] = [];
   return {
     upserts,
     gets: 0,
     getKeys: [],
     finds,
+    fundReads,
+    async listSuperFunds(ehEmployeeId: string) {
+      fundReads.push(ehEmployeeId);
+      const funds = stub.superFunds ?? [];
+      return Array.isArray(funds) ? { outcome: "ok", data: funds } : funds;
+    },
     async findEmployees(filter: string) {
       finds.push(filter);
       if (stub.find) return stub.find;

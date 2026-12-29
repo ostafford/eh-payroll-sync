@@ -55,6 +55,13 @@ export interface Baseline {
    * (#152). Absent on a Baseline taken before it existed.
    */
   filled?: Record<string, string[]>;
+  /**
+   * `filled` lists the units the field map's `rules` build (super, tax
+   * declaration) too, blank or not (#266), so one missing from it was added
+   * to the map later. Absent on a Baseline taken before that: a missing
+   * `super` there may just have been blank.
+   */
+  rulesKnown?: true;
 }
 
 /** One `pending_link` row: a link the admin confirmed, waiting for the person's first approval. */

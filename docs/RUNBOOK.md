@@ -736,7 +736,7 @@ minutes for the rest of the digest day (UTC). The Worker logs
 | Message | Recipient | Action |
 |---|---|---|
 | **Correction message** | the employee (DM); + Direct manager on the 3rd failed attempt in a row | the employee fixes the named field(s) in Connecteam; **their next profile edit re-syncs** (see below) |
-| **Manual-follow-up notice** | alerts channel | a payroll admin finishes the item in EH by hand — foreign / working-holiday-maker tax scale, add the SMSF, enter the overseas address, **or set the award / pay-run defaults for a record EH marked `Incomplete`** — re-posted at most once per ~12 h per employee per reason-set |
+| **Manual-follow-up notice** | alerts channel | a payroll admin finishes the item in EH by hand — foreign / working-holiday-maker tax scale, add the SMSF, enter the overseas address, **or set the award / pay-run defaults for a record EH marked `Incomplete`** — re-posted at most once per ~12 h per employee per reason-set. Two kinds are for information and leave the sync as it was: a Linked employee cleared a field, or their super wasn't sent because EH already holds a fund (compare the two by hand) |
 | **System alert** | alerts channel | never the employee's data: check Employment Hero / Connecteam status and the API credentials; once fixed, **edit the employee's profile in Connecteam** to sync again (or replay the job, below) — re-posted at most once per hour per employee while the fault persists |
 | **Existing-match notice** | alerts channel | "⚠️ Held…": the Pre-create check found someone about to be created who may already be in EH (ADR-0010), so **nothing was written**. It lists each possible EH employee and which keys matched or disagreed (email, TFN, name + date of birth; never the values), and "Terminated in EH" for a rehire. Re-run the setup wizard's link stage and link them, or mark them "New hire, not this person". The employee gets nothing. Re-posted at most once a week for the same candidates (the weekly digest is the reminder) |
 | **Can't-link alert** | alerts channel | "Can't link Name (Connecteam user N) to EH employee M.", then the reason: a link confirmed in the link stage can't be made, so **nothing was written** and they stay unlinked. It says what's wrong (a different EH External ID, already linked to someone else, their ID on another EH record, gone from EH, rejected by EH, or a chosen replace that's no longer safe), then what to do: usually re-run the setup wizard's link stage. Ids only, never an External ID. Posted once per person, EH employee and reason, then not again for 7 days; the weekly digest lists them as Broken meanwhile. Saving the link stage again, even with no change, clears that for every pair on the list, so a re-run that still blocks alerts straight away (#227) |
@@ -1180,6 +1180,30 @@ this unaided.
 
 What to do for a given release, beyond the update itself: usually after
 `update.sh`, but a note that says "before" comes first.
+
+- **#266 (super filled in after the link):** a Linked employee whose super was
+  blank at the link, and who filled it in later, never had it sent to EH, and
+  nobody was told. The update fixes it from then on. After `update.sh`, find
+  anyone already missed:
+
+  ```bash
+  npm run super-check
+  ```
+
+  It's read-only and prints Connecteam and EH ids only. It exits `0` with nobody
+  to look at, `2` with someone listed, and `1` if the check itself failed.
+  - **No super fund in EH:** almost certainly missed. Enter their super in EH by
+    hand from their Connecteam profile. Saving the same super again in
+    Connecteam doesn't send it.
+  - **EH holds a different super fund:** may be missed, or EH may have been kept
+    up to date by hand. Check with payroll which is right.
+  - **Couldn't be checked:** archived in Connecteam, or EH didn't answer. Run it
+    again, then check whoever is left by hand.
+
+  Nothing to do for waiting pairs. For anyone linked or confirmed before this
+  release, the first sync that finds super newly filled in asks EH: with no fund
+  there it's sent, otherwise it isn't, and the alerts channel gets one "super in
+  Connecteam was not sent" notice to compare the two by hand.
 
 - **Leave balances (ADR-0017):** nothing to do. They're off until you set them up
   ("Leave balances"). The update adds two empty tables, and `npm install` puts a

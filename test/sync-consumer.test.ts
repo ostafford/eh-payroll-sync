@@ -1087,6 +1087,60 @@ describe("runSyncJob - link with the Baseline taken at confirmation (#230)", () 
     expect(notice).not.toContain("Team Lead");
   });
 
+  it("sends super at link when it was blank at confirmation and filled in since (#266)", async () => {
+    const blankSuper = cloneUser();
+    for (const f of blankSuper.customFields) if ([42920803, 42920783, 42920782, 42920804].includes(f.customFieldId)) f.value = "";
+    const store = await confirmedWhile(blankSuper);
+    const eh = handEntered();
+    const ct = fakeCt(cloneUser());
+
+    expect(await runSyncJob(job(), deps({ store, eh: eh as unknown as SyncDeps["eh"], ct }))).toMatchObject({ status: "synced" });
+
+    expect(eh.upserts).toHaveLength(1);
+    expect(Object.keys(eh.upserts[0]!.payload).every((k) => k.startsWith("superFund1_"))).toBe(true);
+    expect(ct.channels.find((c) => c.text.startsWith("🔗"))!.text).toContain("Sent from Connecteam: Super fund.");
+  });
+
+  describe("a Baseline stored at confirmation before super was listed in it (#266)", () => {
+    async function confirmedBefore() {
+      const blankSuper = cloneUser();
+      for (const f of blankSuper.customFields) if ([42920803, 42920783, 42920782, 42920804].includes(f.customFieldId)) f.value = "";
+      const store = await confirmedWhile(blankSuper);
+      const pair = store.pending.get(ME)!;
+      const { super: _super, ...filled } = pair.baseline!.filled!;
+      store.pending.set(ME, { ...pair, baseline: { keyId: pair.baseline!.keyId, units: pair.baseline!.units, filled } });
+      return store;
+    }
+
+    it("sends super at link when EH holds no fund, and the Link notice names it", async () => {
+      const store = await confirmedBefore();
+      const eh = handEntered();
+      const ct = fakeCt(cloneUser());
+
+      expect(await runSyncJob(job(), deps({ store, eh: eh as unknown as SyncDeps["eh"], ct }))).toMatchObject({ status: "synced" });
+
+      expect(eh.upserts).toHaveLength(1);
+      expect(Object.keys(eh.upserts[0]!.payload).every((k) => k.startsWith("superFund1_"))).toBe(true);
+      expect(ct.channels.map((c) => c.text)).toEqual([expect.stringContaining("Sent from Connecteam: Super fund.")]);
+    });
+
+    it("still links when EH holds a fund, sends nothing, and tells the admin to check super", async () => {
+      const store = await confirmedBefore();
+      const eh = handEntered();
+      eh.listSuperFunds = async () => ({ outcome: "ok", data: [{ id: 1 }] }) as never;
+      const ct = fakeCt(cloneUser());
+
+      expect(await runSyncJob(job(), deps({ store, eh: eh as unknown as SyncDeps["eh"], ct }))).toMatchObject({ status: "synced" });
+
+      expect(store.rows.get(ME)!.linkedAt).toBe(1_000_000);
+      expect(eh.upserts).toEqual([]);
+      expect(ct.channels.map((c) => c.text)).toEqual([
+        expect.not.stringContaining("Sent from Connecteam"),
+        expect.stringMatching(/super.*not sent/i),
+      ]);
+    });
+  });
+
   it("moves the Baseline on, so the same pack again sends nothing", async () => {
     const store = await confirmedWhile(cloneUser());
     const eh = handEntered();
@@ -3230,5 +3284,168 @@ describe("runSyncJob - employee success message (issue #71)", () => {
     });
     await runSyncJob(job(), deps({ ct: ct as never, eh, fieldMap: custom }));
     expect(dmsTo(ct)[0]).toContain("➡️ To fix: go to **Profile > Payroll Details** and update it.");
+  });
+});
+
+describe("runSyncJob - super filled in after the link (#266, ADR-0009)", () => {
+  const ME = 17760356;
+  const USI = 42920803;
+  const MEMBER_NUMBER = 42920804;
+
+  const set = (user: ConnecteamUser, customFieldId: number, value: string) => {
+    user.customFields.find((f) => f.customFieldId === customFieldId)!.value = value;
+    return user;
+  };
+  /** The pack with every super answer blank. */
+  const withoutSuper = () => [USI, 42920783, 42920782, MEMBER_NUMBER].reduce((user, id) => set(user, id, ""), cloneUser());
+  const edit = (ts: number) => job({ reason: "profile_update", eventTimestamp: ts });
+
+  async function linked(pack: ConnecteamUser, map = fieldMap) {
+    const mapped = applyFieldMap(pack, map);
+    const baseline = await takeBaseline(mapped.payload, map, "test-baseline-key", mapped.issues.map((i) => i.ehField));
+    return fakeGateway({
+      ctUserId: ME,
+      ehEmployeeId: "40213",
+      lastSyncedTs: 1000,
+      lastOutcome: "ok",
+      externalId: String(ME),
+      lastPayloadHash: "hash-at-link",
+      linkedAt: 500_000,
+      baseline,
+    });
+  }
+
+  it("sends super, and only super, when it was blank at the link", async () => {
+    const store = await linked(withoutSuper());
+    const eh = fakeEh({ id: 40213 });
+
+    const out = await runSyncJob(edit(2000), deps({ store, eh, ct: fakeCt(cloneUser()) }));
+
+    expect(out).toMatchObject({ status: "synced", ehEmployeeId: "40213" });
+    expect(eh.upserts).toHaveLength(1);
+    expect(Object.keys(eh.upserts[0]!.payload).sort()).toEqual([
+      "superFund1_AllocatedPercentage",
+      "superFund1_FundName",
+      "superFund1_MemberNumber",
+      "superFund1_ProductCode",
+    ]);
+  });
+
+  it("sends nothing more for the same super once EH accepted it", async () => {
+    const store = await linked(withoutSuper());
+    const eh = fakeEh({ id: 40213 });
+    await runSyncJob(edit(2000), deps({ store, eh, ct: fakeCt(cloneUser()) }));
+
+    // Another edit, so the identical-payload check isn't what stops it.
+    await runSyncJob(edit(3000), deps({ store, eh, ct: fakeCt(set(cloneUser(), 25145108, "Team Lead")) }));
+    const again = await runSyncJob(edit(4000), deps({ store, eh, ct: fakeCt(set(cloneUser(), 25145108, "Team Lead")) }));
+
+    expect(again.status).toBe("skipped");
+    expect(eh.upserts.slice(1).map((u) => u.payload)).toEqual([{ jobTitle: "Team Lead" }]);
+  });
+
+  it("baselines super without sending it when the super rule was added to the field map after the link", async () => {
+    const { super: _super, ...otherRules } = fieldMap.rules!;
+    const store = await linked(cloneUser(), { ...fieldMap, rules: otherRules });
+    const eh = fakeEh({ id: 40213 });
+
+    const out = await runSyncJob(edit(2000), deps({ store, eh, ct: fakeCt(cloneUser()) }));
+
+    expect(out.status).toBe("skipped");
+    expect(eh.upserts).toHaveLength(0);
+
+    // Once baselined, a real edit to it is sent.
+    await runSyncJob(edit(3000), deps({ store, eh, ct: fakeCt(set(cloneUser(), MEMBER_NUMBER, "M999999")) }));
+    expect(eh.upserts.map((u) => u.payload)).toEqual([expect.objectContaining({ superFund1_MemberNumber: "M999999" })]);
+  });
+
+  describe("a Baseline stored before super was listed in it", () => {
+    const FUND = { id: 1, employeeId: 40213, name: "Sample Fund", memberNumber: "100", allocatedPercentage: 100 };
+    const SUPER_FIELDS = ["superFund1_AllocatedPercentage", "superFund1_FundName", "superFund1_MemberNumber", "superFund1_ProductCode"];
+    const sentFields = (eh: ReturnType<typeof fakeEh>) => eh.upserts.map((u) => Object.keys(u.payload).sort());
+
+    /** Linked with super blank, by the code before #266: the Baseline has no `super` entry and no `rulesKnown`. */
+    async function linkedBefore() {
+      const store = await linked(withoutSuper());
+      const row = store.rows.get(ME)!;
+      const { super: _super, ...filled } = row.baseline!.filled!;
+      store.rows.set(ME, { ...row, baseline: { keyId: row.baseline!.keyId, units: row.baseline!.units, filled } });
+      return store;
+    }
+
+    it("sends super when EH holds no fund: there's nothing to overwrite", async () => {
+      const store = await linkedBefore();
+      const eh = fakeEh({ id: 40213, superFunds: [] });
+      const ct = fakeCt(cloneUser());
+
+      expect(await runSyncJob(edit(2000), deps({ store, eh, ct }))).toMatchObject({ status: "synced" });
+
+      expect(eh.fundReads).toEqual(["40213"]);
+      expect(sentFields(eh)).toEqual([SUPER_FIELDS]);
+      expect(ct.channels).toEqual([]);
+    });
+
+    it("never overwrites a fund EH holds: nothing sent, and the admin is told once to check it, by name only", async () => {
+      const store = await linkedBefore();
+      const eh = fakeEh({ id: 40213, superFunds: [FUND] });
+      const ct = fakeCt(cloneUser());
+
+      expect(await runSyncJob(edit(2000), deps({ store, eh, ct }))).toMatchObject({ status: "skipped" });
+
+      expect(eh.upserts).toEqual([]);
+      expect(ct.dms).toEqual([]);
+      expect(ct.channels).toHaveLength(1);
+      const text = ct.channels[0]!.text;
+      expect(text).toContain("Sam Rivera (17760356)");
+      expect(text).toMatch(/super.*not sent/i);
+      for (const value of ["HOS0100AU", "Hostplus", "M123456", "Sample Fund"]) expect(text).not.toContain(value);
+      expect(store.rows.get(ME)!.lastOutcome).toBe("ok");
+
+      // Baselined now: another edit says nothing more, and a real super edit is sent.
+      await runSyncJob(edit(3000), deps({ store, eh, ct: fakeCt(set(cloneUser(), 25145108, "Team Lead")) }));
+      expect(eh.upserts.map((u) => u.payload)).toEqual([{ jobTitle: "Team Lead" }]);
+      await runSyncJob(edit(4000), deps({ store, eh, ct: fakeCt(set(set(cloneUser(), 25145108, "Team Lead"), MEMBER_NUMBER, "M999999")) }));
+      expect(eh.upserts.at(-1)!.payload).toMatchObject({ superFund1_MemberNumber: "M999999" });
+      expect(eh.fundReads).toHaveLength(1);
+    });
+
+    it("retries, writing nothing, when EH's funds can't be read", async () => {
+      const store = await linkedBefore();
+      const stored = structuredClone(store.rows.get(ME)!.baseline);
+      const eh = fakeEh({ id: 40213, superFunds: { outcome: "retryable", status: 503, detail: "down" } });
+      const ct = fakeCt(cloneUser());
+
+      expect(await runSyncJob(edit(2000), deps({ store, eh, ct }))).toMatchObject({ status: "retry" });
+
+      expect(eh.upserts).toEqual([]);
+      expect(ct.channels).toEqual([]);
+      expect(store.rows.get(ME)!.baseline).toEqual(stored);
+    });
+
+    it("sends it again on a retry after EH took the write but its response was lost (ADR-0007)", async () => {
+      const store = await linkedBefore();
+      const lost = fakeEh({ id: 40213, superFunds: [], write: { outcome: "retryable", status: 504, detail: "timed out" } });
+      expect(await runSyncJob(edit(2000), deps({ store, eh: lost, ct: fakeCt(cloneUser()) }))).toMatchObject({ status: "retry" });
+
+      // EH now holds a fund: the one the lost write added, not the admin's.
+      const eh = fakeEh({ id: 40213, superFunds: [FUND] });
+      const ct = fakeCt(cloneUser());
+      expect(await runSyncJob(edit(2000), deps({ store, eh, ct }))).toMatchObject({ status: "synced" });
+
+      expect(sentFields(eh)).toEqual([SUPER_FIELDS]);
+      expect(ct.channels).toEqual([]);
+    });
+
+    it("records super still blank as known, so filling it in later is sent without asking EH", async () => {
+      const store = await linkedBefore();
+      const eh = fakeEh({ id: 40213, superFunds: [FUND] });
+      await runSyncJob(edit(2000), deps({ store, eh, ct: fakeCt(set(withoutSuper(), 25145108, "Team Lead")) }));
+      expect(eh.upserts.map((u) => u.payload)).toEqual([{ jobTitle: "Team Lead" }]);
+
+      await runSyncJob(edit(3000), deps({ store, eh, ct: fakeCt(set(cloneUser(), 25145108, "Team Lead")) }));
+
+      expect(sentFields(eh).at(-1)).toEqual(SUPER_FIELDS);
+      expect(eh.fundReads).toEqual([]);
+    });
   });
 });

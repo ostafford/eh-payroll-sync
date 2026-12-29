@@ -141,3 +141,16 @@ describe("the Baseline taken when a pair is confirmed in the link stage (#230)",
     }
   });
 });
+
+describe("the tax declaration (#266)", () => {
+  const rules = { taxDeclaration: { claimTaxFreeThreshold: { customFieldId: 1 }, australianResident: { customFieldId: 2 }, hasHelpOrStslDebt: { customFieldId: 3 } } };
+
+  it("is known to a new Baseline whenever the field map has its rule, answered or not", async () => {
+    const blank = await takeBaseline({ firstName: "Sam" }, { rules }, "k-one");
+    expect(blank.filled).toMatchObject({ taxDeclaration: [] });
+
+    const answered = await takeBaseline({ firstName: "Sam", claimTaxFreeThreshold: true }, { rules }, "k-one");
+    expect(newUnits(blank, answered)).toEqual([]);
+    expect(changedUnits(blank, answered)).toEqual(["taxDeclaration"]);
+  });
+});
