@@ -41,7 +41,7 @@
  * TFN, bank detail or Payroll ID reaches the terminal.
  */
 import type { EhEmployeePayload } from "../../src/eh/types.js";
-import { hasSyncedBefore } from "../../src/sync/consumer.js";
+import { hasSyncedBefore } from "../../src/sync/linking.js";
 import type { SyncOutcomeLabel } from "../../src/sync/gateway.js";
 import { compareKeys, isTerminated, type MatchKey } from "../../src/sync/precheck.js";
 

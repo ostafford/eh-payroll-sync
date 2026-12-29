@@ -18,6 +18,7 @@ import type {
   RollupKind,
   SyncLogEntry,
 } from "../../src/sync/gateway.js";
+import { mayLink, type LinkingState } from "../../src/sync/linking.js";
 
 export const fieldMap = parseFieldMap(
   JSON.parse(
@@ -53,6 +54,8 @@ export function fakeGateway(
   counters: Map<string, number>;
   meta: Map<string, number>;
   pending: Map<number, PendingLink>;
+  /** The linking state and the trial pairs (#258). Released unless a test says otherwise. */
+  linking: { state: LinkingState; trial: Set<number> };
   /** `notice_rollup`, keyed `${kind}:${ctUserId}` (#193). */
   rollups: Map<string, { kind: RollupKind; ctUserId: number; at: number; rolledUp: boolean; summaryAt?: number }>;
   /** How many more `notice_rollup` counts / records throw, as a transient D1 error would, or clears, as an eviction would. */
@@ -80,6 +83,7 @@ export function fakeGateway(
   const counters = new Map<string, number>();
   const meta = new Map<string, number>();
   const pending = new Map<number, PendingLink>();
+  const linking = { state: "released" as LinkingState, trial: new Set<number>() };
   const rollups = new Map<string, { kind: RollupKind; ctUserId: number; at: number; rolledUp: boolean; summaryAt?: number }>();
   const failRollup = { count: 0, record: 0, clear: 0 };
   return {
@@ -88,6 +92,7 @@ export function fakeGateway(
     counters,
     meta,
     pending,
+    linking,
     rollups,
     failRollup,
     async countRecentNotices(kind: RollupKind, since: number) {
@@ -120,6 +125,9 @@ export function fakeGateway(
     },
     async releaseSummary(kind: RollupKind, summaryAt: number) {
       for (const r of rollups.values()) if (r.kind === kind && r.summaryAt === summaryAt) delete r.summaryAt;
+    },
+    async mayLinkNow(id: number) {
+      return mayLink(linking.state, linking.trial.has(id));
     },
     async getPendingLink(id: number) {
       return pending.get(id) ?? null;
