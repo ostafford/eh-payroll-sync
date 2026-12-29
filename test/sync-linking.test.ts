@@ -248,3 +248,92 @@ describe("the approval gate (#258)", () => {
     expect([...eh.upserts, ...ct.dms, ...ct.channels]).toEqual([]);
   });
 });
+
+describe("an incomplete bank account is held (#258)", () => {
+  const NAME = 42921173;
+  const BSB = 42923223;
+  const NUMBER = 42921172;
+  /** The synthetic pack with only these bank answers (null: blank). */
+  const bank = (name: string | null, bsb: string | null, number: string | null, user = cloneUser()) =>
+    edited(NAME, name ?? "", edited(BSB, bsb ?? "", edited(NUMBER, number ?? "", user)));
+  const none = () => bank(null, null, null);
+
+  /** A Linked employee whose Baseline is `pack`. */
+  async function linked(pack: ConnecteamUser, map = fieldMap) {
+    const mapped = applyFieldMap(pack, map);
+    const baseline = await takeBaseline(mapped.payload, map, KEY, mapped.issues.map((i) => i.ehField));
+    return fakeGateway({ ctUserId: ME, ehEmployeeId: TARGET, lastSyncedTs: 1000, lastOutcome: "ok", externalId: String(ME), lastPayloadHash: "at-link", linkedAt: 500, baseline }, false);
+  }
+  /** Save these packs one after another; what EH was sent and who was messaged. */
+  async function saves(store: Store, packs: ConnecteamUser[], map = fieldMap) {
+    const eh = fakeEh({ id: Number(TARGET) });
+    const dms: unknown[] = [];
+    const channels: string[] = [];
+    let at = 2000;
+    for (const pack of packs) {
+      const ct = fakeCt(pack);
+      await runSyncJob(job("profile_update", at++), deps({ store, eh, ct, fieldMap: map }));
+      dms.push(...ct.dms);
+      channels.push(...ct.channels.map((c) => c.text));
+    }
+    return { sent: eh.upserts.map((u) => u.payload), dms, channels };
+  }
+  const whole = { bankAccount1_AccountName: "Alex Example", bankAccount1_BSB: "063000", bankAccount1_AccountNumber: "11112222", bankAccount1_AllocatedPercentage: 100 };
+  const oneByOne = () => [bank("Alex Example", null, null), bank("Alex Example", "063-000", null), bank("Alex Example", "063-000", "11112222")];
+
+  it("filling it in one save at a time makes one write, with every field, and no Correction", async () => {
+    expect(await saves(await linked(none()), oneByOne())).toEqual({ sent: [whole], dms: [], channels: [] });
+  });
+
+  it("the same when the field map requires the bank fields", async () => {
+    const map = { ...fieldMap, fields: fieldMap.fields.map((f) => (f.eh.startsWith("bankAccount1_") ? { ...f, required: true } : f)) };
+    expect(await saves(await linked(none(), map), oneByOne(), map)).toEqual({ sent: [whole], dms: [], channels: [] });
+  });
+
+  it("only the bank fields the map has need filling in", async () => {
+    const map = { ...fieldMap, fields: fieldMap.fields.filter((f) => f.eh !== "bankAccount1_AccountName") };
+    const { bankAccount1_AccountName: _name, ...rest } = whole;
+    expect((await saves(await linked(none(), map), oneByOne(), map)).sent).toEqual([rest]);
+  });
+
+  it("another change in the same edit still goes", async () => {
+    const r = await saves(await linked(none()), [edited(JOB_TITLE, "Team Lead", bank("Alex Example", null, null)), oneByOne()[2]!]);
+    expect(r).toMatchObject({ dms: [], channels: [] });
+    expect(r.sent[0]).toEqual({ jobTitle: "Team Lead" });
+    expect(r.sent[1]).toMatchObject(whole);
+  });
+
+  it("a value EH can't take waits for the rest, then is a Correction as before", async () => {
+    const store = await linked(none());
+    expect(await saves(store, [bank(null, "not a BSB", null)])).toEqual({ sent: [], dms: [], channels: [] });
+    const eh = fakeEh({ id: Number(TARGET) });
+    const ct = fakeCt(bank("Alex Example", "not a BSB", "11112222"));
+    expect((await runSyncJob(job("profile_update", 3000), deps({ store, eh, ct }))).status).toBe("correction");
+    expect(eh.upserts).toEqual([]);
+    expect(ct.dms).toHaveLength(1);
+  });
+
+  it("clearing a field filled in the Baseline still posts the cleared-field follow-up", async () => {
+    const store = await linked(cloneUser());
+    const r = await saves(store, [edited(BSB, "")]);
+    expect(r.sent).toEqual([]);
+    expect(r.dms).toEqual([]);
+    expect(r.channels).toHaveLength(1);
+    expect(r.channels[0]).toContain("bankAccount1_BSB");
+  });
+
+  it("at the link it isn't sent, the Link notice doesn't name it, and it goes whole once complete", async () => {
+    const store = await confirmed({ atConfirm: none() });
+    const eh = handEntered();
+    const ct = fakeCt(edited(JOB_TITLE, "Team Lead", bank("Alex Example", "063-000", null)));
+
+    expect((await run(job("link", 1000), store, eh, ct)).status).toBe("synced");
+
+    const notice = ct.channels.find((c) => c.text.startsWith("🔗"))!.text;
+    expect(notice).toContain("Sent from Connecteam: Job title.");
+    expect(eh.api.upserts.map((u) => u.payload)).toEqual([{ jobTitle: "Team Lead" }]);
+    expect(ct.dms).toEqual([]);
+
+    expect((await saves(store, [edited(JOB_TITLE, "Team Lead", oneByOne()[2]!)])).sent).toEqual([whole]);
+  });
+});

@@ -29,6 +29,9 @@ export interface ConnecteamUser {
   customFields: ConnecteamCustomField[];
 }
 
+/** The reason of an issue where nothing was filled in, rather than something the sync can't use. */
+export const REQUIRED_BLANK = "required value is missing or blank";
+
 export interface MappingIssue {
   ehField: string;
   source: string;
@@ -201,7 +204,7 @@ function applyFieldRules(user: ConnecteamUser, map: FieldMap): {
       if (rule.default !== undefined) {
         payload[rule.eh] = rule.default;
       } else if (rule.required) {
-        issues.push({ ehField: rule.eh, source: label, reason: "required value is missing or blank" });
+        issues.push({ ehField: rule.eh, source: label, reason: REQUIRED_BLANK });
       }
       continue;
     }

@@ -71,6 +71,7 @@ import {
   baselineKeyId,
   changedUnits,
   clearedFields,
+  heldUnits,
   isSameFund,
   newUnits,
   superUndecided,
@@ -301,6 +302,7 @@ export async function runSyncJob(job: SyncJob, deps: SyncDeps): Promise<SyncJobO
       payload: mapped.payload,
       unmapped: mapped.issues.map((i) => i.ehField),
       smsfAbn: mapped.smsfAbn,
+      held: heldUnits(mapped, deps.fieldMap),
       confirmed,
       confirmedAt: pair.confirmedAt,
       externalIdToReplace: pair.externalIdToReplace ?? null,
@@ -788,6 +790,8 @@ interface LinkAttempt {
   unmapped: readonly string[];
   /** Their self-managed super fund's ABN, for the Baseline's fingerprint only. */
   smsfAbn: MappingResult["smsfAbn"];
+  /** Units held back for now ({@link heldUnits}): the Link notice doesn't name them as sent. */
+  held?: readonly string[];
   /** Keys that disagree with the EH record, named in the Link notice (a link by a copied External ID). */
   differs?: readonly MatchKey[];
   /**
@@ -903,8 +907,8 @@ async function makeLink(
   }
   // What the changed-units sync right after the link sends (#230), named in
   // the Link notice: changed since confirmation, less units new to the
-  // Baseline, cleared ones and ones with a mapping issue (none of them sent).
-  const toSend = confirmed ? unitsToSend(confirmed, now, linking.unmapped) : [];
+  // Baseline, cleared ones, held ones and ones with a mapping issue (none sent).
+  const toSend = confirmed ? unitsToSend(confirmed, now, linking.unmapped, linking.held) : [];
 
   // In a burst a plain notice rolls up into the Bulk summary (#193). One
   // naming details that differ asks the admin to check them, so it's sent.
@@ -1097,10 +1101,14 @@ async function syncChangedUnits(
     await deps.store.saveBaseline(ctUserId, movedBaseline);
     for (const unit of absorbed) changed.delete(unit);
   }
+  // An incomplete bank account waits, its Baseline as it was, so the whole
+  // account goes once it's filled in (#258). A cleared field was dealt with above.
+  const waiting = heldUnits(mapped, deps.fieldMap).filter((unit) => changed.delete(unit));
   if (changed.size === 0) {
     if (clearedUnits.length > 0) return skip(CLEARED_DETAIL);
     if (asked.data === "holds_other") return skip(SUPER_NOT_SENT_DETAIL);
     if (tellSmsf) return skip(SMSF_CHANGED_DETAIL);
+    if (waiting.length > 0) return skip(BANK_HELD_DETAIL);
     // e.g. only a constant moved
     return skip(fresh.length > 0 ? NEW_UNITS_DETAIL : "no change since the link");
   }
@@ -1190,17 +1198,20 @@ export const SMSF_CHANGED_DETAIL = "self-managed super fund added or changed: ad
 /** The `skipped` reason when a Linked employee's super wasn't sent as EH already holds another fund (#266). */
 export const SUPER_NOT_SENT_DETAIL = "super not sent: EH already holds a fund, admin told";
 
+/** The `skipped` reason when all a Linked employee's edit changed was a bank account not filled in yet (#258). */
+export const BANK_HELD_DETAIL = "bank account incomplete: held until it's filled in";
+
 /** The `skipped` reason when a Linked employee's only change was units new to the field map (#152). */
 export const NEW_UNITS_DETAIL = "new in the field map: baselined, nothing sent";
 
 /**
  * The units a Linked employee's sync would send from `before` to `now`
  * (ADR-0009): changed ones, less those new to `before` (baselined, not sent),
- * those now cleared (a follow-up, not sent) and those with a mapping issue
- * (a Correction). The pay-run set is never new here once in `before`.
+ * those now cleared (a follow-up, not sent), those `held` for now and those
+ * with a mapping issue (a Correction). The pay-run set is never new here once in `before`.
  */
-function unitsToSend(before: Baseline, now: Baseline, unmapped: readonly string[]): string[] {
-  const skipped = new Set([...newUnits(before, now), ...Object.keys(clearedFields(before, now)), ...unmapped.map(unitOf)]);
+function unitsToSend(before: Baseline, now: Baseline, unmapped: readonly string[], held: readonly string[] = []): string[] {
+  const skipped = new Set([...newUnits(before, now), ...Object.keys(clearedFields(before, now)), ...unmapped.map(unitOf), ...held]);
   return changedUnits(before, now).filter((u) => !skipped.has(u));
 }
 

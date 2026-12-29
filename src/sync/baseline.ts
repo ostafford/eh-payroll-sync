@@ -15,7 +15,7 @@
 import { canonicalJson } from "./canonical.js";
 import type { Baseline } from "./gateway.js";
 import type { EhSuperFund } from "../eh/types.js";
-import type { MappingResult } from "../mapping/apply.js";
+import { REQUIRED_BLANK, type MappingResult } from "../mapping/apply.js";
 import type { FieldMap } from "../mapping/schema.js";
 
 /**
@@ -229,6 +229,29 @@ export function clearedFields(before: Baseline, now: Baseline): Record<string, s
     if (gone.length > 0) cleared[unit] = gone;
   }
   return cleared;
+}
+
+/** The bank account 1 fields EH needs together. The payment method and percentage aren't the employee's. */
+const BANK_ACCOUNT_FIELDS: ReadonlySet<string> = new Set([
+  "bankAccount1_AccountName",
+  "bankAccount1_BSB",
+  "bankAccount1_AccountNumber",
+]);
+
+/**
+ * The units a Linked employee's sync holds back for now (#258): bank account 1
+ * while any of its fields the map has is blank, so a bank account filled in
+ * one save at a time reaches EH once, whole. Its Baseline mustn't move
+ * meanwhile. A field holding something the sync can't use isn't blank: that's
+ * a Correction once the rest is filled in.
+ */
+export function heldUnits(mapped: Pick<MappingResult, "payload" | "issues">, map: Pick<FieldMap, "fields" | "rules">): GroupUnit[] {
+  const constants = constantsOf(map);
+  const unusable = new Set(mapped.issues.filter((i) => i.reason !== REQUIRED_BLANK).map((i) => i.ehField));
+  const incomplete = map.fields.some(
+    ({ eh }) => BANK_ACCOUNT_FIELDS.has(eh) && !constants.has(eh) && !(eh in mapped.payload) && !unusable.has(eh),
+  );
+  return incomplete ? [UNIT.bankAccount1] : [];
 }
 
 /** The units whose fingerprint differs between two Baselines: what changed since `before` was taken. */
