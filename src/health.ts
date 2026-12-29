@@ -1,11 +1,9 @@
 import { buildLeaveHealth, type LeaveHealth } from "./leave/health.js";
 import { loadFieldMap } from "./mapping/loader.js";
 import {
-  LINK_LIST_COUNTS_SQL,
   ROSTER_QUERY_SQL,
   countLinking,
   deriveRosterEntry,
-  parseLinkListCounts,
   parseRosterRows,
   summarizeRoster,
 } from "./status/roster.js";
@@ -108,7 +106,7 @@ async function readOps(env: HealthEnv): Promise<Health["ops"]> {
     const rows = parseRosterRows((await env.DB.prepare(ROSTER_QUERY_SQL).all()).results);
     const counts = summarizeRoster(rows.map(deriveRosterEntry));
     const linking = countLinking(rows);
-    const linkList = parseLinkListCounts((await env.DB.prepare(LINK_LIST_COUNTS_SQL).all()).results);
+    const [linkList] = (await env.DB.prepare("SELECT COUNT(*) AS pending FROM pending_link").all()).results as Array<{ pending: number }>;
 
     return {
       queueBacklog: Math.max(0, enqueued - acked - deadLettered),
@@ -123,7 +121,7 @@ async function readOps(env: HealthEnv): Promise<Health["ops"]> {
       leftOut: counts.leftOut,
       linked: linking.linked,
       held: linking.held,
-      pendingLinks: linkList.pending,
+      pendingLinks: linkList?.pending ?? 0,
     };
   } catch {
     return null;

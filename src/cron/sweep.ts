@@ -1,5 +1,6 @@
 /**
- * The 1-minute cron sweep (issue #7). There is no Connecteam "approval" webhook,
+ * The 1-minute cron sweep (issue #7). It also queues confirmed pairs whose
+ * turn to link has come (#258), after the tick's fresh approvals. There is no Connecteam "approval" webhook,
  * so every tick the Worker lists the onboarding-pack assignments, diffs each
  * one's status against what it stored last time, and enqueues a sync for any
  * assignment that has just reached approved (`status: "completed"`).
@@ -14,6 +15,7 @@
  */
 import type { CtResult, OnboardingAssignment, RateLimit } from "../connecteam/types.js";
 import type { SyncJob } from "../sync/job.js";
+import type { LinkJob } from "../sync/linking.js";
 
 /** One row of `onboarding_state`, as the sweep reads it. */
 export interface OnboardingStateRow {
@@ -81,11 +83,12 @@ export interface SweepDeps {
   writeState: (assignments: readonly OnboardingAssignment[], seenAt: number) => Promise<void>;
   enqueue: (jobs: SyncJob[]) => Promise<void>;
   /**
-   * Approved, never-synced people with a pending link not yet queued for it
-   * (#155): their pack is `completed` but they have no `employee_map` row, e.g.
-   * after an old dead-letter. A D1 read, never an EH call.
+   * People on the Link list not yet queued since it was saved: confirmed
+   * pairs that may link now, approved or not (#258), and new hires already
+   * approved but never attempted, e.g. after an old dead-letter (#155).
+   * `linksToQueue` in ../sync/linking.ts decides. A D1 read, never an EH call.
    */
-  listUnsyncedLinks: () => Promise<number[]>;
+  listUnsyncedLinks: () => Promise<LinkJob[]>;
   /** Record that these people's pending links are queued, so a later tick doesn't queue them again. */
   markLinksQueued: (ctUserIds: readonly number[]) => Promise<void>;
   now?: () => number;
@@ -133,16 +136,19 @@ export async function runSweep(deps: SweepDeps): Promise<SweepResult> {
   const { toEnqueue, toPersist } = diff;
 
   // Fresh approvals take the budget first; any links left over wait for the next tick.
-  const unsynced = await deps.listUnsyncedLinks();
-  const linkIds = unsynced.slice(0, budget - toEnqueue.length);
-  const deferred = diff.deferred + unsynced.length - linkIds.length;
+  // Someone just approved is queued already: their approval job links them.
+  const approvals = toEnqueue.map((a): LinkJob => ({ reason: "approval", ctUserId: a.userId }));
+  const fresh = new Set(approvals.map((j) => j.ctUserId));
+  const unsynced = (await deps.listUnsyncedLinks()).filter((j) => !fresh.has(j.ctUserId));
+  const links = unsynced.slice(0, budget - approvals.length);
+  const deferred = diff.deferred + unsynced.length - links.length;
 
   const at = now();
-  const ctUserIds = [...toEnqueue.map((a) => a.userId), ...linkIds];
-  if (ctUserIds.length > 0) {
-    await deps.enqueue(ctUserIds.map((ctUserId) => ({ reason: "approval", ctUserId, eventTimestamp: at })));
+  const jobs = [...approvals, ...links];
+  if (jobs.length > 0) {
+    await deps.enqueue(jobs.map((job) => ({ ...job, eventTimestamp: at })));
     // Fresh approvals too: next tick they'd match the list while their job is still in flight.
-    await deps.markLinksQueued(ctUserIds);
+    await deps.markLinksQueued(jobs.map((j) => j.ctUserId));
   }
   if (toPersist.length > 0) {
     await deps.writeState(toPersist, at);
@@ -151,7 +157,7 @@ export async function runSweep(deps: SweepDeps): Promise<SweepResult> {
   return {
     status: budget === 0 && deferred > 0 ? "skipped" : "ok",
     listed: listed.data.length,
-    enqueued: ctUserIds.length,
+    enqueued: jobs.length,
     deferred,
   };
 }

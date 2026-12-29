@@ -6,10 +6,11 @@ import {
   STATUS_DIGEST_MIN_GAP_MS,
   STATUS_DIGEST_RETRY_MS,
 } from "../src/status/service.js";
-import type { LinkListCounts, RosterRow } from "../src/status/roster.js";
+import type { LinkListCounts } from "../src/sync/linking.js";
+import type { RosterRow } from "../src/status/roster.js";
 import type { ConnecteamUser, CtResult } from "../src/connecteam/types.js";
 
-function fakeStore(rows: RosterRow[], linkList: LinkListCounts = { pending: 0, awaitingApproval: 0 }) {
+function fakeStore(rows: RosterRow[], linkList: Partial<LinkListCounts> = {}) {
   const meta = new Map<string, number>();
   return {
     meta,
@@ -17,7 +18,7 @@ function fakeStore(rows: RosterRow[], linkList: LinkListCounts = { pending: 0, a
       return rows;
     },
     async countLinkList() {
-      return linkList;
+      return { pending: 0, awaitingApproval: 0, awaitingStart: 0, awaitingRelease: 0, ...linkList };
     },
     async readMeta(keys: string[]) {
       return Object.fromEntries(keys.map((k) => [k, meta.get(k) ?? 0]));

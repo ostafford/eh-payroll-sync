@@ -4,8 +4,8 @@
  * unit tests use a fake gateway instead.
  */
 import { drizzle, type DrizzleD1Database } from "drizzle-orm/d1";
-import { and, asc, count, desc, eq, exists, gte, inArray, isNotNull, isNull, notExists, sql } from "drizzle-orm";
-import { employeeMap, noticeRollup, onboardingState, pendingLink, syncLog, syncMeta } from "./schema.js";
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { employeeMap, linkTrial, noticeRollup, onboardingState, pendingLink, syncLog, syncMeta } from "./schema.js";
 import type {
   Baseline,
   EmployeeLink,
@@ -21,13 +21,20 @@ import type {
 import type { OnboardingStateRow } from "../cron/sweep.js";
 import type { OnboardingAssignment } from "../connecteam/types.js";
 import {
-  LINK_LIST_COUNTS_SQL,
-  ROSTER_QUERY_SQL,
-  parseLinkListCounts,
-  parseRosterRows,
+  LINK_LIST_SQL,
+  LINKING_RELEASED_AT,
+  LINKING_STARTED_AT,
+  linkCounts,
+  linkingState,
+  linksToQueue,
+  mayLink,
+  pairsWaitingTheirTurn,
+  parseLinkList,
+  type LinkJob,
+  type LinkList,
   type LinkListCounts,
-  type RosterRow,
-} from "../status/roster.js";
+} from "../sync/linking.js";
+import { ROSTER_QUERY_SQL, parseRosterRows, type RosterRow } from "../status/roster.js";
 
 export class SyncStore implements SyncGateway, LinkGateway, RollupGateway {
   readonly #db: DrizzleD1Database;
@@ -96,14 +103,15 @@ export class SyncStore implements SyncGateway, LinkGateway, RollupGateway {
     return rows.map(toEmployeeLink);
   }
 
-  /** The ctUserId of every Held employee (`existing_match`), least recently updated first (#155). */
+  /** Every Held employee, least recently updated first (#155), less the pairs whose turn to link hasn't come (#258). */
   async listHeldLinks(): Promise<number[]> {
     const rows = await this.#db
       .select({ ctUserId: employeeMap.ctUserId })
       .from(employeeMap)
       .where(eq(employeeMap.lastOutcome, "existing_match"))
       .orderBy(asc(employeeMap.updatedAt), asc(employeeMap.ctUserId));
-    return rows.map((r) => r.ctUserId);
+    const waiting = new Set(pairsWaitingTheirTurn(await this.readLinkList()));
+    return rows.map((r) => r.ctUserId).filter((id) => !waiting.has(id));
   }
 
   async getFailureCount(ctUserId: number): Promise<number> {
@@ -195,30 +203,26 @@ export class SyncStore implements SyncGateway, LinkGateway, RollupGateway {
 
   // --- linking Pre-existing employees (ADR-0009, ADR-0010) ---
 
-  /**
-   * Approved, never-synced people with a pending link (#155): their pack is
-   * `completed` but they have no `employee_map` row. A Held employee has a
-   * row, so the daily recheck picks them up instead.
-   */
-  async listUnsyncedLinks(): Promise<number[]> {
-    const rows = await this.#db
-      .select({ ctUserId: pendingLink.ctUserId })
-      .from(pendingLink)
-      .where(
-        and(
-          isNull(pendingLink.queuedAt),
-          exists(
-            this.#db
-              .select({ one: sql`1` })
-              .from(onboardingState)
-              .where(and(eq(onboardingState.ctUserId, pendingLink.ctUserId), eq(onboardingState.status, "completed"))),
-          ),
-          notExists(
-            this.#db.select({ one: sql`1` }).from(employeeMap).where(eq(employeeMap.ctUserId, pendingLink.ctUserId)),
-          ),
-        ),
-      );
-    return rows.map((r) => r.ctUserId);
+  /** The linking state, the Link list and the trial's people, in one read (#258). */
+  async readLinkList(): Promise<LinkList> {
+    const { results } = await this.#raw.prepare(LINK_LIST_SQL).all();
+    return parseLinkList(results);
+  }
+
+  /** Who on the Link list the sweep should queue now, and why ({@link linksToQueue}). */
+  async listUnsyncedLinks(): Promise<LinkJob[]> {
+    return linksToQueue(await this.readLinkList());
+  }
+
+  async mayLinkNow(ctUserId: number): Promise<boolean> {
+    const state = linkingState(await this.readMeta([LINKING_STARTED_AT, LINKING_RELEASED_AT]));
+    if (state !== "trial") return mayLink(state, false);
+    const [row] = await this.#db
+      .select({ ctUserId: linkTrial.ctUserId })
+      .from(linkTrial)
+      .where(eq(linkTrial.ctUserId, ctUserId))
+      .limit(1);
+    return mayLink(state, row !== undefined);
   }
 
   /** Mark these people's pending links as queued; anyone without one is skipped. */
@@ -398,10 +402,9 @@ export class SyncStore implements SyncGateway, LinkGateway, RollupGateway {
     return parseRosterRows(results);
   }
 
-  /** The Link list's counts (#156), through the same raw query `GET /health` runs. */
+  /** The Link list's counts for the weekly digest (#156, #258). */
   async countLinkList(): Promise<LinkListCounts> {
-    const { results } = await this.#raw.prepare(LINK_LIST_COUNTS_SQL).all();
-    return parseLinkListCounts(results);
+    return linkCounts(await this.readLinkList());
   }
 }
 

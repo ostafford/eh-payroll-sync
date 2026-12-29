@@ -29,9 +29,9 @@ export const employeeMap = sqliteTable("employee_map", {
 });
 
 /**
- * Links the admin confirmed in the wizard's link stage, waiting for that
- * person's first approval. Identifiers only. A NULL `ehEmployeeId` is "New
- * hire, not this person" (ADR-0010).
+ * What the admin saved in the wizard's link stage: pairs waiting for their
+ * turn to link (#258), and "New hire, not this person" (a NULL
+ * `ehEmployeeId`, ADR-0010) waiting for approval. Identifiers only.
  */
 export const pendingLink = sqliteTable("pending_link", {
   ctUserId: integer("ct_user_id").primaryKey(),
@@ -43,6 +43,13 @@ export const pendingLink = sqliteTable("pending_link", {
   baseline: text("baseline"),
   /** The EH External ID the admin saw when they chose to replace it (#226). NULL: kept. */
   externalIdToReplace: text("external_id_to_replace"),
+});
+
+/** The trial pairs: the up-to-5 that may link before the admin releases the rest (#258, ADR-0018). */
+export const linkTrial = sqliteTable("link_trial", {
+  ctUserId: integer("ct_user_id").primaryKey(),
+  /** The newest `sync_log.id` when the trial started: only a later row says how their link went. */
+  afterLogId: integer("after_log_id").notNull(),
 });
 
 /** Last-seen state of each onboarding-pack assignment, for the approval sweep diff. */

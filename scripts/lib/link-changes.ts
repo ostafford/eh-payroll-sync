@@ -4,6 +4,7 @@
  * SQL through the built config.
  */
 import type { Baseline } from "../../src/sync/gateway.js";
+import { LINKING_RELEASED_AT, LINKING_STARTED_AT } from "../../src/sync/linking.js";
 import { noticeKindPrefix } from "../../src/sync/notices.js";
 import type { LinkPendingRow } from "./link-list.js";
 
@@ -167,4 +168,35 @@ export function clearLinkBlockedSql(ctUserIds: readonly number[], at: number): s
     `UPDATE sync_meta SET num = 0, updated_at = ${at} WHERE num > 0 AND key GLOB ${sqlText(`${prefix}*`)} ` +
     `AND substr(key, ${from}, instr(substr(key, ${from}), ':') - 1) IN (${ids});`
   );
+}
+
+const setMarkerSql = (key: string, at: number): string =>
+  `INSERT INTO sync_meta (key, num, updated_at) VALUES ('${key}', ${at}, ${at}) ON CONFLICT(key) DO UPDATE SET num = excluded.num, updated_at = excluded.updated_at;`;
+
+/**
+ * Lets the sweep queue the pairs that waited. A waiting pair is marked queued
+ * when their pack is approved, though that job ends without linking them, so
+ * the marker is cleared once their turn comes. A trial pair was already tried.
+ */
+const REQUEUE_WAITING_SQL =
+  "UPDATE pending_link SET queued_at = NULL WHERE queued_at IS NOT NULL AND eh_employee_id IS NOT NULL AND ct_user_id NOT IN (SELECT ct_user_id FROM link_trial);";
+
+/**
+ * The SQL that starts linking (#258) with these trial pairs. The state goes
+ * last: a script cut off before it leaves linking not started, and never a
+ * started trial with pairs missing.
+ */
+export function startTrialSql(trialUserIds: readonly number[], at: number): string {
+  const rows = trialUserIds.map((id) => `(${id}, (SELECT COALESCE(MAX(id), 0) FROM sync_log))`);
+  return [
+    "DELETE FROM link_trial;",
+    REQUEUE_WAITING_SQL,
+    `INSERT INTO link_trial (ct_user_id, after_log_id) VALUES ${rows.join(", ")};`,
+    setMarkerSql(LINKING_STARTED_AT, at),
+  ].join("\n");
+}
+
+/** The SQL that releases every confirmed pair, now and in later saves (#258). */
+export function releaseLinkingSql(at: number): string {
+  return [REQUEUE_WAITING_SQL, setMarkerSql(LINKING_RELEASED_AT, at)].join("\n");
 }

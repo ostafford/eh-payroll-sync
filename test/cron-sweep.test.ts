@@ -123,7 +123,7 @@ function sweepDeps(over: Partial<SweepDeps> = {}): {
   enqueued: SyncJob[][];
   persisted: Array<{ assignments: readonly OnboardingAssignment[]; seenAt: number }>;
   state: OnboardingStateRow[];
-  /** Approved, never-synced people with a pending link, before the queued marker (what D1 would match). */
+  /** Confirmed pairs that may link now, before the queued marker (what the store would list). */
   unsynced: number[];
 } {
   const enqueued: SyncJob[][] = [];
@@ -153,7 +153,7 @@ function sweepDeps(over: Partial<SweepDeps> = {}): {
         }
       }),
     enqueue: over.enqueue ?? (async (jobs) => { enqueued.push(jobs); }),
-    listUnsyncedLinks: over.listUnsyncedLinks ?? (async () => unsynced.filter((id) => !queuedLinks.has(id))),
+    listUnsyncedLinks: over.listUnsyncedLinks ?? (async () => unsynced.filter((id) => !queuedLinks.has(id)).map((ctUserId) => ({ ctUserId, reason: "link" as const }))),
     markLinksQueued:
       over.markLinksQueued ??
       (async (ctUserIds) => {
@@ -264,7 +264,7 @@ describe("runSweep", () => {
   });
 });
 
-describe("runSweep - approved, never-synced people with a pending link (#155)", () => {
+describe("runSweep - Link list people whose turn it is (#155, #258)", () => {
   it("queues them for their link, with no new approval needed", async () => {
     const h = sweepDeps();
     h.unsynced.push(201);
@@ -272,7 +272,7 @@ describe("runSweep - approved, never-synced people with a pending link (#155)", 
     const res = await runSweep(h.deps);
 
     expect(res).toMatchObject({ status: "ok", enqueued: 1 });
-    expect(h.enqueued).toEqual([[{ reason: "approval", ctUserId: 201, eventTimestamp: 1_700_000_000_000 }]]);
+    expect(h.enqueued).toEqual([[{ reason: "link", ctUserId: 201, eventTimestamp: 1_700_000_000_000 }]]);
   });
 
   it("queues each one once: the next tick, with their job still in flight, queues nobody", async () => {
@@ -297,6 +297,25 @@ describe("runSweep - approved, never-synced people with a pending link (#155)", 
 
     expect(second.enqueued).toBe(0);
     expect(h.enqueued.flat().map((j) => j.ctUserId)).toEqual([101]);
+  });
+
+  it("a pair that's freshly approved and may link is queued once, not twice, and takes one place", async () => {
+    const h = sweepDeps({
+      maxEnqueuePerSweep: 2,
+      listAssignments: async () => ({ outcome: "ok", data: [asg({ id: 1, userId: 101, status: "completed" })] }),
+    });
+    h.unsynced.push(101, 201);
+
+    const res = await runSweep(h.deps);
+
+    expect(res).toMatchObject({ enqueued: 2, deferred: 0 });
+    expect(h.enqueued.flat().map((j) => [j.reason, j.ctUserId])).toEqual([["approval", 101], ["link", 201]]);
+  });
+
+  it("queues a new hire on the list as the approval it is (#155)", async () => {
+    const h = sweepDeps({ listUnsyncedLinks: async () => [{ ctUserId: 301, reason: "approval" }] });
+    await runSweep(h.deps);
+    expect(h.enqueued).toEqual([[{ reason: "approval", ctUserId: 301, eventTimestamp: 1_700_000_000_000 }]]);
   });
 
   it("share the tick's budget with fresh approvals, which go first; the rest wait for the next tick", async () => {

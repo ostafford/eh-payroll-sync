@@ -6,6 +6,7 @@
 import { env } from "cloudflare:test";
 import { describe, it, expect, beforeEach } from "vitest";
 import { SyncStore } from "../../src/db/store.js";
+import { releaseLinkingSql, startTrialSql } from "../../scripts/lib/link-changes.js";
 import { deriveRosterEntry } from "../../src/status/roster.js";
 
 const store = new SyncStore(env.DB);
@@ -16,16 +17,24 @@ beforeEach(async () => {
     env.DB.prepare("DELETE FROM employee_map"),
     env.DB.prepare("DELETE FROM pending_link"),
     env.DB.prepare("DELETE FROM onboarding_state"),
+    env.DB.prepare("DELETE FROM link_trial"),
+    env.DB.prepare("DELETE FROM sync_meta"),
+    env.DB.prepare("DELETE FROM sync_log"),
   ]);
 });
 
+/** Run the link stage's own statements, as `wrangler d1 execute` would. */
+const run = (sql: string) => env.DB.batch(sql.split("\n").map((s) => env.DB.prepare(s)));
+const release = () => run(releaseLinkingSql(500));
+
 describe("countLinkList (#156)", () => {
-  it("counts every pending link, and those whose pack isn't approved yet", async () => {
-    expect(await store.countLinkList()).toEqual({ pending: 0, awaitingApproval: 0 });
+  it("counts every pending link, the new hires not approved yet, and the pairs waiting to be started or released (#258)", async () => {
+    expect(await store.countLinkList()).toEqual({ pending: 0, awaitingApproval: 0, awaitingStart: 0, awaitingRelease: 0 });
 
     await store.savePendingLink({ ctUserId: 1, ehEmployeeId: "41", confirmedAt: 1 }); // no assignment seen yet
     await store.savePendingLink({ ctUserId: 2, ehEmployeeId: "42", confirmedAt: 1 }); // in progress
     await store.savePendingLink({ ctUserId: 3, ehEmployeeId: null, confirmedAt: 1 }); // approved, waiting on the sync
+    await store.savePendingLink({ ctUserId: 4, ehEmployeeId: null, confirmedAt: 1 }); // a new hire, not approved
     await store.writeOnboardingState(
       [
         { id: 1002, userId: 2, status: "in_progress", isWaitingApproval: true },
@@ -34,7 +43,11 @@ describe("countLinkList (#156)", () => {
       1,
     );
 
-    expect(await store.countLinkList()).toEqual({ pending: 3, awaitingApproval: 2 });
+    expect(await store.countLinkList()).toEqual({ pending: 4, awaitingApproval: 1, awaitingStart: 2, awaitingRelease: 0 });
+    await run(startTrialSql([1], 400));
+    expect(await store.countLinkList()).toEqual({ pending: 4, awaitingApproval: 1, awaitingStart: 0, awaitingRelease: 1 });
+    await release();
+    expect(await store.countLinkList()).toEqual({ pending: 4, awaitingApproval: 1, awaitingStart: 0, awaitingRelease: 0 });
   });
 });
 
@@ -206,28 +219,77 @@ describe("pending links the sweep picks up (#155)", () => {
     store.writeOnboardingState([{ id: ctUserId + 1000, userId: ctUserId, status, isWaitingApproval: false }], 1);
   const pending = (ctUserId: number) => store.savePendingLink({ ctUserId, ehEmployeeId: "40213", confirmedAt: 100 });
 
-  it("lists an approved person with a pending link and no employee_map row, and nobody else", async () => {
+  const listed = async () => (await store.listUnsyncedLinks()).map((j) => j.ctUserId);
+
+  it("lists nobody on a deployment that was only updated: approved, in progress, no pack or Held (#258)", async () => {
     await approve(1);
-    await pending(1); // approved, never synced: listed
+    await approve(2, "in_progress");
+    for (const id of [1, 2, 3, 4]) await pending(id);
+    await store.saveEmployeeLink({ ctUserId: 4, ehEmployeeId: null, lastSyncedTs: 1, lastPayloadHash: null, lastOutcome: "existing_match" });
+    expect(await listed()).toEqual([]);
+    for (const id of [1, 2, 3, 4]) expect(await store.mayLinkNow(id)).toBe(false);
+  });
+
+  it("in the trial lists only the trial pairs (#258)", async () => {
+    for (const id of [1, 2, 3]) await pending(id);
+    await run(startTrialSql([1, 3], 400));
+    expect(await store.listUnsyncedLinks()).toEqual([
+      { ctUserId: 1, reason: "link" },
+      { ctUserId: 3, reason: "link" },
+    ]);
+    expect([await store.mayLinkNow(1), await store.mayLinkNow(2), await store.mayLinkNow(3)]).toEqual([true, false, true]);
+  });
+
+  it("a waiting pair the sweep marked queued on its approval is listed again once released; a tried trial pair isn't (#258)", async () => {
+    for (const id of [1, 2]) await pending(id);
+    await run(startTrialSql([1], 400));
+    await store.markLinksQueued([1, 2]); // the trial pair's job, and the other's approval
+    await release();
+    expect(await listed()).toEqual([2]);
+    expect(await store.mayLinkNow(2)).toBe(true);
+  });
+
+  it("once released, a pair confirmed in a later save is listed with no second trial (#258)", async () => {
+    await release();
+    await pending(9);
+    expect(await listed()).toEqual([9]);
+  });
+
+  it("a pair marked as a new hire is listed only once approved, whatever the state (#155, #258)", async () => {
+    await store.savePendingLink({ ctUserId: 1, ehEmployeeId: null, confirmedAt: 100 });
+    await store.savePendingLink({ ctUserId: 2, ehEmployeeId: null, confirmedAt: 100 });
+    await approve(1);
+    expect(await store.listUnsyncedLinks()).toEqual([{ ctUserId: 1, reason: "approval" }]);
+    await release();
+    expect(await store.listUnsyncedLinks()).toEqual([{ ctUserId: 1, reason: "approval" }]);
+  });
+
+  it("once released, lists every never-synced pair: approved, in progress, no pack seen or Held (#258)", async () => {
+    await release();
+    await approve(1);
+    await pending(1); // approved
     await approve(2); // approved, no pending link
     await approve(3, "in_progress");
-    await pending(3); // pending link, not approved yet
+    await pending(3); // in progress
     await approve(4);
     await pending(4);
-    await store.saveEmployeeLink({ ctUserId: 4, ehEmployeeId: null, lastSyncedTs: 1, lastPayloadHash: null, lastOutcome: "existing_match" }); // Held: the recheck's job
+    await store.saveEmployeeLink({ ctUserId: 4, ehEmployeeId: null, lastSyncedTs: 1, lastPayloadHash: null, lastOutcome: "existing_match" }); // Held
+    await pending(5); // no pack seen
+    await pending(6);
+    await store.saveEmployeeLink({ ctUserId: 6, ehEmployeeId: "6", lastSyncedTs: 1, lastPayloadHash: "h", lastOutcome: "ok" }); // synced before
 
-    expect(await store.listUnsyncedLinks()).toEqual([1]);
+    expect(await listed()).toEqual([1, 3, 4, 5]);
   });
 
   it("drops someone once marked queued, until their link is confirmed again", async () => {
-    await approve(1);
+    await release();
     await pending(1);
 
     await store.markLinksQueued([1, 99]); // 99 is a fresh approval with no pending link: a no-op
     expect(await store.listUnsyncedLinks()).toEqual([]);
 
     await store.savePendingLink({ ctUserId: 1, ehEmployeeId: "40999", confirmedAt: 300 });
-    expect(await store.listUnsyncedLinks()).toEqual([1]);
+    expect(await listed()).toEqual([1]);
     expect(await store.getPendingLink(1)).toEqual({ ctUserId: 1, ehEmployeeId: "40999", confirmedAt: 300 });
   });
 });
@@ -238,6 +300,7 @@ describe("a saved pair is retried by the sweep (#229)", () => {
 
   it("the link stage's save clears the queued marker, changed or not, so an approved pair is queued again", async () => {
     const { pendingLinkSql, requeueLinksSql } = await import("../../scripts/lib/link-changes.js");
+    await release();
     await approve(1);
     await approve(2);
     await store.savePendingLink({ ctUserId: 1, ehEmployeeId: "40213", confirmedAt: 100 });
@@ -248,7 +311,7 @@ describe("a saved pair is retried by the sweep (#229)", () => {
     // Pair 1 re-saved (a new Baseline), pair 2 unchanged: both are on the list.
     const sql = pendingLinkSql({ upsert: [{ ctUserId: 1, ehEmployeeId: "40213", baseline: null }], remove: [], replaceChoiceOnly: [] }, 200);
     await env.DB.exec(`${sql}\n${requeueLinksSql([1, 2])}`);
-    expect((await store.listUnsyncedLinks()).sort()).toEqual([1, 2]);
+    expect((await store.listUnsyncedLinks()).map((j) => j.ctUserId)).toEqual([1, 2]);
   });
 
   it("works for 2,000 pairs in one statement", async () => {
@@ -272,6 +335,14 @@ describe("Held employees the daily recheck re-queues (#155)", () => {
     await row(4, "follow_up", 200);
     await row(5, "existing_match", 200);
 
+    expect(await store.listHeldLinks()).toEqual([3, 5, 1]);
+
+    // A confirmed pair whose turn hasn't come is left out, so it doesn't take
+    // one of the recheck's places every day; one marked as a new hire stays (#258).
+    await store.savePendingLink({ ctUserId: 3, ehEmployeeId: "40213", confirmedAt: 1 });
+    await store.savePendingLink({ ctUserId: 5, ehEmployeeId: null, confirmedAt: 1 });
+    expect(await store.listHeldLinks()).toEqual([5, 1]);
+    await run(startTrialSql([3], 400));
     expect(await store.listHeldLinks()).toEqual([3, 5, 1]);
   });
 });
