@@ -40,7 +40,7 @@ We considered three options:
 
 - The link itself writes only the External ID.
 - What follows sends only the units that changed since the Baseline (ADR-0009), and the admin chose Keep EH's or Use Connecteam's for the rest when confirming (ADR-0014).
-- A half-filled bank account isn't sent (ADR-0009).
+- A half-filled bank account or address isn't sent (ADR-0009).
 
 ### Side effects, and why each is safe to re-run (ADR-0007)
 

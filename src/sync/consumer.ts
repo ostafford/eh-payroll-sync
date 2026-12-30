@@ -1104,14 +1104,14 @@ async function syncChangedUnits(
     await deps.store.saveBaseline(ctUserId, movedBaseline);
     for (const unit of absorbed) changed.delete(unit);
   }
-  // An incomplete bank account waits, its Baseline as it was, so the whole
-  // account goes once it's filled in (#258). A cleared field was dealt with above.
+  // An incomplete bank account or address waits, its Baseline as it was, so
+  // the whole of it goes once it's filled in (#258). A cleared field was dealt with above.
   const waiting = heldUnits(mapped, deps.fieldMap).filter((unit) => changed.delete(unit));
   if (changed.size === 0) {
     if (clearedUnits.length > 0) return skip(CLEARED_DETAIL);
     if (asked.data === "holds_other") return skip(SUPER_NOT_SENT_DETAIL);
     if (tellSmsf) return skip(SMSF_CHANGED_DETAIL);
-    if (waiting.length > 0) return skip(BANK_HELD_DETAIL);
+    if (waiting.length > 0) return skip(HELD_DETAIL);
     // e.g. only a constant moved
     return skip(fresh.length > 0 ? NEW_UNITS_DETAIL : "no change since the link");
   }
@@ -1201,8 +1201,8 @@ export const SMSF_CHANGED_DETAIL = "self-managed super fund added or changed: ad
 /** The `skipped` reason when a Linked employee's super wasn't sent as EH already holds another fund (#266). */
 export const SUPER_NOT_SENT_DETAIL = "super not sent: EH already holds a fund, admin told";
 
-/** The `skipped` reason when all a Linked employee's edit changed was a bank account not filled in yet (#258). */
-export const BANK_HELD_DETAIL = "bank account incomplete: held until it's filled in";
+/** The `skipped` reason when all a Linked employee's edit changed was a bank account or address not filled in yet (#258). */
+export const HELD_DETAIL = "bank account or address incomplete: held until it's filled in";
 
 /** The `skipped` reason when a Linked employee's only change was units new to the field map (#152). */
 export const NEW_UNITS_DETAIL = "new in the field map: baselined, nothing sent";
