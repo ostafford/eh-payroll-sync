@@ -325,6 +325,24 @@ export class SyncStore implements SyncGateway, LinkGateway, RollupGateway {
       .onConflictDoUpdate({ target: syncMeta.key, set: { num: value, updatedAt: now } });
   }
 
+  async swapMarker(key: string, from: number, to: number): Promise<boolean> {
+    const set = { num: to, updatedAt: Date.now() };
+    // A marker never set has no row.
+    const changed =
+      from === 0
+        ? await this.#db
+            .insert(syncMeta)
+            .values({ key, ...set })
+            .onConflictDoUpdate({ target: syncMeta.key, set, setWhere: eq(syncMeta.num, 0) })
+            .returning({ key: syncMeta.key })
+        : await this.#db
+            .update(syncMeta)
+            .set(set)
+            .where(and(eq(syncMeta.key, key), eq(syncMeta.num, from)))
+            .returning({ key: syncMeta.key });
+    return changed.length > 0;
+  }
+
   /** Read named counters/markers; missing keys come back as 0. */
   async readMeta(keys: string[]): Promise<Record<string, number>> {
     const rows = await this.#db.select().from(syncMeta);

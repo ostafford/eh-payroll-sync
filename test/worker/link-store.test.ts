@@ -28,6 +28,24 @@ beforeEach(async () => {
 const run = (sql: string) => env.DB.batch(sql.split("\n").map((s) => env.DB.prepare(s)));
 const release = () => run(releaseLinkingSql(500));
 
+describe("swapMarker (ADR-0007, row 6k)", () => {
+  it("of two jobs one sets a marker, and only from the value it holds can it be changed", async () => {
+    expect((await Promise.all([store.swapMarker("m", 0, 5), store.swapMarker("m", 0, 6)])).filter(Boolean)).toHaveLength(1);
+    await store.setMarker("m", 5);
+
+    expect(await store.swapMarker("m", 4, 0)).toBe(false);
+    expect(await store.readMeta(["m"])).toEqual({ m: 5 });
+    expect(await store.swapMarker("m", 5, 0)).toBe(true);
+    expect(await store.swapMarker("m", 0, 7)).toBe(true);
+    expect(await store.readMeta(["m"])).toEqual({ m: 7 });
+  });
+
+  it("a marker never set can't be changed from a value", async () => {
+    expect(await store.swapMarker("m", 5, 0)).toBe(false);
+    expect(await store.readMeta(["m"])).toEqual({ m: 0 });
+  });
+});
+
 describe("countLinkList (#156)", () => {
   it("counts every pending link, the new hires not approved yet, and the pairs waiting to be started or released (#258)", async () => {
     expect(await store.countLinkList()).toEqual({ pending: 0, awaitingApproval: 0, awaitingStart: 0, awaitingRelease: 0 });

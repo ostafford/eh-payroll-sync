@@ -702,6 +702,21 @@ export function smsfAddedMessage(ref: PersonRef): string {
 }
 
 /**
+ * System alert -> the admin channel, when a Linked employee's address may have
+ * been blanked in EH by a write and not put back (ADR-0009). When a job
+ * dead-letters EH isn't asked first, so it says "may". Never the address: the
+ * sync no longer has it.
+ */
+export function addressLostMessage(ref: PersonRef): string {
+  return clamp(
+    sections(
+      `⚠️ Employment Hero may no longer hold a full residential address for ${personLabel(ref)}. Employment Hero can clear the old address when the sync sends a new one, and the sync couldn't confirm it was put back.`,
+      "Open them in Employment Hero and check their address. If it's blank or incomplete, enter it by hand.",
+    ),
+  );
+}
+
+/**
  * System alert -> the admin channel, once per new `BASELINE_KEY` (ADR-0009,
  * #152): Linked employees' Baselines were made with another key, so each is
  * re-baselined on their next sync with nothing sent. Names nobody: it's about

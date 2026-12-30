@@ -60,6 +60,7 @@ import {
   baselineKeyChangedMessage,
   superNotSentMessage,
   smsfAddedMessage,
+  addressLostMessage,
   type LinkBlock,
   type LinkBlockContext,
   type PersonRef,
@@ -82,6 +83,18 @@ import {
   type GroupUnit,
   type PayRunKey,
 } from "./baseline.js";
+import {
+  beginAddressWrite,
+  clearAddressMarker,
+  hasNoAddress,
+  heldAddress,
+  isAddressBlanked,
+  isAddressWriteRunning,
+  readAddressMarker,
+  restoreAddress,
+  throwAsRetryable,
+  type AddressWrite,
+} from "./address.js";
 import { unitLabel } from "./labels.js";
 import { logEvent } from "../log.js";
 import {
@@ -123,6 +136,8 @@ export interface SyncDeps {
   adminChannelId: string;
   /** Overridable clock for the audit timestamp. */
   now?: () => number;
+  /** Overridable wait between tries at putting an address back. */
+  sleep?: (ms: number) => Promise<void>;
   /** Optional: also notify the integrator when a job dead-letters. Best-effort. */
   onSystemAlert?: (info: { ctUserId: number; reason: string }) => Promise<void>;
 }
@@ -187,6 +202,14 @@ export async function runSyncJob(job: SyncJob, deps: SyncDeps): Promise<SyncJobO
   // Ordering / replay: last-write-wins on the Connecteam event time.
   if (link?.lastSyncedTs != null && eventTimestamp <= link.lastSyncedTs) {
     return { status: "skipped", reason: "stale or duplicate event" };
+  }
+
+  // An earlier job may have died while writing their address, leaving it blank
+  // in EH. Checked before anything about the person can end this job: they may
+  // since have undone the edit, or been deleted or left out of the sync.
+  if (link?.linkedAt) {
+    const stop = await checkInterruptedAddressWrite(deps, link, now);
+    if (stop) return stop;
   }
 
   // Resolve the Connecteam user. A missing user is skipped, not a failure -
@@ -452,6 +475,18 @@ interface SyncContext {
   now: () => number;
 }
 
+/** One write to EH, and what {@link decide} needs to judge it. */
+interface WriteRequest {
+  matchKey: string;
+  payload: Record<string, PayloadValue>;
+  ehRecord: EhEmployee | null | undefined;
+  followUps: string[];
+  payRunDefaultsComplete: boolean;
+}
+
+/** `outcome` ends the sync now; otherwise `ehEmployeeId` is set only when EH accepted the write. */
+type WriteStep = { outcome: SyncJobOutcome } | { decision: SyncDecision; ehEmployeeId: string | undefined };
+
 /**
  * Write a payload to EH, read back what was sent, and decide: the step a full
  * sync and a Linked employee's changed-units sync share. `onAccepted` runs
@@ -463,15 +498,8 @@ interface SyncContext {
  */
 async function writeAndDecide(
   deps: SyncDeps,
-  request: {
-    matchKey: string;
-    payload: Record<string, PayloadValue>;
-    ehRecord: EhEmployee | null | undefined;
-    followUps: string[];
-    payRunDefaultsComplete: boolean;
-    onAccepted?: (ehEmployeeId: string) => Promise<SyncJobOutcome | null>;
-  },
-): Promise<{ outcome: SyncJobOutcome } | { decision: SyncDecision; ehEmployeeId: string | undefined }> {
+  request: WriteRequest & { onAccepted?: (ehEmployeeId: string) => Promise<SyncJobOutcome | null> },
+): Promise<WriteStep> {
   const result = await deps.eh.upsertByExternalId(request.matchKey, request.payload, request.ehRecord);
   // A validation failure isn't retried: it's the employee's to fix (decide below).
   if (result.outcome === "retryable" || result.outcome === "client_error") return { outcome: ehRetry(result) };
@@ -495,6 +523,106 @@ async function writeAndDecide(
     ...(readBack ? { readBack } : {}),
   });
   return { decision, ehEmployeeId };
+}
+
+/**
+ * {@link writeAndDecide} for a payload that changes a Linked employee's
+ * address (ADR-0009). EH answers 200 but blanks the address when it doesn't
+ * know the suburb, so the old one is put back here. It's only in this job's
+ * memory, so from the write until EH is seen to hold an address nothing may
+ * end the job early, and a marker tells the next job if it died (ADR-0007).
+ * The caller took `hold` before it read `ehRecord`; this ends it.
+ */
+async function writeAddressAndDecide(
+  deps: SyncDeps,
+  ctUserId: number,
+  hold: AddressWrite,
+  request: WriteRequest,
+): Promise<WriteStep> {
+  const { matchKey, payload, ehRecord } = request;
+  const old = heldAddress(ehRecord ?? null);
+
+  const result = await throwAsRetryable(() => deps.eh.upsertByExternalId(matchKey, payload, ehRecord));
+  // Rejected: EH wrote nothing.
+  if (result.outcome === "validation" || result.outcome === "client_error") {
+    await hold.end();
+    if (result.outcome === "client_error") return { outcome: ehRetry(result) };
+    return { decision: decide({ write: result }), ehEmployeeId: undefined };
+  }
+
+  // Read even when the write failed: EH may have applied it all the same.
+  const read = await throwAsRetryable(() => deps.eh.getByExternalId(matchKey));
+  const record = read.outcome === "ok" ? read.data : null;
+  const addressBlanked = record !== null && isAddressBlanked({ ...old, ...payload }, record);
+  // Unread, it may be blank: the old one goes back, and the retry sends the new one again.
+  let addressHeld = record !== null && !addressBlanked;
+  if (old && ehRecord && !addressHeld) {
+    addressHeld = await restoreAddress(deps.eh, matchKey, old, ehRecord, deps.sleep ?? wait);
+    logEvent({ evt: addressHeld ? "address_put_back" : "address_not_put_back", ctUserId });
+  }
+  // With no old address there was nothing to lose. Otherwise a write that
+  // failed can still land late, so the next job looks again.
+  if (!old || (addressHeld && result.outcome === "ok")) await hold.end();
+  else await hold.leaveUnsettled();
+  if (result.outcome !== "ok") return { outcome: ehRetry(result) };
+  if (!record) return { outcome: { status: "retry", reason: "employment hero: address could not be read back" } };
+  if (old && !addressHeld) return { outcome: { status: "retry", reason: "employment hero: address could not be put back" } };
+
+  const decision = decide({
+    write: result,
+    followUps: request.followUps,
+    payRunDefaultsComplete: request.payRunDefaultsComplete,
+    addressBlanked,
+    readBack: compareReadBack(payload, record, readBackFields(deps.fieldMap)),
+  });
+  return { decision, ehEmployeeId: String(result.data.id) };
+}
+
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+function addressWriteRunning(): SyncJobOutcome {
+  return { status: "retry", reason: "another job is writing this employee's address" };
+}
+
+/**
+ * An earlier job that didn't see EH hold an address again left its marker
+ * (ADR-0007). If EH's address is blank the old one is gone, so the admin is
+ * told to enter it by hand. Null when the sync can go on.
+ */
+async function checkInterruptedAddressWrite(
+  deps: SyncDeps,
+  link: EmployeeLink,
+  now: () => number,
+): Promise<SyncJobOutcome | null> {
+  const { ctUserId } = link;
+  const marker = await readAddressMarker(deps.store, ctUserId);
+  if (marker === 0) return null;
+  if (isAddressWriteRunning(marker, now())) return addressWriteRunning();
+  const found = await deps.eh.getByExternalId(link.externalId ?? String(ctUserId));
+  if (found.outcome !== "ok") return ehRetry(found);
+  // Still the same marker: no other job has the address blank just now. One
+  // must clear it first to write.
+  if ((await readAddressMarker(deps.store, ctUserId)) !== marker) return addressWriteRunning();
+  if (found.data && hasNoAddress(found.data) && !(await postAddressLost(deps, ctUserId, marker, now()))) {
+    return sendFailed("address_lost");
+  }
+  await clearAddressMarker(deps.store, ctUserId, marker);
+  return null;
+}
+
+/** Tell the admin an address may be gone from EH, once per interrupted write (`marker`). False only when the send failed. */
+async function postAddressLost(
+  deps: Pick<SyncDeps, "ct" | "store" | "adminChannelId">,
+  ctUserId: number,
+  marker: number,
+  now: number,
+): Promise<boolean> {
+  const key = await noticeKey("address_lost", ctUserId, [String(marker)]);
+  if (!(await shouldPostNotice(deps.store, key, "forever", now))) return true;
+  const person = await bestEffortPerson(deps, ctUserId);
+  return sendClaimed(deps.store, key, ctUserId, "address_lost", () =>
+    deps.ct.sendChannelMessage(deps.adminChannelId, addressLostMessage(person)),
+  );
 }
 
 /**
@@ -1132,10 +1260,19 @@ async function syncChangedUnits(
     const payRunIssues = changed.has(UNIT.payRun) && rateUnusable ? mapped.payRunIssues : [];
     let sending = mapped;
     let ehRecord: EhEmployee | null | undefined;
-    if (changed.has(UNIT.payRun) && !rateUnusable) {
-      const found = await deps.eh.getByExternalId(sync.matchKey);
-      if (found.outcome !== "ok") return ehRetry(found);
+    const remapPayRun = changed.has(UNIT.payRun) && !rateUnusable;
+    const sendsAddress = changed.has(UNIT.residentialAddress);
+    const hold = sendsAddress ? await beginAddressWrite(deps.store, ctUserId, sync.now()) : null;
+    if (sendsAddress && !hold) return addressWriteRunning();
+    if (remapPayRun || sendsAddress) {
+      const found = await throwAsRetryable(() => deps.eh.getByExternalId(sync.matchKey));
+      if (found.outcome !== "ok") {
+        await hold?.end();
+        return ehRetry(found);
+      }
       ehRecord = found.data;
+    }
+    if (remapPayRun) {
       sending = applyFieldMap(sync.user as unknown as MappingUser, deps.fieldMap, { payRate: sync.payRate, ehRecord });
     }
     // As with mapping issues, a follow-up counts only for a unit that changed.
@@ -1146,13 +1283,14 @@ async function syncChangedUnits(
       // Only the unusable rate changed: nothing to write, the reasons go to the admin.
       decision = decide({ payRunUnresolved: payRunIssues, followUps });
     } else {
-      const step = await writeAndDecide(deps, {
+      const request: WriteRequest = {
         matchKey: sync.matchKey,
         payload,
         ehRecord,
         followUps: [...payRunIssues, ...followUps],
         payRunDefaultsComplete: sending.payRunDefaultsComplete,
-      });
+      };
+      const step = hold ? await writeAddressAndDecide(deps, ctUserId, hold, request) : await writeAndDecide(deps, request);
       if ("outcome" in step) return step.outcome;
       decision = step.decision;
       if (step.ehEmployeeId !== undefined) {
@@ -1441,6 +1579,17 @@ async function bump(deps: SyncDeps, key: string, delta: number): Promise<void> {
   if (delta > 0) await deps.store.bumpCounter(key, delta);
 }
 
+/** The employee's name for an alert about a failure. A failed lookup just falls back to the id. */
+async function bestEffortPerson(deps: Pick<SyncDeps, "ct">, ctUserId: number): Promise<PersonRef> {
+  try {
+    const res = await deps.ct.getUser(ctUserId);
+    if (res.outcome === "ok" && res.data) return { ctUserId, firstName: res.data.firstName, lastName: res.data.lastName };
+  } catch {
+    // keep the id-only ref
+  }
+  return { ctUserId };
+}
+
 /** DLQ handler: a job that exhausted its retries. Raise a System alert. */
 export async function handleDeadLetter(
   job: SyncJob,
@@ -1458,17 +1607,7 @@ export async function handleDeadLetter(
   // per window; the audit row below is still written every time.
   const key = await noticeKey("system_alert", job.ctUserId, [detail]);
   if (await shouldPostNotice(deps.store, key, SYSTEM_ALERT_NOTICE_DEDUPE_MS, now())) {
-    // Best effort: put the employee's name in the alert. The sync is already
-    // failing, so a failed lookup just falls back to the id.
-    let person: PersonRef = { ctUserId: job.ctUserId };
-    try {
-      const res = await deps.ct.getUser(job.ctUserId);
-      if (res.outcome === "ok" && res.data) {
-        person = { ctUserId: job.ctUserId, firstName: res.data.firstName, lastName: res.data.lastName };
-      }
-    } catch {
-      // keep the id-only ref
-    }
+    const person = await bestEffortPerson(deps, job.ctUserId);
     // A dead-letter is always acked, so a failed alert can't be retried here.
     // Releasing the claim lets the next dead-letter for this user post it.
     await sendClaimed(deps.store, key, job.ctUserId, "system_alert", () =>
@@ -1481,6 +1620,11 @@ export async function handleDeadLetter(
     outcome: "dead_letter",
     detail: "retries exhausted",
   });
+  // Their address may be blank in EH, which the alert above doesn't say
+  // (ADR-0007). EH may be what's down, so it isn't asked: the marker stays for
+  // the next sync, whose alert would be this same one.
+  const marker = await readAddressMarker(deps.store, job.ctUserId);
+  if (marker > 0) await postAddressLost(deps, job.ctUserId, marker, now());
   if (deps.onSystemAlert) {
     await deps.onSystemAlert({ ctUserId: job.ctUserId, reason: `retries exhausted (${job.reason})` });
   }

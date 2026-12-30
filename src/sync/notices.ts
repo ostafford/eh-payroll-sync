@@ -48,6 +48,7 @@ export type NoticeKind =
   | "cleared_field"
   | "super_not_sent"
   | "smsf_added"
+  | "address_lost"
   | "baseline_key_changed"
   | "bulk_summary"
   | "trial_finished";

@@ -159,6 +159,12 @@ export interface SyncGateway extends CycleStore {
   readMeta(keys: string[]): Promise<Record<string, number>>;
   /** Set a `sync_meta` marker to an absolute value (e.g. a "notice last sent" ms). */
   setMarker(key: string, value: number): Promise<void>;
+  /**
+   * Change a `sync_meta` marker from `from` (0: not set) to `to`, in one step
+   * and only if it still holds `from`, so of two jobs one changes it. True
+   * when this call did.
+   */
+  swapMarker(key: string, from: number, to: number): Promise<boolean>;
 }
 
 /**

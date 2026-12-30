@@ -156,6 +156,11 @@ export function fakeGateway(
     async setMarker(key: string, value: number) {
       meta.set(key, value);
     },
+    async swapMarker(key: string, from: number, to: number) {
+      if ((meta.get(key) ?? 0) !== from) return false;
+      meta.set(key, to);
+      return true;
+    },
     async hasBeenApproved() {
       return approved;
     },
@@ -227,6 +232,8 @@ export interface EhStub {
   current?: Record<string, unknown>;
   /** Forced result for every getByExternalId call (e.g. EH down). */
   get?: unknown;
+  /** Suburbs EH doesn't recognise: a write with one returns 200, but blanks all but the street (seen on the demo, 2026-12-30). */
+  unknownSuburbs?: string[];
   /** Pre-create check: rows returned for a `$filter` starting with this field name (none by default). */
   existing?: Partial<Record<"emailAddress" | "taxFileNumber" | "firstName", Array<Record<string, unknown>>>>;
   /** Forced result for every findEmployees call. */
@@ -245,6 +252,8 @@ export type CtFake = SyncDeps["ct"] & {
 };
 export type EhFake = SyncDeps["eh"] & {
   upserts: Array<{ externalId: string; payload: Record<string, unknown>; current?: unknown }>;
+  /** The fields EH holds now, from `current` and every write since. */
+  record(): Record<string, unknown>;
   gets: number;
   /** The Payroll ID of every `getByExternalId` call, in order. */
   getKeys: string[];
@@ -299,6 +308,7 @@ export function fakeEh(stub: EhStub = {}): EhFake {
   const fundReads: string[] = [];
   return {
     upserts,
+    record: () => last,
     gets: 0,
     getKeys: [],
     finds,
@@ -317,6 +327,8 @@ export function fakeEh(stub: EhStub = {}): EhFake {
     async upsertByExternalId(externalId: string, payload: Record<string, unknown>, current?: unknown) {
       upserts.push({ externalId, payload, current });
       last = { ...last, ...payload };
+      const blanks = stub.unknownSuburbs?.includes(String(payload.residentialSuburb)) ?? false;
+      if (blanks) last = { ...last, residentialSuburb: null, residentialState: null, residentialPostCode: null, residentialCountry: null };
       if (stub.write) return stub.write;
       return {
         outcome: "ok",
@@ -356,5 +368,6 @@ export function deps(over: Partial<SyncDeps> & { now?: () => number } = {}): Syn
     adminChannelId: "chan-1",
     baselineKey: "test-baseline-key",
     now: over.now ?? (() => 1_000_000),
+    sleep: over.sleep ?? (async () => {}),
   };
 }

@@ -134,7 +134,8 @@ so you can pick its ID.
 - **What it's for:** it receives the **Manual-follow-up notice** (data synced but
   a payroll admin must finish something by hand — non-resident tax scale, SMSF
   super, `INTERNATIONAL` address) and the **System alert** (a Sync that
-  dead-lettered — Employment Hero outage, auth failure, a bug). The **Correction
+  dead-lettered — Employment Hero outage, auth failure, a bug — or an address EH
+  may have blanked). The **Correction
   message** does *not* come here — it goes straight to the employee who entered
   the bad data, and to their **Direct manager** on the third failed attempt in a row.
 - **Why a channel, not per-admin DMs:** admins join or leave the channel in the
@@ -744,7 +745,7 @@ minutes for the rest of the digest day (UTC). The Worker logs
 |---|---|---|
 | **Correction message** | the employee (DM); + Direct manager on the 3rd failed attempt in a row | the employee fixes the named field(s) in Connecteam; **their next profile edit re-syncs** (see below) |
 | **Manual-follow-up notice** | alerts channel | a payroll admin finishes the item in EH by hand — foreign / working-holiday-maker tax scale, add the SMSF, enter the overseas address, **or set the award / pay-run defaults for a record EH marked `Incomplete`** — re-posted at most once per ~12 h per employee per reason-set. Three kinds, all about a Linked employee, leave the sync as it was: they cleared a field; their super wasn't sent because EH already holds a different fund (compare the two by hand); or they added or changed a self-managed super fund (add it in EH by hand) |
-| **System alert** | alerts channel | never the employee's data: check Employment Hero / Connecteam status and the API credentials; once fixed, **edit the employee's profile in Connecteam** to sync again (or replay the job, below) — re-posted at most once per hour per employee while the fault persists |
+| **System alert** | alerts channel | never the employee's data: check Employment Hero / Connecteam status and the API credentials; once fixed, **edit the employee's profile in Connecteam** to sync again (or replay the job, below) — re-posted at most once per hour per employee while the fault persists. One kind is different: "may no longer hold a full residential address" means check that person's address in EH, and enter it by hand if it's blank (see below) |
 | **Existing-match notice** | alerts channel | "⚠️ Held…": the Pre-create check found someone about to be created who may already be in EH (ADR-0010), so **nothing was written**. It lists each possible EH employee and which keys matched or disagreed (email, TFN, name + date of birth; never the values), and "Terminated in EH" for a rehire. Re-run the setup wizard's link stage and link them, or mark them "New hire, not this person". The employee gets nothing. Re-posted at most once a week for the same candidates (the weekly digest is the reminder) |
 | **Can't-link alert** | alerts channel | "Can't link Name (Connecteam user N) to EH employee M.", then the reason: a link confirmed in the link stage can't be made, so **nothing was written** and they stay unlinked. It says what's wrong (a different EH External ID, already linked to someone else, their ID on another EH record, gone from EH, rejected by EH, or a chosen replace that's no longer safe), then what to do: usually re-run the setup wizard's link stage. Ids only, never an External ID. Posted once per person, EH employee and reason, then not again for 7 days; the weekly digest lists them as Broken meanwhile. Saving the link stage again, even with no change, clears that for every pair on the list, so a re-run that still blocks alerts straight away (#227) |
 | **Bulk summary** | alerts channel | the rest of a burst of Existing-match, Link, Can't-link or first-sync Admin success notices (ADR-0013, ADR-0016): once 3 of one kind went out within 10 minutes (a go-live backlog, or the daily recheck), the rest are counted in one message instead, about 3 minutes after the burst ends. Held: resolve them in the setup wizard's link stage, which lists each one (`GET /status` shows them too, as `waiting_on_admin`); Linked and synced: none (`GET /status` lists each employee who synced, as `ready`). Can't link: re-run the link stage (`GET /status` lists each, as `broken`). A Link notice naming details that differ, and an Admin success notice for a fixed Correction, are always sent on their own |
@@ -811,6 +812,17 @@ deduplicated and does nothing).
 > list whose link was blocked tries it again. Their bank account is held until
 > the name, BSB and account number are all filled in, then sent whole. So is
 > their address, until the street, suburb, state and postcode are.
+
+### "May no longer hold a full residential address"
+Employment Hero blanks a **Linked employee**'s address when it's sent a suburb
+it doesn't recognise. The sync puts the old address back within seconds and asks
+the employee to fix theirs. This alert means it may not have: Employment Hero
+went down, the job was cut off, or Employment Hero wouldn't take the old address
+back either. The sync never stores the old address, so it can't be recovered
+from D1 or the logs. After a dead-lettered job the address may be fine, as
+Employment Hero isn't asked first. Open the person in Employment
+Hero, and if the address is blank or incomplete, enter it by hand (ask them, or
+use a recent pay document).
 
 ### Replaying a dead-lettered job
 A message on `eh-payroll-sync-dlq` has already raised a System alert. Before it got
