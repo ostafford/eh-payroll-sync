@@ -19,7 +19,7 @@ const JOB_TITLE = 25145108;
 
 const job = (reason: SyncJob["reason"], eventTimestamp = 2000): SyncJob => ({ reason, ctUserId: ME, eventTimestamp });
 
-const edited = (customFieldId: number, value: string, user = cloneUser()): ConnecteamUser => {
+const edited = (customFieldId: number, value: unknown, user = cloneUser()): ConnecteamUser => {
   user.customFields.find((f) => f.customFieldId === customFieldId)!.value = value;
   return user;
 };
@@ -273,6 +273,27 @@ describe("the approval gate (#258)", () => {
   });
 });
 
+/** A Linked employee whose Baseline is `pack`. */
+async function linked(pack: ConnecteamUser, map = fieldMap) {
+  const mapped = applyFieldMap(pack, map);
+  const baseline = await takeBaseline(mapped.payload, map, KEY, mapped.issues.map((i) => i.ehField));
+  return fakeGateway({ ctUserId: ME, ehEmployeeId: TARGET, lastSyncedTs: 1000, lastOutcome: "ok", externalId: String(ME), lastPayloadHash: "at-link", linkedAt: 500, baseline }, false);
+}
+/** Save these packs one after another; what EH was sent and who was messaged. */
+async function saves(store: Store, packs: ConnecteamUser[], map = fieldMap) {
+  const eh = fakeEh({ id: Number(TARGET) });
+  const dms: unknown[] = [];
+  const channels: string[] = [];
+  let at = 2000;
+  for (const pack of packs) {
+    const ct = fakeCt(pack);
+    await runSyncJob(job("profile_update", at++), deps({ store, eh, ct, fieldMap: map }));
+    dms.push(...ct.dms);
+    channels.push(...ct.channels.map((c) => c.text));
+  }
+  return { sent: eh.upserts.map((u) => u.payload), dms, channels };
+}
+
 describe("an incomplete bank account is held (#258)", () => {
   const NAME = 42921173;
   const BSB = 42923223;
@@ -282,26 +303,6 @@ describe("an incomplete bank account is held (#258)", () => {
     edited(NAME, name ?? "", edited(BSB, bsb ?? "", edited(NUMBER, number ?? "", user)));
   const none = () => bank(null, null, null);
 
-  /** A Linked employee whose Baseline is `pack`. */
-  async function linked(pack: ConnecteamUser, map = fieldMap) {
-    const mapped = applyFieldMap(pack, map);
-    const baseline = await takeBaseline(mapped.payload, map, KEY, mapped.issues.map((i) => i.ehField));
-    return fakeGateway({ ctUserId: ME, ehEmployeeId: TARGET, lastSyncedTs: 1000, lastOutcome: "ok", externalId: String(ME), lastPayloadHash: "at-link", linkedAt: 500, baseline }, false);
-  }
-  /** Save these packs one after another; what EH was sent and who was messaged. */
-  async function saves(store: Store, packs: ConnecteamUser[], map = fieldMap) {
-    const eh = fakeEh({ id: Number(TARGET) });
-    const dms: unknown[] = [];
-    const channels: string[] = [];
-    let at = 2000;
-    for (const pack of packs) {
-      const ct = fakeCt(pack);
-      await runSyncJob(job("profile_update", at++), deps({ store, eh, ct, fieldMap: map }));
-      dms.push(...ct.dms);
-      channels.push(...ct.channels.map((c) => c.text));
-    }
-    return { sent: eh.upserts.map((u) => u.payload), dms, channels };
-  }
   const whole = { bankAccount1_AccountName: "Alex Example", bankAccount1_BSB: "063000", bankAccount1_AccountNumber: "11112222", bankAccount1_AllocatedPercentage: 100 };
   const oneByOne = () => [bank("Alex Example", null, null), bank("Alex Example", "063-000", null), bank("Alex Example", "063-000", "11112222")];
 
@@ -359,5 +360,71 @@ describe("an incomplete bank account is held (#258)", () => {
     expect(ct.dms).toEqual([]);
 
     expect((await saves(store, [edited(JOB_TITLE, "Team Lead", oneByOne()[2]!)])).sent).toEqual([whole]);
+  });
+});
+
+describe("a part-filled address is held", () => {
+  const STREET = 25145120;
+  const SUBURB = 42920715;
+  const STATE = 42920838;
+  const POSTCODE = 42923224;
+  /** The synthetic pack with only these address answers (null: blank). Its country has a default. */
+  const address = (street: string | null, suburb: string | null, state: string | null, postcode: string | null, user = cloneUser()) =>
+    edited(STREET, street === null ? "" : { address: street }, edited(SUBURB, suburb ?? "", edited(STATE, state === null ? "" : [{ id: 1, value: state }], edited(POSTCODE, postcode ?? "", user))));
+  const none = () => address(null, null, null, null);
+  const oneByOne = () => [
+    address(null, "Richmond", null, null),
+    address("1 Example Street", "Richmond", null, null),
+    address("1 Example Street", "Richmond", "VIC", null),
+    address("1 Example Street", "Richmond", "VIC", "3121"),
+  ];
+  const whole = { residentialStreetAddress: "1 Example Street", residentialSuburb: "Richmond", residentialState: "VIC", residentialPostCode: "3121", residentialCountry: "AU" };
+
+  it("filling it in one save at a time makes one write, with every field, and no message", async () => {
+    expect(await saves(await linked(none()), oneByOne())).toEqual({ sent: [whole], dms: [], channels: [] });
+  });
+
+  it("only the address fields the map has need filling in", async () => {
+    const map = { ...fieldMap, fields: fieldMap.fields.filter((f) => f.eh !== "residentialState") };
+    const { residentialState: _state, ...rest } = whole;
+    expect((await saves(await linked(none(), map), [address("1 Example Street", "Richmond", null, null), address("1 Example Street", "Richmond", null, "3121")], map)).sent).toEqual([rest]);
+  });
+
+  it("another change in the same edit still goes", async () => {
+    const r = await saves(await linked(none()), [edited(JOB_TITLE, "Team Lead", oneByOne()[0]!)]);
+    expect(r).toEqual({ sent: [{ jobTitle: "Team Lead" }], dms: [], channels: [] });
+  });
+
+  it("a complete address still goes on any change to it", async () => {
+    const r = await saves(await linked(oneByOne()[3]!), [address("2 Example Street", "Richmond", "VIC", "3121")]);
+    expect(r.sent).toEqual([{ ...whole, residentialStreetAddress: "2 Example Street" }]);
+  });
+
+  it("clearing a field filled in the Baseline still posts the cleared-field follow-up", async () => {
+    const r = await saves(await linked(oneByOne()[3]!), [oneByOne()[2]!]);
+    expect(r).toMatchObject({ sent: [], dms: [] });
+    expect(r.channels).toHaveLength(1);
+    expect(r.channels[0]).toContain("residentialPostCode");
+  });
+
+  it("an overseas address isn't held: the admin is still told to enter it by hand", async () => {
+    const r = await saves(await linked(none()), [address("1 Example Street", "Exampleville", "INTERNATIONAL", null)]);
+    expect(r.channels.join()).toContain("INTERNATIONAL");
+  });
+
+  it("at the link it isn't sent, and the Link notice doesn't name it", async () => {
+    const store = await confirmed({ atConfirm: none() });
+    const eh = handEntered();
+    const ct = fakeCt(edited(JOB_TITLE, "Team Lead", oneByOne()[0]!));
+    expect((await run(job("link", 1000), store, eh, ct)).status).toBe("synced");
+    expect(ct.channels.find((c) => c.text.startsWith("🔗"))!.text).toContain("Sent from Connecteam: Job title.");
+    expect(eh.api.upserts.map((u) => u.payload)).toEqual([{ jobTitle: "Team Lead" }]);
+    expect(ct.dms).toEqual([]);
+  });
+
+  it("a new hire's first sync still sends what they filled in, as before", async () => {
+    const eh = fakeEh();
+    await runSyncJob(job("approval", 1000), deps({ store: fakeGateway(), eh, ct: fakeCt(oneByOne()[0]!) }));
+    expect(eh.upserts[0]!.payload).toMatchObject({ residentialSuburb: "Richmond" });
   });
 });

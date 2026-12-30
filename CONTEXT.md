@@ -86,7 +86,7 @@ A Pre-existing employee whose link has been made. From then on, EH is the source
 _Avoid_: migrated employee, legacy employee
 
 **Baseline**:
-What a Pre-existing employee's Connecteam data looked like when EH was last known to be right for it. It's first taken when the admin confirms their pair in the link stage, minus any detail the admin chose to take from Connecteam, and it moves on each sync EH accepts. It's kept as fingerprints, never values, and is used only to tell what has changed since. Every change after it reaches EH once the link is made, including changes made while the link waited its turn or was blocked. An incomplete bank account waits until it's filled in, and then goes whole.
+What a Pre-existing employee's Connecteam data looked like when EH was last known to be right for it. It's first taken when the admin confirms their pair in the link stage, minus any detail the admin chose to take from Connecteam, and it moves on each sync EH accepts. It's kept as fingerprints, never values, and is used only to tell what has changed since. Every change after it reaches EH once the link is made, including changes made while the link waited its turn or was blocked. An incomplete bank account or address waits until it's filled in, and then goes whole.
 _Avoid_: snapshot, last-known profile
 
 **Pre-create check**:

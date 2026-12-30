@@ -29,6 +29,9 @@ export interface ConnecteamUser {
   customFields: ConnecteamCustomField[];
 }
 
+/** The address state an employee picks for an overseas address. */
+export const INTERNATIONAL_STATE = "INTERNATIONAL";
+
 /** The reason of an issue where nothing was filled in, rather than something the sync can't use. */
 export const REQUIRED_BLANK = "required value is missing or blank";
 
@@ -466,7 +469,7 @@ export function applyFieldMap(
   const externalId = copied ?? String(user.userId);
   acc.payload.externalId = externalId;
 
-  if (acc.payload.residentialState === "INTERNATIONAL") {
+  if (acc.payload.residentialState === INTERNATIONAL_STATE) {
     acc.followUps.push(FOLLOW_UP.internationalAddress);
   }
 

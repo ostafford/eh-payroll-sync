@@ -809,7 +809,8 @@ deduplicated and does nothing).
 > **People already in EH don't wait for approval** (ADR-0018). A **Linked
 > employee**'s edit sends only what changed. An edit by someone on the Link
 > list whose link was blocked tries it again. Their bank account is held until
-> the name, BSB and account number are all filled in, then sent whole.
+> the name, BSB and account number are all filled in, then sent whole. So is
+> their address, until the street, suburb, state and postcode are.
 
 ### Replaying a dead-lettered job
 A message on `eh-payroll-sync-dlq` has already raised a System alert. Before it got

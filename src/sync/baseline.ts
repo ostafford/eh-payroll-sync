@@ -15,7 +15,7 @@
 import { canonicalJson } from "./canonical.js";
 import type { Baseline } from "./gateway.js";
 import type { EhSuperFund } from "../eh/types.js";
-import { REQUIRED_BLANK, type MappingResult } from "../mapping/apply.js";
+import { INTERNATIONAL_STATE, REQUIRED_BLANK, type MappingResult } from "../mapping/apply.js";
 import type { FieldMap } from "../mapping/schema.js";
 
 /**
@@ -231,27 +231,34 @@ export function clearedFields(before: Baseline, now: Baseline): Record<string, s
   return cleared;
 }
 
-/** The bank account 1 fields EH needs together. The payment method and percentage aren't the employee's. */
-const BANK_ACCOUNT_FIELDS: ReadonlySet<string> = new Set([
-  "bankAccount1_AccountName",
-  "bankAccount1_BSB",
-  "bankAccount1_AccountNumber",
-]);
+/**
+ * The groups held until they're whole, and the fields each needs. The payment
+ * method and percentage aren't the employee's, and EH takes a missing country
+ * as Australia.
+ */
+const HELD_UNTIL_WHOLE: ReadonlyArray<{ unit: GroupUnit; fields: ReadonlySet<string> }> = [
+  { unit: UNIT.bankAccount1, fields: new Set(["bankAccount1_AccountName", "bankAccount1_BSB", "bankAccount1_AccountNumber"]) },
+  { unit: UNIT.residentialAddress, fields: new Set(["residentialStreetAddress", "residentialSuburb", "residentialState", "residentialPostCode"]) },
+];
 
 /**
- * The units a Linked employee's sync holds back for now (#258): bank account 1
- * while any of its fields the map has is blank, so a bank account filled in
- * one save at a time reaches EH once, whole. Its Baseline mustn't move
- * meanwhile. A field holding something the sync can't use isn't blank: that's
- * a Correction once the rest is filled in.
+ * The units a Linked employee's sync holds back for now: bank account 1 (#258)
+ * and the residential address, while any of their fields the map has is blank,
+ * so one filled in one save at a time reaches EH once, whole. Given a suburb
+ * alone, EH picks a state and postcode itself, and can pick the wrong place.
+ * Its Baseline mustn't move meanwhile. A field holding something the sync
+ * can't use isn't blank: that's a Correction once the rest is filled in. An
+ * overseas address isn't held: the admin is told to enter it by hand.
  */
 export function heldUnits(mapped: Pick<MappingResult, "payload" | "issues">, map: Pick<FieldMap, "fields" | "rules">): GroupUnit[] {
   const constants = constantsOf(map);
   const unusable = new Set(mapped.issues.filter((i) => i.reason !== REQUIRED_BLANK).map((i) => i.ehField));
-  const incomplete = map.fields.some(
-    ({ eh }) => BANK_ACCOUNT_FIELDS.has(eh) && !constants.has(eh) && !(eh in mapped.payload) && !unusable.has(eh),
-  );
-  return incomplete ? [UNIT.bankAccount1] : [];
+  const blank = ({ eh }: { eh: string }) => !constants.has(eh) && !(eh in mapped.payload) && !unusable.has(eh);
+  return HELD_UNTIL_WHOLE.filter(
+    ({ unit, fields }) =>
+      !(unit === UNIT.residentialAddress && mapped.payload.residentialState === INTERNATIONAL_STATE) &&
+      map.fields.some((f) => fields.has(f.eh) && blank(f)),
+  ).map(({ unit }) => unit);
 }
 
 /** The units whose fingerprint differs between two Baselines: what changed since `before` was taken. */
