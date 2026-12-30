@@ -136,14 +136,27 @@ export function pendingLinkSql(changes: LinkChanges, confirmedAt: number): strin
 /**
  * The SQL that clears the sweep's queued marker on the pairs just saved
  * (#229), or null for none: `pending_link.queued_at` is "cleared when the
- * link is confirmed again". The sweep queues an approved, never-synced pair
- * once; one blocked at that link keeps the marker, so without this a pair
+ * link is confirmed again". The sweep queues a never-synced pair once its
+ * turn comes, and once only; one blocked at that link keeps the marker, so without this a pair
  * fixed by a re-run would wait for the person's next profile edit. One IN
  * list, so a long Link list stays one statement.
  */
 export function requeueLinksSql(ctUserIds: readonly number[]): string | null {
   if (!ctUserIds.length) return null;
   return `UPDATE pending_link SET queued_at = NULL WHERE queued_at IS NOT NULL AND ct_user_id IN (${ctUserIds.join(", ")});`;
+}
+
+/**
+ * The SQL that has the sweep see these people's approval again (#258), or
+ * null for none: ones who were a confirmed pair and no longer are (marked a
+ * new hire, or taken off the list). An approval or an edit that came while
+ * they waited their turn did nothing, and nothing else would bring it back.
+ * With their approved assignment forgotten, the next sweep finds it as just
+ * approved. Someone not approved yet is untouched.
+ */
+export function sweepAgainSql(ctUserIds: readonly number[]): string | null {
+  if (!ctUserIds.length) return null;
+  return `DELETE FROM onboarding_state WHERE status = 'completed' AND ct_user_id IN (${ctUserIds.join(", ")});`;
 }
 
 /**

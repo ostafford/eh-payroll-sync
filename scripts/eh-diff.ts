@@ -5,7 +5,7 @@
  * saves the full record of each chosen EH employee to a git-ignored local
  * file; `diff` reads them again and lists the fields that changed, by name
  * only ("set" / "changed" / "cleared"), never a value. Take the snapshot
- * before releasing a canary's approvals, diff after. See scripts/lib/eh-diff.ts.
+ * before starting the linking trial, diff after. See scripts/lib/eh-diff.ts.
  *
  * Options: `--file <path>` (default eh-snapshot.json, git-ignored); `--force`
  * lets `snapshot` replace an existing file, which loses that "before".

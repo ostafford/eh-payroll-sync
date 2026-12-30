@@ -5,6 +5,7 @@
  */
 import { env } from "cloudflare:test";
 import { describe, it, expect, beforeEach } from "vitest";
+import { diffAssignments } from "../../src/cron/sweep.js";
 import { SyncStore } from "../../src/db/store.js";
 import { releaseLinkingSql, startTrialSql } from "../../scripts/lib/link-changes.js";
 import { deriveRosterEntry } from "../../src/status/roster.js";
@@ -312,6 +313,18 @@ describe("a saved pair is retried by the sweep (#229)", () => {
     const sql = pendingLinkSql({ upsert: [{ ctUserId: 1, ehEmployeeId: "40213", baseline: null }], remove: [], replaceChoiceOnly: [] }, 200);
     await env.DB.exec(`${sql}\n${requeueLinksSql([1, 2])}`);
     expect((await store.listUnsyncedLinks()).map((j) => j.ctUserId)).toEqual([1, 2]);
+  });
+
+  it("a pair approved while waiting, then marked a new hire or taken off the list, is seen as just approved by the next sweep (#258)", async () => {
+    const { sweepAgainSql } = await import("../../scripts/lib/link-changes.js");
+    await approve(1);
+    await approve(3);
+    await store.writeOnboardingState([{ id: 1002, userId: 2, status: "in_progress", isWaitingApproval: false }], 1);
+    await env.DB.prepare(sweepAgainSql([1, 2])!).run();
+    const prior = new Map((await store.readOnboardingState()).map((r) => [r.assignmentId, r] as const));
+    const now = [1, 2, 3].map((id) => ({ id: id + 1000, userId: id, status: id === 2 ? ("in_progress" as const) : ("completed" as const), isWaitingApproval: false }));
+    expect(diffAssignments(now, prior, 20).toEnqueue.map((a) => a.userId)).toEqual([1]);
+    expect(sweepAgainSql([])).toBeNull();
   });
 
   it("works for 2,000 pairs in one statement", async () => {

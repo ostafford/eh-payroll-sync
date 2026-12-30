@@ -263,8 +263,10 @@ export async function runSyncJob(job: SyncJob, deps: SyncDeps): Promise<SyncJobO
   // employee stuck in a correction loop from being re-messaged (and their
   // failure cycle re-bumped) once per delivery in the burst. `lastPayloadHash`
   // is now stored on every terminal outcome, not only clean ones, except a
-  // hold (see holdExisting) and a left-out person.
-  if (link?.lastPayloadHash && link.lastPayloadHash === hash) {
+  // hold (see holdExisting) and a left-out person. Not for a confirmed pair:
+  // that state is from before they were confirmed (say, a Correction), and
+  // linking them is new work.
+  if (!pair && link?.lastPayloadHash && link.lastPayloadHash === hash) {
     return { status: "skipped", reason: "identical to the last processed state" };
   }
 
@@ -813,8 +815,9 @@ interface LinkAttempt {
 }
 
 /**
- * Make a confirmed link (ADR-0009, #150), once it's the pair's turn: set the
- * Payroll ID on the chosen EH employee and nothing else, then record them as
+ * Make a link (ADR-0009, #150): a confirmed pair's, once it's their turn, or
+ * one by a copied Payroll ID (ADR-0011). Set the Payroll ID on the chosen EH
+ * employee and nothing else, then record them as
  * a Linked employee with their first Baseline. The link counts as their first
  * sync. Its one message is the Link notice: no Success message, no Admin
  * success notice, nothing to the employee.
@@ -1444,6 +1447,10 @@ export async function handleDeadLetter(
   deps: Pick<SyncDeps, "ct" | "store" | "adminChannelId" | "now" | "onSystemAlert">,
 ): Promise<void> {
   const now = deps.now ?? Date.now;
+  // A confirmed pair still waiting its turn sends no message, whatever failed (#258).
+  const pending = await deps.store.getPendingLink(job.ctUserId);
+  if (isConfirmedPair(pending, await deps.store.getEmployeeLink(job.ctUserId)) && !(await deps.store.mayLinkNow(job.ctUserId))) return;
+
   const detail = `every retry failed, so the cause outlasted a short blip (trigger "${job.reason}")`;
 
   // A user whose job keeps dead-lettering (EH auth down, a mapping bug) would

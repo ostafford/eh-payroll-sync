@@ -13,7 +13,7 @@ import { baselineAtConfirm, heldUnits } from "../../src/sync/baseline.js";
 import type { LinkList } from "../../src/sync/linking.js";
 import type { EhEmployeePayload } from "../../src/eh/types.js";
 import { compareKeys, type MatchKey } from "../../src/sync/precheck.js";
-import { clearLinkBlockedSql, linkChanges, pendingLinkSql, requeueLinksSql, type LinkChanges, type LinkDecision, type LinkUpsert } from "./link-changes.js";
+import { clearLinkBlockedSql, linkChanges, pendingLinkSql, requeueLinksSql, sweepAgainSql, type LinkChanges, type LinkDecision, type LinkUpsert } from "./link-changes.js";
 import { differingDetails, withSuperFunds, type DifferingDetail } from "./link-details.js";
 import { linkListInput, type LinkStageData } from "./link-input.js";
 import { buildLinkList, type LinkListInput, type LinkPendingRow } from "./link-list.js";
@@ -128,7 +128,8 @@ function detailsLookup(data: LinkStageData, fieldMap: FieldMap) {
       if (hit) return hit;
       const user = users.get(ctUserId);
       const eh = ehById.get(ehEmployeeId);
-      const found = user && eh ? differingDetails(mappedOf(user).payload, eh, fieldMap).filter((d) => !heldUnits(mappedOf(user), fieldMap).some((unit) => unit === d.unit)) : [];
+      const held: readonly string[] = user ? heldUnits(mappedOf(user), fieldMap) : [];
+      const found = user && eh ? differingDetails(mappedOf(user).payload, eh, fieldMap).filter((d) => !held.includes(d.unit)) : [];
       cache.set(key, found);
       return found;
     },
@@ -240,8 +241,12 @@ export async function runLinkStage(deps: LinkStageDeps): Promise<LinkStageOutcom
     ...(changes.remove.length ? [`${changes.remove.length} taken off the Link list`] : []),
   ];
   const what = parts.join(", ");
+  const isPair = new Set(pairUserIds);
+  const wasPair = input.pendingLinks.flatMap((p) => (p.ehEmployeeId !== null ? [p.ctUserId] : []));
+  const changedIds = new Set([...changes.upsert.map((u) => u.ctUserId), ...changes.remove]);
+  const again = sweepAgainSql(wasPair.filter((id) => changedIds.has(id) && !isPair.has(id)));
   const would = release ? `save ${what}, and ${released}` : `save ${what}`;
-  if ((await writeOrRehearse(deps, release ? `${sql}\n${release}` : sql, would)) === "rehearsed") return "rehearsed";
+  if ((await writeOrRehearse(deps, [sql, again, release].filter((s) => s !== null).join("\n"), would)) === "rehearsed") return "rehearsed";
   deps.print(`Saved: ${what}.`);
   await offer();
   return "saved";

@@ -49,12 +49,12 @@ export function digestMessages(
   pairs: Pick<LinkListCounts, "awaitingStart" | "awaitingRelease"> = { awaitingStart: 0, awaitingRelease: 0 },
 ): string[] {
   const nonReady = employees.filter((e) => e.state !== "ready" && e.state !== "left_out");
-  const leftOut = [...leftOutLines(employees), ...linkListLines(linksAwaitingApproval), ...pairLines(pairs)];
+  const countLines = [...leftOutLines(employees), ...linkListLines(linksAwaitingApproval), ...pairLines(pairs)];
   if (nonReady.length === 0) {
     const synced = totalCount - employees.filter((e) => e.state === "left_out").length;
     const singular = synced === 1;
     const clear = `✅ All ${synced} employee${singular ? "" : "s"} ${singular ? "is" : "are"} Complete in Employment Hero - no follow-up needed.`;
-    return chunk([clear, ...(leftOut.length ? ["", ...leftOut] : [])]);
+    return chunk([clear, ...(countLines.length ? ["", ...countLines] : [])]);
   }
 
   const lines: string[] = [
@@ -70,7 +70,7 @@ export function digestMessages(
     }
   }
   const complete = employees.filter((e) => e.state === "ready").length;
-  if (leftOut.length || complete) lines.push("", ...leftOut, ...(complete ? [`✅ ${complete} complete in Employment Hero`] : []));
+  if (countLines.length || complete) lines.push("", ...countLines, ...(complete ? [`✅ ${complete} complete in Employment Hero`] : []));
   return chunk(lines);
 }
 

@@ -40,7 +40,7 @@
  * When EH's External ID differs from the Payroll ID, the pop-up offers
  * Link and replace External ID (#226) if a Pre-create check key (email, TFN,
  * name + date of birth) agrees, compared in memory and shown by name only;
- * else it says which checks fail and offers held / don't link / pick another.
+ * else it says which checks fail and offers leave blocked / don't link / pick another.
  * The choice is stored with the EH External ID shown, and the link replaces
  * it only if EH still holds that value. The field map's EH
  * Employee ID hint, when set, only suggests links or confirms one.

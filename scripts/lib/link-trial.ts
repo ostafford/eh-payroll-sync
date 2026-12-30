@@ -4,7 +4,7 @@
  * src/sync/linking.ts's to decide; this only asks the admin and moves the
  * state on. Names and ids stay on the admin's screen.
  */
-import { pairsWaitingTheirTurn, trialProgress, TRIAL_SIZE, type LinkList } from "../../src/sync/linking.js";
+import { isConfirmedPair, pairsWaitingTheirTurn, trialProgress, TRIAL_SIZE, type LinkList } from "../../src/sync/linking.js";
 import { releaseLinkingSql, startTrialSql } from "./link-changes.js";
 
 /** One pair the trial could have, as the link stage knows it. */
@@ -51,7 +51,7 @@ export async function offerLinking(deps: LinkTrialDeps, candidates: readonly Tri
   }
 
   if (list.state === "released") {
-    const n = list.people.filter((p) => p.pending !== null && p.pending.ehEmployeeId !== null && p.record?.linkedAt == null).length;
+    const n = list.people.filter((p) => isConfirmedPair(p.pending, p.record)).length;
     if (n) print(`${pairs(n)} link${n === 1 ? "s" : ""} ${soon}, approved or not.`);
     return;
   }

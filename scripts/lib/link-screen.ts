@@ -133,7 +133,7 @@ const confirmedOn = (ms: number) => new Date(ms).toLocaleDateString("en-AU", { d
 /** One row of the Edit pop-up: keep or replace the External ID (#226), or one detail's Keep EH's / Use Connecteam's. */
 type EditOption =
   | { kind: "replace"; replace: boolean }
-  /** An External ID that can't be replaced (#222 item 5): leave them held, don't link, or pick another EH employee. */
+  /** An External ID that can't be replaced (#222 item 5): leave the link blocked, don't link, or pick another EH employee. */
   | { kind: "cantReplace"; choice: "held" | "unlink" | "repick" }
   | { kind: "detail"; unit: string; use: boolean };
 
@@ -642,7 +642,7 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
         "",
         ...option(at("held"), linkedEh(e.i) !== null, "Leave the link blocked", ["Nothing is written and an alert is posted, until it's fixed."]),
         "",
-        ...option(at("unlink"), false, "Don't link this person", ["Comes off the Link list. Checked again when they're approved."]),
+        ...option(at("unlink"), false, "Don't link this person", ["Comes off the Link list. Synced like a new hire, once approved."]),
         "",
         ...option(at("repick"), false, "Pick a different EH employee", ["Back to the list's search for this row."]),
       );
@@ -699,7 +699,7 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
 
   /**
    * The "Save these links?" pop-up (#222 item 8): what the save does, in
-   * counts. Held people are counted, not blocking: leaving them held is a
+   * counts. Links that will be blocked are counted, and don't stop the save: that's a
    * choice the Edit pop-up shows.
    */
   const savePopup = (p: Palette, size: LinkScreenSize): string[] => {

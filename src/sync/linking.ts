@@ -52,14 +52,22 @@ export function hasSyncedBefore(
   return link.lastOutcome != null ? SYNCED_BEFORE.includes(link.lastOutcome) : link.ehEmployeeId !== null;
 }
 
+const inEhThroughSync = (link: Pick<EmployeeLink, "ehEmployeeId" | "externalId"> | null): boolean =>
+  link !== null && (link.ehEmployeeId !== null || link.externalId != null);
+
 type SyncRecord = Pick<EmployeeLink, "lastOutcome" | "ehEmployeeId" | "externalId" | "linkedAt">;
 
-/** A pair confirmed to an EH employee, for someone never synced: what the linking state holds back. */
+/**
+ * A pair confirmed to an EH employee, for someone never synced: what the
+ * linking state holds back. A follow-up can stop a sync before EH is written
+ * to (a wrong pay-run setting): with no EH id and no Payroll ID stored, they
+ * aren't in EH through the sync, so they still link rather than sync in full.
+ */
 export function isConfirmedPair<P extends Pick<PendingLink, "ehEmployeeId">>(
   pending: P | null,
   link: SyncRecord | null,
 ): pending is P & { ehEmployeeId: string } {
-  return pending !== null && pending.ehEmployeeId !== null && link?.linkedAt == null && !hasSyncedBefore(link);
+  return pending !== null && pending.ehEmployeeId !== null && link?.linkedAt == null && !(hasSyncedBefore(link) && inEhThroughSync(link));
 }
 
 /** One person on the Link list, or in the trial (linked or taken off the list since). */

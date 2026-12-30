@@ -42,7 +42,7 @@
  * TFN, bank detail or Payroll ID reaches the terminal.
  */
 import type { EhEmployeePayload } from "../../src/eh/types.js";
-import { hasSyncedBefore } from "../../src/sync/linking.js";
+import { hasSyncedBefore, isConfirmedPair } from "../../src/sync/linking.js";
 import type { SyncOutcomeLabel } from "../../src/sync/gateway.js";
 import { compareKeys, isTerminated, type MatchKey } from "../../src/sync/precheck.js";
 
@@ -277,7 +277,7 @@ export function classifyAll(
     // Decided before the Payroll ID is compared, in the sync's order.
     let decided: PreflightRow | null = null;
     if (p.excluded) decided = { ...base, outcome: "excluded" };
-    else if (synced && (synced.linkedAt !== null || hasSyncedBefore(synced))) {
+    else if (synced && (synced.linkedAt !== null || (hasSyncedBefore(synced) && !isConfirmedPair(linkTo ? { ehEmployeeId: linkTo } : null, synced)))) {
       // A Linked employee gets the changed-units sync instead (ADR-0009).
       decided = { ...base, outcome: "already-synced", eh: byId(synced.ehEmployeeId, eh), waitsForDetails: detailsIncomplete && synced.linkedAt === null };
     } else if (linkTo) {

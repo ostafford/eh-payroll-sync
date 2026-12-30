@@ -3,9 +3,10 @@
  * the approval gate, and what a retry does. What a link itself does is in
  * sync-consumer.test.ts.
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { applyFieldMap, type ConnecteamUser } from "../src/mapping/apply.js";
-import { runSyncJob, type SyncDeps } from "../src/sync/consumer.js";
+import { handleDeadLetter, runSyncJob, type SyncDeps } from "../src/sync/consumer.js";
+import { payloadHash } from "../src/sync/canonical.js";
 import { baselineAtConfirm, takeBaseline } from "../src/sync/baseline.js";
 import type { EmployeeLink } from "../src/sync/gateway.js";
 import type { SyncJob } from "../src/sync/job.js";
@@ -85,6 +86,8 @@ describe("a confirmed pair whose turn hasn't come (#258)", () => {
     ["a profile edit after approval", "profile_update", { approved: true }],
     ["the recheck, for a Held person", "approval", { approved: true, row: held }],
     ["a sweep's job still queued from before", "link", {}],
+    // Nothing was ever written to EH for them: a pay-run setting was wrong.
+    ["a profile edit, after a follow-up that wrote nothing to EH", "profile_update", { approved: true, row: { lastOutcome: "follow_up", lastSyncedTs: 1000 } }],
   ];
   for (const state of ["not_started", "trial"] as const) {
     for (const [what, reason, opts] of cases) {
@@ -107,6 +110,27 @@ describe("a confirmed pair whose turn hasn't come (#258)", () => {
       });
     }
   }
+
+  it("a job of theirs that ran out of retries posts no System alert and leaves nothing behind", async () => {
+    const store = await confirmed({ approved: true });
+    store.linking.state = "not_started";
+    const ct = fakeCt(cloneUser());
+    const before = stored(store);
+    const onSystemAlert = vi.fn();
+    await handleDeadLetter(job("approval"), { ...deps({ store, ct }), onSystemAlert });
+    expect(ct.channels).toEqual([]);
+    expect(onSystemAlert).not.toHaveBeenCalled();
+    expect(stored(store)).toEqual(before);
+  });
+
+  it("links once its turn comes though their last sync, a Correction, had the same details", async () => {
+    const store = await confirmed({ row: { lastOutcome: "correction", lastSyncedTs: 1000 } });
+    const hash = await payloadHash(applyFieldMap(cloneUser(), fieldMap).payload);
+    store.rows.set(ME, { ...store.rows.get(ME)!, lastPayloadHash: hash });
+    const out = await run(job("link"), store, handEntered(), fakeCt(cloneUser()));
+    expect(out.status).toBe("synced");
+    expect(store.rows.get(ME)?.linkedAt).toBeTruthy();
+  });
 
   it("not even someone left out of the sync by choice gets a row while they wait", async () => {
     const store = await confirmed({ approved: true });

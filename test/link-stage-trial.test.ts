@@ -233,3 +233,30 @@ it("doesn't offer an incomplete bank account as a detail to send: the sync holds
   expect(await statusWith([name, bsb])).not.toContain("differ");
   expect(await statusWith([name, bsb, number])).toContain("1 detail differs");
 });
+
+describe("someone who stops being a confirmed pair while waiting (#258)", () => {
+  it("has their approval seen again by the sweep, marked a new hire or taken off; the rest aren't touched", async () => {
+    const ids = range(3);
+    const r = await rerun({
+      ids,
+      linking: notStarted(ids.map((id) => person(id))),
+      over: {
+        drive: async (screen) => {
+          screen.decisions = () => [
+            { ctUserId: 101, onList: true, ehEmployeeId: null },
+            { ctUserId: 102, onList: false },
+            { ctUserId: 103, onList: true, ehEmployeeId: ehIdOf(103) },
+          ];
+          return "save";
+        },
+      },
+    });
+    expect(r.sql[0]).toContain("DELETE FROM onboarding_state WHERE status = 'completed' AND ct_user_id IN (101, 102);");
+  });
+
+  it("nothing is swept again when every pair stays one", async () => {
+    const ids = range(3);
+    const r = await rerun({ ids, linking: notStarted(ids.map((id) => person(id))) });
+    expect(r.sql.join("\n")).not.toContain("onboarding_state");
+  });
+});
