@@ -28,14 +28,21 @@ beforeEach(async () => {
 const run = (sql: string) => env.DB.batch(sql.split("\n").map((s) => env.DB.prepare(s)));
 const release = () => run(releaseLinkingSql(500));
 
-describe("claimMarker (ADR-0007, row 6k)", () => {
-  it("only one claim gets a marker until it's cleared", async () => {
-    expect(await Promise.all([store.claimMarker("m", 5), store.claimMarker("m", 6)])).toEqual([true, false]);
-    expect(await store.readMeta(["m"])).toEqual({ m: 5 });
+describe("swapMarker (ADR-0007, row 6k)", () => {
+  it("of two jobs one sets a marker, and only from the value it holds can it be changed", async () => {
+    expect((await Promise.all([store.swapMarker("m", 0, 5), store.swapMarker("m", 0, 6)])).filter(Boolean)).toHaveLength(1);
+    await store.setMarker("m", 5);
 
-    await store.setMarker("m", 0);
-    expect(await store.claimMarker("m", 7)).toBe(true);
+    expect(await store.swapMarker("m", 4, 0)).toBe(false);
+    expect(await store.readMeta(["m"])).toEqual({ m: 5 });
+    expect(await store.swapMarker("m", 5, 0)).toBe(true);
+    expect(await store.swapMarker("m", 0, 7)).toBe(true);
     expect(await store.readMeta(["m"])).toEqual({ m: 7 });
+  });
+
+  it("a marker never set can't be changed from a value", async () => {
+    expect(await store.swapMarker("m", 5, 0)).toBe(false);
+    expect(await store.readMeta(["m"])).toEqual({ m: 0 });
   });
 });
 

@@ -156,9 +156,9 @@ export function fakeGateway(
     async setMarker(key: string, value: number) {
       meta.set(key, value);
     },
-    async claimMarker(key: string, value: number) {
-      if ((meta.get(key) ?? 0) > 0) return false;
-      meta.set(key, value);
+    async swapMarker(key: string, from: number, to: number) {
+      if ((meta.get(key) ?? 0) !== from) return false;
+      meta.set(key, to);
       return true;
     },
     async hasBeenApproved() {

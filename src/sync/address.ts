@@ -9,11 +9,11 @@ import type { EhPayrollClient, EhResult } from "../eh/client.js";
 import type { EhEmployee, EhEmployeePayload } from "../eh/types.js";
 import type { SyncGateway } from "./gateway.js";
 
-/** The fields that say where an address is: EH blanks them together, with the country. */
-const LOCALITY = ["residentialSuburb", "residentialState", "residentialPostCode"] as const;
+/** The fields EH blanks together when it doesn't know the suburb. The street stays. */
+const LOCALITY = ["residentialSuburb", "residentialState", "residentialPostCode", "residentialCountry"] as const;
 
 /** Every field of an address that's put back. */
-const ADDRESS = ["residentialStreetAddress", "residentialAddressLine2", ...LOCALITY, "residentialCountry"] as const;
+const ADDRESS = ["residentialStreetAddress", "residentialAddressLine2", ...LOCALITY] as const;
 
 const isBlank = (v: unknown) => v === undefined || v === null || String(v).trim() === "";
 
@@ -74,18 +74,18 @@ export async function restoreAddress(
   return false;
 }
 
-type MarkerStore = Pick<SyncGateway, "setMarker">;
-
 /**
  * The `sync_meta` marker set while a write could leave an address blank in EH
- * (ADR-0007): when it began, never the address. Still set at a later job, the
- * one that set it died, and the old address with it.
+ * (ADR-0007): when it began, never the address. A job that finds an old one
+ * can't count on the address being there: the job that set it died, or ended
+ * without seeing EH hold one.
  */
 const markerKey = (ctUserId: number) => `address_write:${ctUserId}`;
 
 /** How long a set marker may belong to a job still running, which is about to put the address back. */
 const ADDRESS_WRITE_LEASE_MS = 60_000;
 
+/** When the marker was set, or 0. */
 export async function readAddressMarker(store: Pick<SyncGateway, "readMeta">, ctUserId: number): Promise<number> {
   return (await store.readMeta([markerKey(ctUserId)]))[markerKey(ctUserId)] ?? 0;
 }
@@ -94,20 +94,28 @@ export function isAddressWriteRunning(marker: number, now: number): boolean {
   return now - marker < ADDRESS_WRITE_LEASE_MS;
 }
 
+/** Clear a marker an earlier job left, once EH has been checked. Another job's newer one is left alone. */
+export async function clearAddressMarker(store: Pick<SyncGateway, "swapMarker">, ctUserId: number, marker: number): Promise<void> {
+  await store.swapMarker(markerKey(ctUserId), marker, 0);
+}
+
+/** One job's hold on writing a person's address. Each way to end it touches only the marker this job set. */
+export interface AddressWrite {
+  /** Nothing is left for a later job to check. */
+  end(): Promise<void>;
+  /** This job can't say EH holds an address: the marker stays, dated so the next job checks at once. */
+  leaveUnsettled(): Promise<void>;
+}
+
 /**
  * Set the marker, before the old address is read: one read while another job
- * has it blank couldn't be put back. False when another job holds it.
+ * has it blank couldn't be put back. Null when another job holds it.
  */
-export function beginAddressWrite(store: Pick<SyncGateway, "claimMarker">, ctUserId: number, now: number): Promise<boolean> {
-  return store.claimMarker(markerKey(ctUserId), now);
-}
-
-/** EH holds what it did or the new address, or the admin has been told: nothing left to check. */
-export async function endAddressWrite(store: MarkerStore, ctUserId: number): Promise<void> {
-  await store.setMarker(markerKey(ctUserId), 0);
-}
-
-/** This job is done but can't say EH holds an address: the marker stays, dated so the next job checks at once. */
-export async function leaveAddressUnsettled(store: MarkerStore, ctUserId: number, now: number): Promise<void> {
-  await store.setMarker(markerKey(ctUserId), now - ADDRESS_WRITE_LEASE_MS);
+export async function beginAddressWrite(store: Pick<SyncGateway, "swapMarker">, ctUserId: number, now: number): Promise<AddressWrite | null> {
+  const key = markerKey(ctUserId);
+  if (!(await store.swapMarker(key, 0, now))) return null;
+  return {
+    end: async () => void (await store.swapMarker(key, now, 0)),
+    leaveUnsettled: async () => void (await store.swapMarker(key, now, now - ADDRESS_WRITE_LEASE_MS)),
+  };
 }

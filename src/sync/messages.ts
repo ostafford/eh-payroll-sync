@@ -710,7 +710,7 @@ export function smsfAddedMessage(ref: PersonRef): string {
 export function addressLostMessage(ref: PersonRef): string {
   return clamp(
     sections(
-      `⚠️ Employment Hero may no longer hold a full residential address for ${personLabel(ref)}. The sync was cut off while updating it, and Employment Hero can clear the old address when that happens.`,
+      `⚠️ Employment Hero may no longer hold a full residential address for ${personLabel(ref)}. Employment Hero can clear the old address when the sync sends a new one, and the sync couldn't confirm it was put back.`,
       "Open them in Employment Hero and check their address. If it's blank or incomplete, enter it by hand.",
     ),
   );

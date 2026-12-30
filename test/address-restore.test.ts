@@ -318,10 +318,10 @@ describe("the job crashes partway (ADR-0007)", () => {
     let first: Promise<unknown> = Promise.resolve();
     // The second one gets past its opening check, then the first one starts.
     const late = Object.assign(Object.create(store) as Store, {
-      async claimMarker(key: string, value: number) {
+      async swapMarker(...a: Parameters<Store["swapMarker"]>) {
         first = run(store, slow, ct, start);
         await isBlank;
-        return store.claimMarker(key, value);
+        return store.swapMarker(...a);
       },
     });
     // If it writes at all, it's after the first has put the address back.
@@ -340,6 +340,77 @@ describe("the job crashes partway (ADR-0007)", () => {
     expect(second.status).toBe("retry");
     expect(addressIn(eh)).toEqual(OLD);
     expect(ct.channels).toEqual([]);
+  });
+
+  /** `store` as one job sees it: `then` runs in full just before its first call to `method`. */
+  const before = <T extends object>(target: T, method: string, then: () => Promise<unknown>): T => {
+    let ran = false;
+    return new Proxy(target, {
+      get(t, name) {
+        const v = Reflect.get(t, name) as unknown;
+        if (name !== method) return v;
+        return async (...args: unknown[]) => {
+          if (!ran) {
+            ran = true;
+            await then();
+          }
+          return (v as (...a: unknown[]) => unknown).apply(t, args);
+        };
+      },
+    });
+  };
+
+  it("two jobs find a dead job's marker, and one has the address blank while the other checks: no alert, and only one writes", async () => {
+    const start = MINUTE * 100;
+    const store = await linked();
+    const eh = demoEh();
+    const ct = fakeCt(badSuburb());
+    store.meta.set(`address_write:${ME}`, start - 5 * MINUTE);
+    let goOn = () => {};
+    const paused = new Promise<void>((resolve) => (goOn = resolve));
+    let blanked = () => {};
+    const isBlank = new Promise<void>((resolve) => (blanked = resolve));
+    let writes = 0;
+    const slow = Object.assign(Object.create(eh) as EhFake, {
+      async upsertByExternalId(...a: Parameters<EhFake["upsertByExternalId"]>) {
+        if (++writes === 2) {
+          blanked();
+          await paused;
+        }
+        return eh.upsertByExternalId(...a);
+      },
+    });
+    let first: Promise<unknown> = Promise.resolve();
+    const checking = before(eh, "getByExternalId", async () => {
+      first = run(store, slow, ct, start);
+      await isBlank;
+    });
+
+    const second = await run(store, checking, fakeCt(pack({ [SUBURB]: "Brunswick" })), start, job(3000));
+    goOn();
+    await first;
+
+    expect(second.status).toBe("retry");
+    expect(addressIn(eh)).toEqual(OLD);
+    expect(lostAlerts(ct)).toEqual([]);
+    expect([...store.meta].filter(([k]) => k.startsWith("notice:address_lost"))).toEqual([]);
+  });
+
+  it("with no address in EH, a second job waits as well, so the first can't blank what it writes", async () => {
+    const start = MINUTE * 100;
+    const store = await linked();
+    const eh = demoEh({ current: {} });
+    const good = fakeCt(pack({ [SUBURB]: "Brunswick" }));
+    let second: { status: string } | undefined;
+    const first = before(eh, "upsertByExternalId", async () => {
+      second = await run(store, eh, good, start, job(3000));
+    });
+
+    await run(store, first, fakeCt(badSuburb()), start);
+    expect(second!.status).toBe("retry");
+
+    expect((await run(store, eh, good, start + 30_000, job(3000))).status).toBe("synced");
+    expect(eh.record()).toMatchObject({ residentialSuburb: "Brunswick" });
   });
 
   it("they were deleted in Connecteam before the retry: the admin is still told", async () => {
@@ -461,6 +532,23 @@ describe("EH fails while an address is being written", () => {
     expect((await run(store, eh, ct, start + 30_000)).status).toBe("synced");
     expect(eh.record()).toMatchObject({ residentialSuburb: "Brunswick" });
     expect(ct.channels).toEqual([]);
+  });
+
+  it("an old address with only a street and a country is put back too", async () => {
+    const abroad = { residentialStreetAddress: "9 Former Lane", residentialCountry: "New Zealand", residentialAddressIsOverseas: true };
+    const eh = demoEh({ current: abroad });
+
+    expect((await run(await linked(), eh, fakeCt(badSuburb()))).status).toBe("correction");
+    expect(eh.record()).toMatchObject(abroad);
+  });
+
+  it("reading the old address is cut off: nothing was written, so nothing is left to check", async () => {
+    const store = await linked();
+    const eh = demoEh();
+
+    expect((await run(store, failing(eh, "getByExternalId", (n) => n === 1, { throws: true }), fakeCt(badSuburb()))).status).toBe("retry");
+    expect(eh.upserts).toEqual([]);
+    expect([...store.meta].filter(([k, v]) => k.startsWith("address_write") && v > 0)).toEqual([]);
   });
 
   it("EH rejects the write: a Correction as before, and nothing left to check", async () => {
