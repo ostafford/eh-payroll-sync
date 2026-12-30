@@ -1,0 +1,60 @@
+# Lessons
+
+Mistakes earlier runs made in this repo, so the next one doesn't repeat them.
+`CLAUDE.md` and the issue you're working on always win over a lesson.
+
+## Reading them
+
+Before you plan a change, pick the tags it touches and read those lines, with
+your own tags in place of these two:
+
+```sh
+grep -E '^- .*\[(timing|database)\]' docs/agents/lessons.md
+```
+
+The tags. Use only these:
+
+- `timing`: events out of order, retries, queues, schedules, two things at once.
+- `database`: queries, writes and migrations.
+- `mapping`: turning Connecteam's fields into Employment Hero's.
+- `integrations`: how Connecteam, Employment Hero or their fakes behave.
+- `setup`: the wizard, the update script and what a client's copy goes through.
+- `security`: who may call, keys, personal details, and input from outside.
+- `testing`: how tests are written, run or trusted.
+- `tooling`: git, GitHub, installing and building.
+
+A new tag needs its own line above. In another repo, swap in the tags that fit.
+
+## After a mistake
+
+A mistake counts when the same check failed more than once, a review found a real
+bug, or a wrong assumption cost a retry. Read the whole list, then do one of
+these in the same pull request as the work:
+
+- **It isn't here yet:** add one line at the top of the list, in the shape the
+  others have: one or two tags, what to do next time, why, the issue and the date.
+- **It's here already, so this is a repeat:** write a test, type or lint rule
+  that fails on that mistake, using tools the repo already has. See it fail on the
+  mistake, then delete the lesson: the check remembers it from now on.
+- **It's a repeat no check can catch:** sharpen the line and add this issue's
+  number.
+
+Say in the pull request which one you did. Keep keys, names and other personal
+details out of this file.
+
+## Keeping it short
+
+When your line takes the list past 20, tidy it in the same pull request, in a
+commit of its own:
+
+1. Merge lessons that say the same thing.
+2. Delete those that no longer hold, or that a check already catches.
+3. If more than 15 are left, delete the least useful until 15 are.
+
+List every line you merged or deleted in the pull request, so Okky can bring one
+back. To count them: `grep -c '^- \[' docs/agents/lessons.md`.
+
+## The list
+
+None yet. The first takes the place of this line, in this shape:
+`- [tag] What to do next time. What went wrong. (#issue, YYYY-MM-DD)`

@@ -12,4 +12,6 @@ The skills speak in terms of five canonical triage roles. This file maps those r
 
 `waiting-on-client` is this repo's own label, outside the five roles: the ticket needs answers from a client before design or build. `needs-info` is for missing details from whoever reported the issue.
 
+`eh-relay` is another. `integrator-relay/` puts it on the alerts it files from clients' running copies. An agent leaves both kinds alone, and doesn't treat a missing triage label on them as a request to triage.
+
 When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the corresponding label string from this table.
