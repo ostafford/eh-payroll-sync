@@ -1,0 +1,35 @@
+# Wakes Claude only when there's something to tell Okky, in place of an hourly
+# look. How it works and how to set it up: docs/agents/factory-notice.md
+name: Factory notice
+
+on:
+  pull_request:
+    types: [opened, reopened]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  issues:
+    types: [labeled]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: write
+
+jobs:
+  notice:
+    # A fork's pull request would bring its own copy of the action with it.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions
+      - uses: ./.github/actions/factory-notice
+        with:
+          inbox-branch: factory-inbox
+          stuck-label: ready-for-human
