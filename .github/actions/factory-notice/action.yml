@@ -1,0 +1,15 @@
+name: Factory notice
+description: Tells a project's inbox pull request when a pull request opens, its tests fail or a ticket is stuck. Uses no AI.
+inputs:
+  token:
+    description: The workflow's own token. It needs issues read and pull requests write.
+    default: ${{ github.token }}
+  inbox-branch:
+    description: The branch of the open pull request that gets the comments.
+    default: factory-inbox
+  stuck-label:
+    description: The label a ticket gets when it needs a person.
+    default: ready-for-human
+runs:
+  using: node24
+  main: notice.mjs
