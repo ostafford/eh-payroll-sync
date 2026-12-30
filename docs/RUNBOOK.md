@@ -815,9 +815,11 @@ deduplicated and does nothing).
 ### "May no longer hold a full residential address"
 Employment Hero blanks a **Linked employee**'s address when it's sent a suburb
 it doesn't recognise. The sync puts the old address back within seconds and asks
-the employee to fix theirs. This alert means it couldn't: Employment Hero went
-down, or the job was cut off, in between. The sync never stores the old address,
-so it can't be recovered from D1 or the logs. Open the person in Employment
+the employee to fix theirs. This alert means it may not have: Employment Hero
+went down, the job was cut off, or Employment Hero wouldn't take the old address
+back either. The sync never stores the old address, so it can't be recovered
+from D1 or the logs. After a dead-lettered job the address may be fine, as
+Employment Hero isn't asked first. Open the person in Employment
 Hero, and if the address is blank or incomplete, enter it by hand (ask them, or
 use a recent pay document).
 

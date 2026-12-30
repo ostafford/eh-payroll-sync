@@ -59,8 +59,6 @@ const addressIn = (eh: EhFake) => Object.fromEntries(Object.keys(OLD).map((k) =>
 const run = (store: Store, eh: EhFake, ct: CtFake, at = MINUTE * 100, j = job()) =>
   runSyncJob(j, deps({ store, eh: eh as unknown as SyncDeps["eh"], ct, now: () => at }));
 
-const everythingStored = (s: Store) => JSON.stringify([...s.rows, ...s.meta, ...s.pending, ...s.rollups, s.log]);
-
 let logs: string[];
 beforeEach(() => {
   logs = [];
@@ -255,26 +253,102 @@ describe("the job crashes partway (ADR-0007)", () => {
     expect(ct.channels).toEqual([]);
   });
 
-  it("a job whose read of the old address overlapped another's bad write doesn't write", async () => {
+  /** Run `first`, letting `second` run in full just before its `at`-th call to anything. False once `first` makes fewer calls. */
+  async function interleaved(at: number, second: () => Promise<unknown>, first: (wrap: <T extends object>(t: T) => T) => Promise<unknown>) {
+    let n = 0;
+    const wrap = <T extends object>(target: T): T =>
+      new Proxy(target, {
+        get(t, name) {
+          const v = Reflect.get(t, name) as unknown;
+          if (typeof v !== "function" || name === "record") return v;
+          return async (...args: unknown[]) => {
+            if (++n === at) await second();
+            return (v as (...a: unknown[]) => unknown).apply(t, args);
+          };
+        },
+      });
+    await first(wrap);
+    return n >= at;
+  }
+
+  it.each(["Nosuchplace", "Brunswick"])("two jobs overlap at any point, the later one's suburb %s: no address is lost and nobody is alerted", async (later) => {
+    const start = MINUTE * 100;
+    for (let at = 1; ; at++) {
+      const store = await linked();
+      const eh = demoEh();
+      // Connecteam holds the later edit from the moment the second job runs.
+      let user = badSuburb();
+      const ct = Object.assign(fakeCt(null), { getUser: async () => ({ outcome: "ok", data: user }) }) as CtFake;
+      const second = async () => {
+        user = pack({ [SUBURB]: later });
+        await run(store, eh, ct, start, job(3000));
+      };
+      if (!(await interleaved(at, second, (wrap) => run(wrap(store), wrap(eh), wrap(ct), start)))) break;
+      for (const j of [job(), job(3000)]) {
+        for (let i = 1; i < 6 && (await run(store, eh, ct, start + i * 2 * MINUTE, j)).status === "retry"; i++);
+      }
+
+      if (later === "Brunswick") expect(eh.record(), `at call ${at}`).toMatchObject({ residentialSuburb: "Brunswick" });
+      else expect(addressIn(eh), `at call ${at}`).toEqual(OLD);
+      expect(lostAlerts(ct), `at call ${at}`).toEqual([]);
+    }
+  });
+
+  it("a job that starts writing while another has the address blank waits, so it can't lose it", async () => {
+    const start = MINUTE * 100;
     const store = await linked();
     const eh = demoEh();
-    const read = eh.getByExternalId.bind(eh);
-    let overlapped = false;
-    // While this job reads EH, another blanks the address and is about to put it back.
-    const overlapping = Object.assign(Object.create(eh) as EhFake, {
-      async getByExternalId(key: string) {
-        if (!overlapped) {
-          overlapped = true;
-          const { state, wrap } = crashing(1, true, "upsertByExternalId");
-          await run(wrap(store), wrap(eh), wrap(fakeCt(badSuburb()))).catch(() => {});
-          state.armed = false;
+    const ct = fakeCt(badSuburb());
+    let goOn = () => {};
+    const paused = new Promise<void>((resolve) => (goOn = resolve));
+    let blanked = () => {};
+    const isBlank = new Promise<void>((resolve) => (blanked = resolve));
+
+    // The first job stops between EH blanking the address and it going back.
+    let writes = 0;
+    const slow = Object.assign(Object.create(eh) as EhFake, {
+      async upsertByExternalId(...a: Parameters<EhFake["upsertByExternalId"]>) {
+        if (++writes === 2) {
+          blanked();
+          await paused;
         }
-        return read(key);
+        return eh.upsertByExternalId(...a);
+      },
+    });
+    let first: Promise<unknown> = Promise.resolve();
+    // The second one gets past its opening check, then the first one starts.
+    const late = Object.assign(Object.create(store) as Store, {
+      async claimMarker(key: string, value: number) {
+        first = run(store, slow, ct, start);
+        await isBlank;
+        return store.claimMarker(key, value);
+      },
+    });
+    // If it writes at all, it's after the first has put the address back.
+    const lateEh = Object.assign(Object.create(eh) as EhFake, {
+      async upsertByExternalId(...a: Parameters<EhFake["upsertByExternalId"]>) {
+        goOn();
+        await first;
+        return eh.upsertByExternalId(...a);
       },
     });
 
-    expect((await run(store, overlapping, fakeCt(badSuburb()), MINUTE * 100, job(3000))).status).toBe("retry");
-    expect(eh.upserts).toHaveLength(1);
+    const second = await run(late, lateEh, ct, start, job(3000));
+    goOn();
+    await first;
+
+    expect(second.status).toBe("retry");
+    expect(addressIn(eh)).toEqual(OLD);
+    expect(ct.channels).toEqual([]);
+  });
+
+  it("they were deleted in Connecteam before the retry: the admin is still told", async () => {
+    const { store, eh, start } = await diedAfterBadWrite();
+    const ct = fakeCt(null);
+
+    // No Connecteam user any more, so the sync itself has nothing to do.
+    expect((await run(store, eh, ct, start + 2 * MINUTE)).status).toBe("skipped");
+    expect(lostAlerts(ct)).toHaveLength(1);
   });
 
   it("a failed alert is sent by the next retry", async () => {

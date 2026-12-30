@@ -41,7 +41,7 @@ export function hasNoAddress(record: EhEmployee): boolean {
 }
 
 /** An EH call whose throw (a response cut off partway) counts as a failed one: the old address is in memory, so the job must go on. */
-export async function settled<T>(call: () => Promise<EhResult<T>>): Promise<EhResult<T>> {
+export async function throwAsRetryable<T>(call: () => Promise<EhResult<T>>): Promise<EhResult<T>> {
   try {
     return await call();
   } catch {
@@ -65,10 +65,10 @@ export async function restoreAddress(
 ): Promise<boolean> {
   for (const wait of RESTORE_WAITS_MS) {
     if (wait > 0) await sleep(wait);
-    const put = await settled(() => eh.upsertByExternalId(matchKey, old, ehRecord));
+    const put = await throwAsRetryable(() => eh.upsertByExternalId(matchKey, old, ehRecord));
     if (put.outcome === "validation") return false;
     if (put.outcome !== "ok") continue;
-    const read = await settled(() => eh.getByExternalId(matchKey));
+    const read = await throwAsRetryable(() => eh.getByExternalId(matchKey));
     if (read.outcome === "ok" && read.data && !isAddressBlanked(old, read.data)) return true;
   }
   return false;
@@ -94,12 +94,15 @@ export function isAddressWriteRunning(marker: number, now: number): boolean {
   return now - marker < ADDRESS_WRITE_LEASE_MS;
 }
 
-/** Set the marker, just before the write. */
-export async function beginAddressWrite(store: MarkerStore, ctUserId: number, now: number): Promise<void> {
-  await store.setMarker(markerKey(ctUserId), now);
+/**
+ * Set the marker, before the old address is read: one read while another job
+ * has it blank couldn't be put back. False when another job holds it.
+ */
+export function beginAddressWrite(store: Pick<SyncGateway, "claimMarker">, ctUserId: number, now: number): Promise<boolean> {
+  return store.claimMarker(markerKey(ctUserId), now);
 }
 
-/** EH holds an address, or the admin has been told: nothing left to check. */
+/** EH holds what it did or the new address, or the admin has been told: nothing left to check. */
 export async function endAddressWrite(store: MarkerStore, ctUserId: number): Promise<void> {
   await store.setMarker(markerKey(ctUserId), 0);
 }

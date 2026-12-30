@@ -702,14 +702,15 @@ export function smsfAddedMessage(ref: PersonRef): string {
 }
 
 /**
- * System alert -> the admin channel, when a Linked employee's address was
- * blanked in EH by a write and couldn't be put back (ADR-0009). Never the
- * address: the sync no longer has it.
+ * System alert -> the admin channel, when a Linked employee's address may have
+ * been blanked in EH by a write and not put back (ADR-0009). When a job
+ * dead-letters EH isn't asked first, so it says "may". Never the address: the
+ * sync no longer has it.
  */
 export function addressLostMessage(ref: PersonRef): string {
   return clamp(
     sections(
-      `⚠️ Employment Hero may no longer hold a full residential address for ${personLabel(ref)}. It cleared the address while the sync was updating it, and the sync couldn't put the old one back.`,
+      `⚠️ Employment Hero may no longer hold a full residential address for ${personLabel(ref)}. The sync was cut off while updating it, and Employment Hero can clear the old address when that happens.`,
       "Open them in Employment Hero and check their address. If it's blank or incomplete, enter it by hand.",
     ),
   );
