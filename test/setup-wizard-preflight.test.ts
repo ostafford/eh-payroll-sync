@@ -107,7 +107,7 @@ describe("setup wizard, check before go-live", () => {
 
     it("says how many and points at the fix; y alone doesn't carry on", () => {
       const r = run([2], "y\nn\n", BLOCKED);
-      expect(r.stdout).toContain("2 links will be blocked: approval writes nothing for them and posts a Can't-link alert.");
+      expect(r.stdout).toContain("2 links will be blocked: the sync writes nothing for them and posts a Can't-link alert.");
       expect(r.stdout).toContain("re-run the link stage (./scripts/setup-wizard.sh --stage link), and replace the EH External ID or pick a different EH employee");
       expect(r.stdout).toContain("[type yes to carry on]");
       expect(r.stdout).not.toContain("CARRIED-ON");

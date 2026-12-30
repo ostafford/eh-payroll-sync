@@ -25,7 +25,7 @@ describe("bulkSummaryMessage (#193)", () => {
     expect(bulkSummaryMessage("existing_match", 109)).toBe(
       "⚠️ Held: 109 more people may already be in Employment Hero, so nothing was written for them.\n\n" +
         "➡️ To fix: re-run the setup wizard's link stage, which lists each of them, and either link them to the right employee or mark them **New hire, not this person**. `GET /status` also lists them, as waiting on admin.\n\n" +
-        "They'll sync at the next daily recheck, or straight away when their profile is edited.",
+        "A link takes minutes once linking has started; a new hire syncs at the daily recheck.",
     );
   });
 

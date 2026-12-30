@@ -27,6 +27,23 @@ describe("digestMessages: the link list's count line (#156)", () => {
   });
 });
 
+describe("digestMessages: confirmed pairs waiting for the admin (#258)", () => {
+  const ready = employee({ ctUserId: 1, state: "ready", reasons: [] });
+
+  it("has one count line while pairs wait for linking to start, never saying they wait for approval", () => {
+    const text = digestMessages([ready], 1, 0, { awaitingStart: 12, awaitingRelease: 0 }).join("\n");
+    expect(text).toContain("**🔗 12 confirmed links are waiting for you to start linking** (re-run the link stage)");
+    expect(text).not.toContain("approval");
+  });
+
+  it("says they wait for the release during the trial, and nothing once nobody waits", () => {
+    expect(digestMessages([ready], 1, 0, { awaitingStart: 0, awaitingRelease: 1 }).join("\n")).toContain(
+      "**🔗 1 confirmed link is waiting for you to release after the trial** (re-run the link stage)",
+    );
+    expect(digestMessages([ready], 1, 0, { awaitingStart: 0, awaitingRelease: 0 }).join("\n")).not.toContain("🔗");
+  });
+});
+
 describe("digestMessages", () => {
   it("is a single all-clear line when everyone is ready", () => {
     const msgs = digestMessages([employee({ state: "ready", reasons: [] })], 1);

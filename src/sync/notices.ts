@@ -49,7 +49,8 @@ export type NoticeKind =
   | "super_not_sent"
   | "smsf_added"
   | "baseline_key_changed"
-  | "bulk_summary";
+  | "bulk_summary"
+  | "trial_finished";
 
 /** A follow-up can wait on a payroll admin for a while - at most twice a day. */
 export const FOLLOW_UP_NOTICE_DEDUPE_MS = 12 * 60 * 60 * 1000;
@@ -105,7 +106,7 @@ export function noticeKindPrefix(kind: NoticeKind): string {
 
 /**
  * True if this exact notice has NOT gone out within `windowMs`, or ever with
- * `"forever"` (a changed Payroll ID: one alert per new value, ADR-0011). On true it also
+ * `"forever"` (a changed Payroll ID: one alert per new value, ADR-0011; a finished trial, ADR-0018). On true it also
  * stamps the send time - a claim taken BEFORE the send, so a re-run of the job
  * skips it (ADR-0007). A caller must check the send's result and
  * {@link releaseNotice} on failure, or a failed send is lost (issue #89).

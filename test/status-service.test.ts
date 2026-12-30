@@ -161,6 +161,17 @@ describe("runStatusDigestNow", () => {
 
     expect(ct.channels.map((c) => c.text).join("\n")).toContain("3 people on the link list are waiting for approval in Connecteam");
   });
+
+  it("counts confirmed pairs as waiting for the admin, not for approval (#258)", async () => {
+    const store = fakeStore([row({ ctUserId: 1 })], { pending: 5, awaitingRelease: 5 });
+    const ct = fakeCt();
+
+    await runStatusDigestNow({ store, ct, adminChannelId: ADMIN_CHANNEL });
+
+    const text = ct.channels.map((c) => c.text).join("\n");
+    expect(text).toContain("5 confirmed links are waiting for you to release");
+    expect(text).not.toContain("waiting for approval");
+  });
 });
 
 describe("maybeRunStatusDigest", () => {

@@ -1,7 +1,7 @@
 /**
  * `npm run preflight`
  *
- * Read-only. Before go-live, lists what approval will do to each Connecteam
+ * Read-only. Before go-live, lists what syncing will do to each Connecteam
  * person in the onboarding pack, given the employees already in EH: linked,
  * created, held, left out, or a Payroll ID used twice. The wizard runs it in
  * the Field map stage and again at the start of the link stage. See

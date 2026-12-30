@@ -7,6 +7,7 @@ import { ConnecteamClient } from "./connecteam/client.js";
 import { SyncStore } from "./db/store.js";
 import { dispatchBatch, type SyncDeps } from "./sync/consumer.js";
 import { runBulkSummaries } from "./sync/rollup.js";
+import { postTrialFinished } from "./sync/trial-notice.js";
 import { runSweep } from "./cron/sweep.js";
 import { runRecheck } from "./cron/recheck.js";
 import { handleWebhook } from "./webhook/inbound.js";
@@ -211,17 +212,20 @@ async function maybeRunRecheck(
 
 /**
  * Each tick, post a Bulk summary for any burst of Existing-match, Link or Admin success
- * notices that has gone quiet (#193, #199, ADR-0013). Gated like the recheck: a tick the sweep
+ * notices that has gone quiet (#193, #199, ADR-0013), and the "trial finished"
+ * message once the linking trial is done (#258, ADR-0018). Gated like the recheck: a tick the sweep
  * yielded leaves everyone waiting for the next one.
  */
-async function maybeRunBulkSummaries(
+async function maybePostSummaries(
   env: Env,
   store: SyncStore,
   ct: ConnecteamClient,
   sweepStatus: "ok" | "skipped" | "retry",
 ): Promise<void> {
   if (sweepStatus !== "ok") return;
-  await runBulkSummaries({ store, ct, adminChannelId: env.ADMIN_CONNECTEAM_CHANNEL_ID });
+  const deps = { store, ct, adminChannelId: env.ADMIN_CONNECTEAM_CHANNEL_ID };
+  await runBulkSummaries(deps);
+  await postTrialFinished(deps);
 }
 
 /**
@@ -287,7 +291,7 @@ export default {
     logEvent({ evt: "sweep", ...result });
 
     await maybeRunRecheck(env, store, ct, result.status);
-    await maybeRunBulkSummaries(env, store, ct, result.status);
+    await maybePostSummaries(env, store, ct, result.status);
     await maybeRunStatusDigest(env, store, ct, result.status);
     await maybePushHealth(env, store);
     await runLeaveCron(env); // Last, and it never throws (ADR-0017).
