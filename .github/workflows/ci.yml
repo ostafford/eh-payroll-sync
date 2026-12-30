@@ -17,6 +17,7 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - run: npm run test:factory
 
   integrator-relay:
     runs-on: ubuntu-latest

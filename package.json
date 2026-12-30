@@ -25,6 +25,7 @@
     "workers-subdomain": "tsx scripts/workers-subdomain.ts",
     "validate-field-map": "tsx scripts/validate-field-map.ts",
     "provision-classification-field": "tsx scripts/provision-award-classification-field.ts",
+    "test:factory": "vitest run --project factory",
     "test:integration": "vitest run --project integration",
     "test:all": "vitest run"
   },
