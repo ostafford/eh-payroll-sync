@@ -315,7 +315,7 @@ describe("a saved pair is retried by the sweep (#229)", () => {
     expect((await store.listUnsyncedLinks()).map((j) => j.ctUserId)).toEqual([1, 2]);
   });
 
-  it("a pair approved while waiting, then marked a new hire or taken off the list, is seen as just approved by the next sweep (#258)", async () => {
+  it("a pair approved while waiting, then marked a new hire, is seen as just approved by the next sweep (#258)", async () => {
     const { sweepAgainSql } = await import("../../scripts/lib/link-changes.js");
     await approve(1);
     await approve(3);

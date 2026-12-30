@@ -1404,7 +1404,9 @@ this: the wizard's link stage already runs before the deploy (ADR-0012).
 
 The integrator runs these steps. The admin doesn't need to hold approvals for
 anyone confirmed on the Link list: approving one before their turn does
-nothing to EH. They do still hold approval for anyone who may already be in EH
+nothing to EH. But taking an approved person off the list again leaves them a
+new hire, synced at their next profile edit, so link them to the right record
+first. They do still hold approval for anyone who may already be in EH
 and is left undecided in the link stage (#264). New hires are approved as
 normal throughout.
 

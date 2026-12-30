@@ -221,13 +221,13 @@ export interface TrialProgress {
 /** A trial person's latest outcome that means their link was tried and not made. */
 const COULD_NOT_LINK: readonly SyncOutcomeLabel[] = ["collision", "dead_letter", "excluded"];
 
-/** How far the trial has got. Someone taken off the Link list before linking isn't counted. */
+/** How far the trial has got. Someone taken off the Link list, or marked a new hire, before linking isn't counted. */
 export function trialProgress(list: LinkList): TrialProgress {
   const progress: TrialProgress = { linked: 0, blocked: 0, waiting: 0 };
   for (const p of list.people) {
     if (!p.inTrial) continue;
     if (p.record?.linkedAt != null) progress.linked++;
-    else if (!p.pending) continue;
+    else if (!p.pending || p.pending.ehEmployeeId === null) continue;
     else if (p.trialOutcome !== null && COULD_NOT_LINK.includes(p.trialOutcome)) progress.blocked++;
     else progress.waiting++;
   }

@@ -241,13 +241,14 @@ export async function runLinkStage(deps: LinkStageDeps): Promise<LinkStageOutcom
     ...(changes.remove.length ? [`${changes.remove.length} taken off the Link list`] : []),
   ];
   const what = parts.join(", ");
-  const isPair = new Set(pairUserIds);
-  const wasPair = input.pendingLinks.flatMap((p) => (p.ehEmployeeId !== null ? [p.ctUserId] : []));
-  const changedIds = new Set([...changes.upsert.map((u) => u.ctUserId), ...changes.remove]);
-  const again = sweepAgainSql(wasPair.filter((id) => changedIds.has(id) && !isPair.has(id)));
+  const wasPair = new Set(input.pendingLinks.flatMap((p) => (p.ehEmployeeId !== null ? [p.ctUserId] : [])));
+  const again = sweepAgainSql(changes.upsert.flatMap((u) => (u.ehEmployeeId === null && wasPair.has(u.ctUserId) ? [u.ctUserId] : [])));
   const would = release ? `save ${what}, and ${released}` : `save ${what}`;
   if ((await writeOrRehearse(deps, [sql, again, release].filter((s) => s !== null).join("\n"), would)) === "rehearsed") return "rehearsed";
   deps.print(`Saved: ${what}.`);
+  if (changes.remove.length) {
+    deps.print("Anyone taken off the list whose pack is already approved syncs as a new hire at their next profile edit. If they're already in EH, link them to the right record before then.");
+  }
   await offer();
   return "saved";
 }

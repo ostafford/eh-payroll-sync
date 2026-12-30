@@ -148,11 +148,12 @@ export function requeueLinksSql(ctUserIds: readonly number[]): string | null {
 
 /**
  * The SQL that has the sweep see these people's approval again (#258), or
- * null for none: ones who were a confirmed pair and no longer are (marked a
- * new hire, or taken off the list). An approval or an edit that came while
- * they waited their turn did nothing, and nothing else would bring it back.
- * With their approved assignment forgotten, the next sweep finds it as just
- * approved. Someone not approved yet is untouched.
+ * null for none: ones who were a confirmed pair and are now marked a new
+ * hire. An approval or an edit that came while they waited their turn did
+ * nothing, and nothing else would bring it back. With their approved
+ * assignment forgotten, the next sweep finds it as just approved. Someone not
+ * approved yet is untouched. Never for one only taken off the list: nobody
+ * has said they aren't in EH, and a sync could create them a second time.
  */
 export function sweepAgainSql(ctUserIds: readonly number[]): string | null {
   if (!ctUserIds.length) return null;

@@ -84,6 +84,7 @@ describe("how far the trial has got (#258)", () => {
       trial({ ctUserId: 4 }), // not tried yet
       trial({ ctUserId: 5, onList: 0 }), // taken off the list
       row({ ctUserId: 6 }), // not a trial pair
+      trial({ ctUserId: 7, ehEmployeeId: null }), // marked a new hire since: no longer a pair
     ]);
     expect(trialProgress(list)).toEqual({ linked: 1, blocked: 2, waiting: 1 });
   });

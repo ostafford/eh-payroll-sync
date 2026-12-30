@@ -642,7 +642,7 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
         "",
         ...option(at("held"), linkedEh(e.i) !== null, "Leave the link blocked", ["Nothing is written and an alert is posted, until it's fixed."]),
         "",
-        ...option(at("unlink"), false, "Don't link this person", ["Comes off the Link list. Synced like a new hire, once approved."]),
+        ...option(at("unlink"), false, "Don't link this person", ["Comes off the Link list. Treated as a new hire from then on."]),
         "",
         ...option(at("repick"), false, "Pick a different EH employee", ["Back to the list's search for this row."]),
       );

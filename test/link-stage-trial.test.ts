@@ -235,7 +235,7 @@ it("doesn't offer an incomplete bank account as a detail to send: the sync holds
 });
 
 describe("someone who stops being a confirmed pair while waiting (#258)", () => {
-  it("has their approval seen again by the sweep, marked a new hire or taken off; the rest aren't touched", async () => {
+  it("has their approval seen again by the sweep if marked a new hire; one only taken off is left alone, and the admin told", async () => {
     const ids = range(3);
     const r = await rerun({
       ids,
@@ -251,7 +251,8 @@ describe("someone who stops being a confirmed pair while waiting (#258)", () => 
         },
       },
     });
-    expect(r.sql[0]).toContain("DELETE FROM onboarding_state WHERE status = 'completed' AND ct_user_id IN (101, 102);");
+    expect(r.sql[0]).toContain("DELETE FROM onboarding_state WHERE status = 'completed' AND ct_user_id IN (101);");
+    expect(r.out).toContain("Anyone taken off the list whose pack is already approved syncs as a new hire at their next profile edit.");
   });
 
   it("nothing is swept again when every pair stays one", async () => {
