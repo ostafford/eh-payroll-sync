@@ -812,6 +812,15 @@ deduplicated and does nothing).
 > the name, BSB and account number are all filled in, then sent whole. So is
 > their address, until the street, suburb, state and postcode are.
 
+### "May no longer hold a full residential address"
+Employment Hero blanks a **Linked employee**'s address when it's sent a suburb
+it doesn't recognise. The sync puts the old address back within seconds and asks
+the employee to fix theirs. This alert means it couldn't: Employment Hero went
+down, or the job was cut off, in between. The sync never stores the old address,
+so it can't be recovered from D1 or the logs. Open the person in Employment
+Hero, and if the address is blank or incomplete, enter it by hand (ask them, or
+use a recent pay document).
+
 ### Replaying a dead-lettered job
 A message on `eh-payroll-sync-dlq` has already raised a System alert. Before it got
 there, the sync tried it 6 times over about 15.5 minutes (retries after 30 s,

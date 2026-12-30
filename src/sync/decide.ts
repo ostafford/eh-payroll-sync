@@ -42,6 +42,12 @@ export interface DecideInput {
   /** Optional post-write read-back comparison (non-sensitive fields only). */
   readBack?: ReadBackResult;
   /**
+   * EH took the write but blanked the address (a Linked employee's, ADR-0009):
+   * always a Correction about the suburb. EH's own reason for the record being
+   * Incomplete would name the wrong thing ("Basic Details").
+   */
+  addressBlanked?: boolean;
+  /**
    * The client shipped the complete company-wide pay-run set via
    * `employmentHero.defaults` (issue #26). When that is true and EH *still*
    * reports the pay-run axis incomplete, the fix is a one-time field-map
@@ -145,6 +151,10 @@ export function decide(input: DecideInput): SyncDecision {
       // Let the queue retry and, on exhaustion, dead-letter it to a System alert.
       return { kind: "retry", detail: `EH ${write.status}: ${write.detail}` };
     case "ok": {
+      if (input.addressBlanked) {
+        const others = (input.readBack?.mismatches ?? []).filter((m) => !m.field.startsWith("residential"));
+        return { kind: "correction", fields: [{ field: "residentialSuburb", reason: "not recognised by Employment Hero" }, ...others] };
+      }
       const { status, detailedStatus } = write.data;
       if ((status ?? "").toLowerCase().includes(INCOMPLETE)) {
         if (incompleteIsAdminOnly(detailedStatus)) {
