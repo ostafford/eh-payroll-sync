@@ -6,10 +6,11 @@ import {
   STATUS_DIGEST_MIN_GAP_MS,
   STATUS_DIGEST_RETRY_MS,
 } from "../src/status/service.js";
-import type { LinkListCounts, RosterRow } from "../src/status/roster.js";
+import type { LinkListCounts } from "../src/sync/linking.js";
+import type { RosterRow } from "../src/status/roster.js";
 import type { ConnecteamUser, CtResult } from "../src/connecteam/types.js";
 
-function fakeStore(rows: RosterRow[], linkList: LinkListCounts = { pending: 0, awaitingApproval: 0 }) {
+function fakeStore(rows: RosterRow[], linkList: Partial<LinkListCounts> = {}) {
   const meta = new Map<string, number>();
   return {
     meta,
@@ -17,7 +18,7 @@ function fakeStore(rows: RosterRow[], linkList: LinkListCounts = { pending: 0, a
       return rows;
     },
     async countLinkList() {
-      return linkList;
+      return { pending: 0, awaitingApproval: 0, awaitingStart: 0, awaitingRelease: 0, ...linkList };
     },
     async readMeta(keys: string[]) {
       return Object.fromEntries(keys.map((k) => [k, meta.get(k) ?? 0]));
@@ -159,6 +160,17 @@ describe("runStatusDigestNow", () => {
     await runStatusDigestNow({ store, ct, adminChannelId: ADMIN_CHANNEL });
 
     expect(ct.channels.map((c) => c.text).join("\n")).toContain("3 people on the link list are waiting for approval in Connecteam");
+  });
+
+  it("counts confirmed pairs as waiting for the admin, not for approval (#258)", async () => {
+    const store = fakeStore([row({ ctUserId: 1 })], { pending: 5, awaitingRelease: 5 });
+    const ct = fakeCt();
+
+    await runStatusDigestNow({ store, ct, adminChannelId: ADMIN_CHANNEL });
+
+    const text = ct.channels.map((c) => c.text).join("\n");
+    expect(text).toContain("5 confirmed links are waiting for you to release");
+    expect(text).not.toContain("waiting for approval");
   });
 });
 

@@ -241,6 +241,14 @@ describe("classifyAll", () => {
   });
 
   describe("the Link list", () => {
+    it("a pair whose last sync was a follow-up that never reached EH still links (#258)", () => {
+      const rec = records({
+        employeeMap: [mapRow({ ctUserId: 100, ehEmployeeId: null, lastOutcome: "follow_up" })],
+        pendingLinks: [{ ctUserId: 100, ehEmployeeId: "12" }],
+      });
+      expect(one(person(), [eh({ id: 12 })], { records: rec }).outcome).toBe("on-link-list");
+    });
+
     it("a pending link to an EH employee links them, whatever the keys say", () => {
       const list = records({ pendingLinks: [{ ctUserId: 100, ehEmployeeId: "12" }] });
       const r = one(person(), [eh({ id: 12, status: "Terminated" })], { records: list });

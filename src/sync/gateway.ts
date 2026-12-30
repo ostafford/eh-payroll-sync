@@ -5,7 +5,8 @@
  * into the Worker.
  */
 import type { CycleStore } from "./cycles.js";
-import type { LinkListCounts, RosterRow } from "../status/roster.js";
+import type { LinkListCounts } from "./linking.js";
+import type { RosterRow } from "../status/roster.js";
 
 /** Matches the `sync_log.outcome` enum in {@link ../db/schema}. */
 export type SyncOutcomeLabel =
@@ -71,7 +72,7 @@ export interface Baseline {
   smsfFingerprint?: string | null;
 }
 
-/** One `pending_link` row: a link the admin confirmed, waiting for the person's first approval. */
+/** One `pending_link` row: a decision the admin saved in the link stage, waiting for its turn to link, or for a new hire's approval. */
 export interface PendingLink {
   ctUserId: number;
   /** The EH employee to link to, or null for "New hire, not this person" (ADR-0010). */
@@ -85,7 +86,7 @@ export interface PendingLink {
   baseline?: Baseline | null;
   /**
    * Set when the admin chose **Link and replace External ID** (#226): the EH
-   * External ID they saw then. At approval it's replaced only if EH still
+   * External ID they saw then. At the link it's replaced only if EH still
    * holds this and a Pre-create check key agrees. Null or absent: kept, so a
    * different one blocks the link.
    */
@@ -169,7 +170,11 @@ export interface RecheckGateway
   extends Pick<SyncGateway, "appendSyncLog" | "saveEmployeeLink" | "readMeta" | "setMarker"> {
   /** Every `employee_map` row whose last attempt ended in a Manual-follow-up. */
   listFollowUpLinks(): Promise<EmployeeLink[]>;
-  /** The ctUserId of every Held employee (`existing_match`), least recently updated first (#155). */
+  /**
+   * The ctUserId of every Held employee (`existing_match`), least recently
+   * updated first (#155), less the confirmed pairs whose turn to link hasn't
+   * come (#258): their job would do nothing and take a place every day.
+   */
   listHeldLinks(): Promise<number[]>;
 }
 
@@ -180,12 +185,14 @@ export interface RecheckGateway
  */
 export interface LinkGateway {
   getPendingLink(ctUserId: number): Promise<PendingLink | null>;
+  /** Whether this person's confirmed pair may link now, by the linking state (#258, `mayLink` in ./linking.ts). */
+  mayLinkNow(ctUserId: number): Promise<boolean>;
   listPendingLinks(): Promise<PendingLink[]>;
   /** Add a pending link, or replace this person's existing one. */
   savePendingLink(link: PendingLink): Promise<void>;
   deletePendingLink(ctUserId: number): Promise<void>;
   /**
-   * Record a link made on a first approval, in one D1 batch: the
+   * Record a link just made, in one D1 batch: the
    * `employee_map` row (saved as {@link SyncGateway.saveEmployeeLink} would),
    * marked linked with its first Baseline, and the `pending_link` row
    * deleted. One batch, so no re-run finds the person synced but not linked.

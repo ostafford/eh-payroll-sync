@@ -523,7 +523,8 @@ single notice.
 > Correction ("set that answer to No"), not a follow-up.
 
 **Go live:** existing approved employees flow in over the next few minutes via the
-sweep, throttled (~20/minute). Watch `/health` and the alerts channel. If
+sweep, throttled (~20/minute). Confirmed pairs on the Link list link only once
+you start the trial in the link stage, then release the rest (ADR-0018). Watch `/health` and the alerts channel. If
 anything looks wrong, pause it with the **Emergency stop** (Day-to-day
 operations, below) before investigating.
 
@@ -613,8 +614,8 @@ the queue consumer, and a paused queue delivers nothing to it.
 
 **What keeps running, safely:** Connecteam webhooks and the approval sweep keep
 adding jobs to the queue. Cloudflare holds them; nothing is lost while paused.
-The daily recheck and the weekly digest still post to the alerts channel; both
-only read EH. `/health` keeps answering, and `ops.queueBacklog` climbs as jobs
+The daily recheck, the weekly digest and the "trial finished" message still post
+to the alerts channel; none of them writes to EH. `/health` keeps answering, and `ops.queueBacklog` climbs as jobs
 wait: that's expected while paused.
 
 **Resume** once the cause is fixed. The held jobs then run in order:
@@ -721,9 +722,15 @@ automatically (`STATUS_DIGEST_DAY`, default Monday, UTC) and on demand:
 curl -X POST -H "Authorization: Bearer $STATUS_TOKEN" https://<worker>.workers.dev/status/digest
 ```
 
-Silent but for a one-line "all clear" when everyone is `ready`. When anyone on
-the Link list hasn't had their pack approved yet, it adds one count line, with
-no names: "N people on the link list are waiting for approval in Connecteam". The on-demand
+Silent but for a one-line "all clear" when everyone is `ready`. It adds count
+lines, with no names, for the Link list:
+
+- "N people on the link list are waiting for approval in Connecteam": people
+  marked "New hire, not this person" whose pack isn't approved yet.
+- "N confirmed links are waiting for you to start linking", or "… to release
+  after the trial": run the link stage and answer yes (ADR-0018).
+
+The on-demand
 call answers `{"status":"sent","messages":N}`, or **502**
 `{"status":"failed","sent":n,"messages":N}` if Connecteam didn't take a
 message. Sending stops at the first failure, so nothing arrives with a gap;
@@ -789,7 +796,7 @@ mandatory, not optional. To force a resync for an employee whose profile hasn't
 changed, edit any field on their Connecteam profile (an identical re-save is
 deduplicated and does nothing).
 
-> **Edits before a pack is Approved never sync (by design).** The
+> **A new hire's edits before their pack is Approved never sync (by design).** The
 > `user_updated` webhook fires on every field save, including mid-onboarding -
 > before an employee has even submitted their pack for review. The sync
 > silently ignores every one of these (no EH write, no message) until
@@ -798,6 +805,11 @@ deduplicated and does nothing).
 > time would trigger a fresh Correction or Manual-follow-up on nearly every
 > field, and every partial edit would land in EH before the record was ever
 > meant to exist there.
+>
+> **People already in EH don't wait for approval** (ADR-0018). A **Linked
+> employee**'s edit sends only what changed. An edit by someone on the Link
+> list whose link was blocked tries it again. Their bank account is held until
+> the name, BSB and account number are all filled in, then sent whole.
 
 ### Replaying a dead-lettered job
 A message on `eh-payroll-sync-dlq` has already raised a System alert. Before it got
@@ -895,13 +907,15 @@ upgrade note is folded into the steps below.
    npm run deploy:config
    npx wrangler d1 execute eh-payroll-sync --remote --config wrangler.deploy.json --command "SELECT
      (SELECT COUNT(*) FROM pending_link) AS waiting,
-     (SELECT COUNT(*) FROM pending_link WHERE NOT EXISTS (SELECT 1 FROM onboarding_state o WHERE o.ct_user_id = pending_link.ct_user_id AND o.status = 'completed')) AS not_yet_approved,
+     (SELECT COUNT(*) FROM pending_link WHERE eh_employee_id IS NULL AND NOT EXISTS (SELECT 1 FROM onboarding_state o WHERE o.ct_user_id = pending_link.ct_user_id AND o.status = 'completed')) AS new_hires_not_approved,
      (SELECT COUNT(*) FROM employee_map WHERE linked_at IS NOT NULL) AS linked,
      (SELECT COUNT(*) FROM employee_map WHERE external_id IS NOT NULL AND external_id <> CAST(ct_user_id AS TEXT)) AS other_external_id"
    ```
 
    `waiting` is the Link list (the same number as `ops.pendingLinks`), and
-   `not_yet_approved` is what it should drop to in step 7. People counted in
+   `new_hires_not_approved` (people marked "New hire, not this person" who
+   still wait for approval) is what it should drop to in step 8. Confirmed
+   pairs don't wait for approval (ADR-0018). People counted in
    `other_external_id` already synced or linked under a copied value. They keep
    working, since a stored Payroll ID wins (ADR-0011), so leave them alone. If
    any turn up, raise a follow-up issue.
@@ -920,10 +934,11 @@ upgrade note is folded into the steps below.
    this release and its migrations. People stay blocked, and nothing is lost,
    because they have no Baseline yet. Updating before the link stage is safe
    here, though #234's upgrade note runs its link-stage check first. That
-   order protects a stored Baseline, and step 0 found none. Blocked pairs
-   can't link until step 6, and step 5 takes their Baselines with the new
-   street line. A pair that links before then (EH held no External ID) takes
-   its Baseline at the link, so nothing is sent for it.
+   order protects a stored Baseline, and step 0 found none. Once the update is
+   live, no confirmed pair links until you start linking in step 5, and step 5
+   takes their Baselines with the new street line. A pair the old Worker links
+   during the update (approved, and EH held no External ID) takes its Baseline
+   at the link, so nothing is sent for it.
 2. **Switch the field map locally** (nothing live changes yet). First copy
    `clients/self/field-map.json` and `clients/self/field-picks.json` aside,
    to back out with.
@@ -954,21 +969,30 @@ upgrade note is folded into the steps below.
    differs, so pick Keep EH's if EH's is right. Save even when nothing needed
    a choice. It takes a Baseline for each
    pair that has none yet (shown as **re-confirmed**), and lets the sweep
-   retry every pair already approved (#229). A pair confirmed before this
-   release has no Baseline, and falls back to the old behaviour unless it's
-   saved here.
+   try every pair again (#229). A pair confirmed before this release has no
+   Baseline, and falls back to the old behaviour unless it's saved here.
+
+   It then names up to 5 people and asks **Start the trial now?** (with 5
+   pairs or fewer, **Start linking now?**, which links them all). Answer no,
+   run the `npm run eh-diff -- snapshot …` command it prints, then run the
+   link stage again, save, and answer yes. Nobody links yet: the queue is
+   paused.
 6. **Deploy the new field map:** `npm run deploy`.
 7. **Resume:** `npx wrangler queues resume-delivery eh-payroll-sync-queue`.
-   Approved people are re-queued by the 1-minute sweep and link within
-   minutes; the rest link at approval. Check that `/health` `ops.pendingLinks`
-   drops to step 0's `not_yet_approved`, `ops.queueBacklog` drains to `0`, and
-   the Can't-link alerts stop.
+   The 1-minute sweep queues the trial pairs, approved or not, and they link
+   within minutes: `ops.pendingLinks` drops by up to 5. Wait for the "linking
+   trial has finished" message, then run `npm run eh-diff -- diff`. It may
+   show only `externalId`, and what each Link notice says was sent.
+8. **Release the rest:** `npm run link`, save, and answer yes to **Release the
+   rest?** (With 5 pairs or fewer, step 5 already did.) Check that `/health`
+   `ops.pendingLinks` drops to step 0's `new_hires_not_approved`,
+   `ops.queueBacklog` drains to `0`, and the Can't-link alerts stop. Delete
+   `eh-snapshot.json`: it holds full EH records.
 
 **Why the pause matters:** everything queued during steps 5 and 6 must be
 handled by the Worker that uses the Connecteam User ID. Without the pause,
-saving the Link list first lets the old Worker re-queue and re-block everyone.
-Deploying first lets a profile edit in the gap link someone before step 5
-took their Baseline, so their edits made while blocked are lost.
+starting the trial in step 5 lets the Worker with the old field map try the
+trial pairs and block them again.
 
 **To back out** before step 6: resume the queue and put `field-map.json` and
 `field-picks.json` back. Nothing live used them. After step 6, deploy the old
@@ -1181,6 +1205,26 @@ this unaided.
 What to do for a given release, beyond the update itself: usually after
 `update.sh`, but a note that says "before" comes first.
 
+- **#258 (confirmed pairs link without approval, trial first; ADR-0018):**
+  tell the client's admin before updating.
+  - **Waiting confirmed pairs stop linking at approval.** After the update
+    none of them links, even if their pack is already approved, until you run
+    the link stage (`./scripts/setup-wizard.sh --stage link`), save, and start
+    the trial. Then release the rest: "Rolling out linking on a live
+    deployment", step 3. The weekly digest counts them until you do.
+  - **Linked employees' edits start syncing without approval**, as soon as
+    the update is live. Each sends only what changed since their Baseline,
+    which includes edits made earlier that were waiting for approval. For
+    anyone linked whose pack isn't approved, check with the payroll admin that
+    Connecteam is right first.
+  - **New hires don't change.** Keep holding approval for anyone who may
+    already be in EH and isn't on the Link list yet.
+  - Update before running the link stage: until then it stops, saying the
+    database is from before this version.
+  - `update.sh` changes the database a minute or so before it deploys. In that
+    gap the old Worker still links on approval, so don't approve anyone during
+    the update.
+
 - **#266 (super filled in after the link):** a Linked employee whose super was
   blank at the link, and who filled it in later, never had it sent to EH, and
   nobody was told. The update fixes it from then on. After `update.sh`, find
@@ -1244,7 +1288,8 @@ What to do for a given release, beyond the update itself: usually after
   - A **Linked employee**: at their next sync, which waits for their next
     edit in Connecteam. It's an ordinary edit, so no Success message.
   - A **waiting pair** (confirmed, not yet linked) with a stored Baseline: at
-    the link, which can come as soon as the new code is live (the sweep
+    the link, which comes once linking is started or released (#258). On a
+    release before #258 it can come as soon as the new code is live (the sweep
     checks for approvals every minute). The Link notice names it as sent
     from Connecteam. That happens **even if you chose Keep EH's** for it at
     confirmation, because the cut street line was what you kept, and
@@ -1349,16 +1394,20 @@ it to the integrator first. After this, `git pull` never touches the map again.
 
 ## Rolling out linking on a live deployment
 
-For a client already running the sync whose **Pre-existing employees** are
-still waiting for approval (ADR-0009, ADR-0010). A first setup doesn't need
+For a client already running the sync whose **Pre-existing employees** aren't
+linked yet (ADR-0009, ADR-0010, ADR-0018). A first setup doesn't need
 this: the wizard's link stage already runs before the deploy (ADR-0012).
 
 > **Rehearse first.** No client runs the link stage until every scenario in
 > [`linking-rehearsal.md`](linking-rehearsal.md) has passed on the rehearsal
 > deployment.
 
-The integrator runs these steps. The client's admin keeps holding approvals
-for Pre-existing employees until step 2 is done; new hires are approved as
+The integrator runs these steps. The admin doesn't need to hold approvals for
+anyone confirmed on the Link list: approving one before their turn does
+nothing to EH. But taking an approved person off the list again leaves them a
+new hire, synced at their next profile edit, so link them to the right record
+first. They do still hold approval for anyone who may already be in EH
+and is left undecided in the link stage (#264). New hires are approved as
 normal throughout.
 
 1. **Update:** `./scripts/update.sh` puts the `BASELINE_KEY` linking needs
@@ -1382,15 +1431,15 @@ normal throughout.
    group (say Residential address) is one choice and goes whole. Enter on a
    row not yet linked links it, then opens Edit if the pair has details to
    choose. Esc goes back with the picks kept; nothing is saved until **Save
-   these links?**, which counts what the save does, people held at approval
+   these links?**, which counts what the save does, links that will be blocked
    included.
 
    When EH's **External ID** differs from the person's Connecteam User ID,
    the pop-up names both. If a check (email, TFN, or name + date of birth)
    agrees, it offers **Replace it with the Connecteam User ID**, confirmed
-   with `y`. At approval, it's replaced only if EH still holds the value shown
+   with `y`. At the link, it's replaced only if EH still holds the value shown
    (ADR-0015). If no check agrees, it says which fail and how to fix them, and
-   offers leave them held / don't link / pick a different EH employee.
+   offers leave the link blocked / don't link / pick a different EH employee.
 
    On save, each confirmed pair's **Baseline** is taken with those picks
    (ADR-0014). Everything changed in Connecteam after this is sent at the
@@ -1398,7 +1447,7 @@ normal throughout.
 
    **Re-running it** (`npm run link` runs the stage on its own): **To review**
    lists only the rows needing a decision, and the Status column says why:
-   not linked yet, a saved link that would be blocked at approval, an EH
+   not linked yet, a saved link that would be blocked, an EH
    External ID that doesn't match, or details that differ with no choice
    made. Tab shows everyone. A stored Baseline is kept (a Replace choice
    alone keeps it too); picking a detail in a pair's Edit pop-up takes it again, so changes since it was confirmed are decided
@@ -1406,21 +1455,30 @@ normal throughout.
    save (Keep EH's unless picked), counted as **re-confirmed**. stderr shows
    how long each load step took.
 
-   Anyone already approved but never synced (an old dead-letter, or a link
-   that was blocked) is linked by the sweep within a minute of saving, with no
-   profile edit: every save lets the sweep retry each pair on the list.
-3. **Release the held approvals:**
-   1. **Canary.** Pick 3–5 people from the Link list. Snapshot their EH records
-      (`npm run eh-diff -- snapshot <EH id>...`), have the admin approve them,
-      wait for them to sync, then `npm run eh-diff -- diff`. It must exit `0`,
-      showing `externalId set` and nothing else, apart from details picked as
+   Confirm **everyone** in this one save. Saving links nobody by itself. Every
+   save also lets the sweep try each pair on the list again, such as one whose
+   link was blocked.
+3. **Trial, then release** (ADR-0018). Both are questions the link stage asks
+   after a save.
+   1. **Snapshot.** The stage names up to 5 trial people and asks **Start the
+      trial now?** Answer no, and run the command it prints
+      (`npm run eh-diff -- snapshot <EH id>...`).
+   2. **Start.** Run the link stage again, save, check it names the same people,
+      and answer yes. They link within a few minutes, approved or not. (With 5
+      pairs or fewer it asks **Start linking now?**, which links them all, and
+      there's nothing to release.)
+   3. **Check.** The alerts channel says when the linking trial has finished,
+      with counts. Then `npm run eh-diff -- diff`. It must exit `0`, showing
+      `externalId set` and nothing else, apart from details picked as
       Connecteam's in step 2 or changed in Connecteam since (each named in
-      their Link notice). `GET /status` shows each
-      `ready` with `linked: true`.
-   2. **Everyone else at once.** The sweep paces approvals at 20 a minute
-      (200 people ≈ 10 minutes). After the first 3 Link notices, the rest are
-      counted in one Bulk summary (ADR-0013).
-   3. Delete `eh-snapshot.json` when done: it holds full EH records.
+      their Link notice). `GET /status` shows each linked person `ready` with
+      `linked: true`. A pair that couldn't link has a Can't-link alert; it
+      doesn't stop the release.
+   4. **Release.** Run the link stage once more, save, and answer yes to
+      **Release the rest?** The sweep queues 20 a minute (200 people ≈ 10
+      minutes). After the first 3 Link notices, the rest are counted in one
+      Bulk summary (ADR-0013). Pairs confirmed later link without another trial.
+   5. Delete `eh-snapshot.json` when done: it holds full EH records.
 
 ### Payroll IDs from a Connecteam field
 
@@ -1443,7 +1501,9 @@ does the matching and no Link list is needed for those people:
 3. `./scripts/update.sh` (it puts `BASELINE_KEY`, as in step 1 above; back up `.dev.vars`).
 4. Release a canary of 3–5 people whose rows came back found with every key
    agreeing (snapshot and diff as above; the diff should show no change at
-   all, since EH already holds their Payroll ID), then everyone else.
+   all, since EH already holds their Payroll ID), then everyone else. These
+   people link when their pack is approved, so here the admin does hold
+   approvals: the linking trial covers only the Link list.
 
 A Payroll ID changed in Connecteam after the first sync or link raises one
 alert ("The Payroll ID for … changed in Connecteam; the sync still uses the
@@ -1452,8 +1512,9 @@ someone on purpose, change it in EH and in D1 `employee_map.external_id` by hand
 
 ### What to watch
 
-- **`/health`:** `ops.pendingLinks` falls to `0`, `ops.linked` rises by the
-  same amount, `ops.held` stays `0` and `ops.queueBacklog` drains.
+- **`/health`:** `ops.pendingLinks` drops by up to 5 in the trial. After the
+  release it falls to the number of new hires on the list still waiting for
+  approval, plus any blocked links. `ops.linked` rises by the number linked, `ops.held` stays `0` and `ops.queueBacklog` drains.
 - **`GET /status`:** nobody `broken`, and nobody `waiting_on_admin` with
   "held on approval".
 - **Stop rule:** if any EH record changes beyond its Payroll ID (the diff
@@ -1633,7 +1694,8 @@ member number, leave hours — is ever written to D1 or to a log:
 | `employee_map` | Connecteam userId ↔ EH employee id, timestamps, failure-cycle count, a payload **hash** |
 | `onboarding_state` | assignment id, userId, status, `isWaitingApproval`, seen-at |
 | `sync_log` | userId, time, outcome, and a `detail` string of field **NAMES** + status only |
-| `sync_meta` | counters and a "last sweep ok" timestamp |
+| `sync_meta` | counters and timestamps ("last sweep ok", when linking was started and released) |
+| `link_trial` | userIds in the linking trial, and where the audit log was when it started |
 | `notice_rollup` | userId, notice kind, time, whether a Bulk summary is still to count them, and which summary picked them |
 | `leave_person` | userId, last leave refresh time and how it went, when their balances were set to 0 after leaving |
 | `leave_alert` | which leave alert was sent (a Connecteam request id, or its kind) and when |

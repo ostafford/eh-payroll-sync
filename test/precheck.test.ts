@@ -183,7 +183,7 @@ describe("Existing-match notice", () => {
         "",
         "➡️ To fix: re-run the setup wizard's link stage and either link them to the right employee or mark them **New hire, not this person**.",
         "",
-        "They'll sync at the next daily recheck, or straight away when their profile is edited.",
+        "A link takes minutes once linking has started; a new hire syncs at the daily recheck.",
       ].join("\n"),
     );
   });

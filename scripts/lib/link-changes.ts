@@ -4,6 +4,7 @@
  * SQL through the built config.
  */
 import type { Baseline } from "../../src/sync/gateway.js";
+import { LINKING_RELEASED_AT, LINKING_STARTED_AT } from "../../src/sync/linking.js";
 import { noticeKindPrefix } from "../../src/sync/notices.js";
 import type { LinkPendingRow } from "./link-list.js";
 
@@ -40,7 +41,7 @@ export type LinkDecision =
       details?: { useConnecteam: string[] };
       /**
        * **Link and replace External ID** chosen (#226): the EH External ID
-       * the admin saw, replaced at approval only if EH still holds it.
+       * the admin saw, replaced at the link only if EH still holds it.
        */
       externalIdToReplace?: string;
     }
@@ -135,14 +136,28 @@ export function pendingLinkSql(changes: LinkChanges, confirmedAt: number): strin
 /**
  * The SQL that clears the sweep's queued marker on the pairs just saved
  * (#229), or null for none: `pending_link.queued_at` is "cleared when the
- * link is confirmed again". The sweep queues an approved, never-synced pair
- * once; one blocked at that link keeps the marker, so without this a pair
+ * link is confirmed again". The sweep queues a never-synced pair once its
+ * turn comes, and once only; one blocked at that link keeps the marker, so without this a pair
  * fixed by a re-run would wait for the person's next profile edit. One IN
  * list, so a long Link list stays one statement.
  */
 export function requeueLinksSql(ctUserIds: readonly number[]): string | null {
   if (!ctUserIds.length) return null;
   return `UPDATE pending_link SET queued_at = NULL WHERE queued_at IS NOT NULL AND ct_user_id IN (${ctUserIds.join(", ")});`;
+}
+
+/**
+ * The SQL that has the sweep see these people's approval again (#258), or
+ * null for none: ones who were a confirmed pair and are now marked a new
+ * hire. An approval or an edit that came while they waited their turn did
+ * nothing, and nothing else would bring it back. With their approved
+ * assignment forgotten, the next sweep finds it as just approved. Someone not
+ * approved yet is untouched. Never for one only taken off the list: nobody
+ * has said they aren't in EH, and a sync could create them a second time.
+ */
+export function sweepAgainSql(ctUserIds: readonly number[]): string | null {
+  if (!ctUserIds.length) return null;
+  return `DELETE FROM onboarding_state WHERE status = 'completed' AND ct_user_id IN (${ctUserIds.join(", ")});`;
 }
 
 /**
@@ -167,4 +182,35 @@ export function clearLinkBlockedSql(ctUserIds: readonly number[], at: number): s
     `UPDATE sync_meta SET num = 0, updated_at = ${at} WHERE num > 0 AND key GLOB ${sqlText(`${prefix}*`)} ` +
     `AND substr(key, ${from}, instr(substr(key, ${from}), ':') - 1) IN (${ids});`
   );
+}
+
+const setMarkerSql = (key: string, at: number): string =>
+  `INSERT INTO sync_meta (key, num, updated_at) VALUES ('${key}', ${at}, ${at}) ON CONFLICT(key) DO UPDATE SET num = excluded.num, updated_at = excluded.updated_at;`;
+
+/**
+ * Lets the sweep queue the pairs that waited. A waiting pair is marked queued
+ * when their pack is approved, though that job ends without linking them, so
+ * the marker is cleared once their turn comes. A trial pair was already tried.
+ */
+const REQUEUE_WAITING_SQL =
+  "UPDATE pending_link SET queued_at = NULL WHERE queued_at IS NOT NULL AND eh_employee_id IS NOT NULL AND ct_user_id NOT IN (SELECT ct_user_id FROM link_trial);";
+
+/**
+ * The SQL that starts linking (#258) with these trial pairs. The state goes
+ * last: a script cut off before it leaves linking not started, and never a
+ * started trial with pairs missing.
+ */
+export function startTrialSql(trialUserIds: readonly number[], at: number): string {
+  const rows = trialUserIds.map((id) => `(${id}, (SELECT COALESCE(MAX(id), 0) FROM sync_log))`);
+  return [
+    "DELETE FROM link_trial;",
+    REQUEUE_WAITING_SQL,
+    `INSERT INTO link_trial (ct_user_id, after_log_id) VALUES ${rows.join(", ")};`,
+    setMarkerSql(LINKING_STARTED_AT, at),
+  ].join("\n");
+}
+
+/** The SQL that releases every confirmed pair, now and in later saves (#258). */
+export function releaseLinkingSql(at: number): string {
+  return [REQUEUE_WAITING_SQL, setMarkerSql(LINKING_RELEASED_AT, at)].join("\n");
 }

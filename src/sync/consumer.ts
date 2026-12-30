@@ -71,6 +71,7 @@ import {
   baselineKeyId,
   changedUnits,
   clearedFields,
+  heldUnits,
   isSameFund,
   newUnits,
   superUndecided,
@@ -96,6 +97,7 @@ import {
   NO_EMPLOYEE,
 } from "./notices.js";
 import type { Baseline, EmployeeLink, LinkGateway, RollupGateway, RollupKind, SyncGateway, SyncOutcomeLabel } from "./gateway.js";
+import { hasSyncedBefore, isConfirmedPair } from "./linking.js";
 import { inBurst } from "./rollup.js";
 
 export interface SyncDeps {
@@ -105,13 +107,14 @@ export interface SyncDeps {
   >;
   eh: Pick<EhPayrollClient, "upsertByExternalId" | "getByExternalId" | "findEmployees" | "getEmployee" | "setExternalId" | "listSuperFunds">;
   /**
-   * `getPendingLink`: a confirmed link is made on the first approval, and a
-   * "New hire, not this person" row skips the Pre-create check.
+   * `getPendingLink`: a confirmed pair is linked once `mayLinkNow` says it's
+   * their turn (#258), and a "New hire, not this person" row skips the
+   * Pre-create check.
    * `countRecentNotices` / `recordNotice`: a burst of Existing-match, Link or Admin success
    * notices rolls up into one Bulk summary (#193, #199).
    */
   store: SyncGateway &
-    Pick<LinkGateway, "getPendingLink" | "completeLink" | "saveBaseline"> &
+    Pick<LinkGateway, "getPendingLink" | "mayLinkNow" | "completeLink" | "saveBaseline"> &
     Pick<RollupGateway, "countRecentNotices" | "recordNotice">;
   /** `BASELINE_KEY`: keys a Linked employee's Baseline fingerprints (ADR-0009). */
   baselineKey: string;
@@ -149,6 +152,20 @@ export async function runSyncJob(job: SyncJob, deps: SyncDeps): Promise<SyncJobO
   const now = deps.now ?? Date.now;
   const { ctUserId, eventTimestamp } = job;
 
+  // The pending link is read before the row: a job running alongside may link
+  // them between the two reads, and must then be found linked, not neither.
+  const pending = await deps.store.getPendingLink(ctUserId);
+  const link = await deps.store.getEmployeeLink(ctUserId);
+  const pair = isConfirmedPair(pending, link) ? pending : null;
+
+  // A confirmed pair links only when its turn comes (#258, ADR-0018),
+  // whatever queued the job. Until then the job ends here, before it asks
+  // Connecteam or EH anything: nothing is written, stored or sent, so nothing
+  // stops the same edit going at the link.
+  if (pair && !(await deps.store.mayLinkNow(ctUserId))) {
+    return { status: "skipped", reason: "confirmed pair: its turn to link hasn't come" };
+  }
+
   // A `profile_update` job is the `user_updated` webhook firing - which fires on
   // every field save, including mid-onboarding, before a pack is ever Approved
   // (ADR-0002: the webhook only covers "ongoing edits AFTER approval"). Without
@@ -156,12 +173,16 @@ export async function runSyncJob(job: SyncJob, deps: SyncDeps): Promise<SyncJobO
   // full sync - and send a Correction/Manual-follow-up - on every keystroke's
   // worth of save, for data that was never meant to reach EH yet. `approval`
   // jobs are never gated here: the sweep only ever enqueues one the instant it
-  // observes the completed transition, so it IS the approval signal.
-  if (job.reason === "profile_update" && !(await deps.store.hasBeenApproved(ctUserId))) {
+  // observes the completed transition, so it IS the approval signal (or for
+  // someone approved before: a new hire on the Link list, or a Held employee).
+  //
+  // Pre-existing employees don't wait for approval (#258): a confirmed pair
+  // whose turn it is (an edit is what retries a blocked link once its cause is
+  // fixed in EH), and a Linked employee, whose sync sends only what changed.
+  // A sweep's `link` job is gated too: if its pair is gone, they're a new hire.
+  if (job.reason !== "approval" && !pair && link?.linkedAt == null && !(await deps.store.hasBeenApproved(ctUserId))) {
     return { status: "skipped", reason: "onboarding pack not yet approved" };
   }
-
-  const link = await deps.store.getEmployeeLink(ctUserId);
 
   // Ordering / replay: last-write-wins on the Connecteam event time.
   if (link?.lastSyncedTs != null && eventTimestamp <= link.lastSyncedTs) {
@@ -242,8 +263,10 @@ export async function runSyncJob(job: SyncJob, deps: SyncDeps): Promise<SyncJobO
   // employee stuck in a correction loop from being re-messaged (and their
   // failure cycle re-bumped) once per delivery in the burst. `lastPayloadHash`
   // is now stored on every terminal outcome, not only clean ones, except a
-  // hold (see holdExisting) and a left-out person.
-  if (link?.lastPayloadHash && link.lastPayloadHash === hash) {
+  // hold (see holdExisting) and a left-out person. Not for a confirmed pair:
+  // that state is from before they were confirmed (say, a Correction), and
+  // linking them is new work.
+  if (!pair && link?.lastPayloadHash && link.lastPayloadHash === hash) {
     return { status: "skipped", reason: "identical to the last processed state" };
   }
 
@@ -267,25 +290,24 @@ export async function runSyncJob(job: SyncJob, deps: SyncDeps): Promise<SyncJobO
     return syncChangedUnits(deps, { link, user, person, mapped, payRate, matchKey, hash, eventTimestamp, now });
   }
 
-  // A confirmed link (ADR-0009): someone never synced before, with a
-  // pending link to an EH employee, is linked on this approval. Only the
-  // Payroll ID is written; nothing else about them reaches EH.
-  const pending = await deps.store.getPendingLink(ctUserId);
-  if (pending?.ehEmployeeId && !hasSyncedBefore(link)) {
+  // A confirmed pair whose turn it is (ADR-0009, ADR-0018) is linked now.
+  // Only the Payroll ID is written, then what changed since they were confirmed.
+  if (pair) {
     // One made under another BASELINE_KEY can't be compared: the link takes
     // its Baseline now, as for a pair confirmed before they were stored (#230).
-    const confirmed = pending.baseline?.keyId === (await baselineKeyId(deps.baselineKey)) ? pending.baseline : null;
-    const linked = await linkOnApproval(deps, {
+    const confirmed = pair.baseline?.keyId === (await baselineKeyId(deps.baselineKey)) ? pair.baseline : null;
+    const linked = await makeLink(deps, {
       person,
       link,
-      ehEmployeeId: pending.ehEmployeeId,
+      ehEmployeeId: pair.ehEmployeeId,
       externalId: matchKey,
       payload: mapped.payload,
       unmapped: mapped.issues.map((i) => i.ehField),
       smsfAbn: mapped.smsfAbn,
+      held: heldUnits(mapped, deps.fieldMap),
       confirmed,
-      confirmedAt: pending.confirmedAt,
-      externalIdToReplace: pending.externalIdToReplace ?? null,
+      confirmedAt: pair.confirmedAt,
+      externalIdToReplace: pair.externalIdToReplace ?? null,
       hash: linkedHash,
       eventTimestamp,
       now: now(),
@@ -312,7 +334,7 @@ export async function runSyncJob(job: SyncJob, deps: SyncDeps): Promise<SyncJobO
     if (found.data) {
       const keys = compareKeys(mapped.payload, found.data);
       if (keys.agree.length > 0) {
-        return linkOnApproval(deps, {
+        return makeLink(deps, {
           person,
           link,
           ehEmployeeId: String(found.data.id),
@@ -770,6 +792,8 @@ interface LinkAttempt {
   unmapped: readonly string[];
   /** Their self-managed super fund's ABN, for the Baseline's fingerprint only. */
   smsfAbn: MappingResult["smsfAbn"];
+  /** Units held back for now ({@link heldUnits}): the Link notice doesn't name them as sent. */
+  held?: readonly string[];
   /** Keys that disagree with the EH record, named in the Link notice (a link by a copied External ID). */
   differs?: readonly MatchKey[];
   /**
@@ -791,8 +815,9 @@ interface LinkAttempt {
 }
 
 /**
- * Make a confirmed link on the first approval (ADR-0009, #150): set the
- * Payroll ID on the chosen EH employee and nothing else, then record them as
+ * Make a link (ADR-0009, #150): a confirmed pair's, once it's their turn, or
+ * one by a copied Payroll ID (ADR-0011). Set the Payroll ID on the chosen EH
+ * employee and nothing else, then record them as
  * a Linked employee with their first Baseline. The link counts as their first
  * sync. Its one message is the Link notice: no Success message, no Admin
  * success notice, nothing to the employee.
@@ -810,7 +835,7 @@ interface LinkAttempt {
  * alert (claimed the same way, and rolled up in a burst). The pending link
  * stays, for the admin to fix in the link stage.
  */
-async function linkOnApproval(
+async function makeLink(
   deps: SyncDeps,
   linking: LinkAttempt,
 ): Promise<SyncJobOutcome> {
@@ -885,8 +910,8 @@ async function linkOnApproval(
   }
   // What the changed-units sync right after the link sends (#230), named in
   // the Link notice: changed since confirmation, less units new to the
-  // Baseline, cleared ones and ones with a mapping issue (none of them sent).
-  const toSend = confirmed ? unitsToSend(confirmed, now, linking.unmapped) : [];
+  // Baseline, cleared ones, held ones and ones with a mapping issue (none sent).
+  const toSend = confirmed ? unitsToSend(confirmed, now, linking.unmapped, linking.held) : [];
 
   // In a burst a plain notice rolls up into the Bulk summary (#193). One
   // naming details that differ asks the admin to check them, so it's sent.
@@ -1079,10 +1104,14 @@ async function syncChangedUnits(
     await deps.store.saveBaseline(ctUserId, movedBaseline);
     for (const unit of absorbed) changed.delete(unit);
   }
+  // An incomplete bank account waits, its Baseline as it was, so the whole
+  // account goes once it's filled in (#258). A cleared field was dealt with above.
+  const waiting = heldUnits(mapped, deps.fieldMap).filter((unit) => changed.delete(unit));
   if (changed.size === 0) {
     if (clearedUnits.length > 0) return skip(CLEARED_DETAIL);
     if (asked.data === "holds_other") return skip(SUPER_NOT_SENT_DETAIL);
     if (tellSmsf) return skip(SMSF_CHANGED_DETAIL);
+    if (waiting.length > 0) return skip(BANK_HELD_DETAIL);
     // e.g. only a constant moved
     return skip(fresh.length > 0 ? NEW_UNITS_DETAIL : "no change since the link");
   }
@@ -1172,17 +1201,20 @@ export const SMSF_CHANGED_DETAIL = "self-managed super fund added or changed: ad
 /** The `skipped` reason when a Linked employee's super wasn't sent as EH already holds another fund (#266). */
 export const SUPER_NOT_SENT_DETAIL = "super not sent: EH already holds a fund, admin told";
 
+/** The `skipped` reason when all a Linked employee's edit changed was a bank account not filled in yet (#258). */
+export const BANK_HELD_DETAIL = "bank account incomplete: held until it's filled in";
+
 /** The `skipped` reason when a Linked employee's only change was units new to the field map (#152). */
 export const NEW_UNITS_DETAIL = "new in the field map: baselined, nothing sent";
 
 /**
  * The units a Linked employee's sync would send from `before` to `now`
  * (ADR-0009): changed ones, less those new to `before` (baselined, not sent),
- * those now cleared (a follow-up, not sent) and those with a mapping issue
- * (a Correction). The pay-run set is never new here once in `before`.
+ * those now cleared (a follow-up, not sent), those `held` for now and those
+ * with a mapping issue (a Correction). The pay-run set is never new here once in `before`.
  */
-function unitsToSend(before: Baseline, now: Baseline, unmapped: readonly string[]): string[] {
-  const skipped = new Set([...newUnits(before, now), ...Object.keys(clearedFields(before, now)), ...unmapped.map(unitOf)]);
+function unitsToSend(before: Baseline, now: Baseline, unmapped: readonly string[], held: readonly string[] = []): string[] {
+  const skipped = new Set([...newUnits(before, now), ...Object.keys(clearedFields(before, now)), ...unmapped.map(unitOf), ...held]);
   return changedUnits(before, now).filter((u) => !skipped.has(u));
 }
 
@@ -1415,6 +1447,10 @@ export async function handleDeadLetter(
   deps: Pick<SyncDeps, "ct" | "store" | "adminChannelId" | "now" | "onSystemAlert">,
 ): Promise<void> {
   const now = deps.now ?? Date.now;
+  // A confirmed pair still waiting its turn sends no message, whatever failed (#258).
+  const pending = await deps.store.getPendingLink(job.ctUserId);
+  if (isConfirmedPair(pending, await deps.store.getEmployeeLink(job.ctUserId)) && !(await deps.store.mayLinkNow(job.ctUserId))) return;
+
   const detail = `every retry failed, so the cause outlasted a short blip (trigger "${job.reason}")`;
 
   // A user whose job keeps dead-lettering (EH auth down, a mapping bug) would
@@ -1499,9 +1535,6 @@ async function postOrRollUp(
   return true;
 }
 
-/** Outcomes that mean the person has synced successfully before. */
-const SYNCED_BEFORE: readonly SyncOutcomeLabel[] = ["ok", "follow_up", "resolved"];
-
 type SuccessKind = { kind: "first" } | { kind: "fixed"; topics: string[] };
 
 /**
@@ -1519,21 +1552,6 @@ async function successKind(
     return { kind: "fixed", topics: correctionTopics(fields.map((field) => ({ field, reason: "" }))) };
   }
   return hasSyncedBefore(link) ? null : { kind: "first" };
-}
-
-/**
- * Whether EH has accepted a sync for this person. A stored Payroll ID counts
- * whatever came after, since it's stored only once EH accepts a write or link:
- * a later Correction cycle mustn't send them back through first-approval linking
- * (#186). A row saved before `lastOutcome` existed counts if it has an EH id.
- * The preflight (scripts/lib/preflight.ts) uses the same rule.
- */
-export function hasSyncedBefore(
-  link: Pick<EmployeeLink, "lastOutcome" | "ehEmployeeId" | "externalId"> | null,
-): boolean {
-  if (link === null) return false;
-  if (link.externalId != null) return true;
-  return link.lastOutcome != null ? SYNCED_BEFORE.includes(link.lastOutcome) : link.ehEmployeeId !== null;
 }
 
 function employeeSuccessText(s: SuccessKind, note: string): string {

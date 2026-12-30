@@ -40,7 +40,7 @@ The integrator needs the repo cloned and `npm` working.
 > EH Employee ID hint).
 
 **If the client's staff are already in Employment Hero,** the wizard shows
-what each person's approval will do at the end of the Field map stage (stage 9).
+what syncing each person will do at the end of the Field map stage (stage 9).
 It's read-only and covers everyone in the onboarding pack, approved or not. Each
 person is one of:
 
@@ -58,7 +58,7 @@ person is one of:
   two records, or the EH record it finds already belongs to someone else the
   sync has synced (approval would write over that person's record, then post
   an alert). Fix it before either is approved.
-- **Link will be blocked.** Approval tries a link (from the Link list, or by a
+- **Link will be blocked.** The sync will try a link (from the Link list, or by a
   copied EH External ID that agrees), but the link step would refuse it,
   write nothing, and post a Can't-link alert. The reason is shown: the EH
   record is already someone else's, their External ID is on a different EH
@@ -70,11 +70,12 @@ person is one of:
   so they get their Connecteam User ID. Always listed; it needs a look only when
   they'd also be held.
 - **On the Link list: links, no EH write.** The EH employee confirmed in the
-  link stage already holds their EH External ID, so approval only links them.
+  link stage already holds their EH External ID, so the sync only links them,
+  once their turn comes after you start linking there. Approval isn't needed.
   This is the expected case when EH's External IDs already are the Connecteam
   User IDs.
-- **On the Link list: links, writes External ID.** Approval links them and
-  writes only their EH External ID: EH had none, or the admin chose to replace
+- **On the Link list: links, writes External ID.** The same, and the link
+  writes their EH External ID: EH had none, or the admin chose to replace
   it (marked `replaces EH's External ID`). A Link list row saying "New hire,
   not this person" shows under "Not found: will be created" instead.
 - **In EH under this Payroll ID, but never synced.** EH holds their EH External ID
@@ -94,7 +95,7 @@ name or detail. It doesn't block: the wizard asks before carrying on (a typed
 `yes` when a link will be blocked).
 `--stage link` on a live deployment runs it again first, when the database and
 the Link list exist. Re-run it
-any time, before approving the packs, with:
+any time, before linking or approving anyone, with:
 
 ```sh
 npm run preflight
@@ -119,7 +120,7 @@ webhook, longer for linking a large headcount, and up to 15 for Cloudflare to st
 | 9 | Field map | Nothing, unless their fields changed since a previous run; then reads the check before go-live and confirms to carry on | A new client: "Built your field map from your Connecteam fields". A re-run: "Nothing to change", or the differences to copy across. Then each pack person's outcome, problems first | 1–5 min |
 | 10 | Pay-run settings | Picks pay schedule, location and primary pay category from their EH lists, then the pay rate source | "Saved to …", then the tests pass | 1–2 min |
 | 11 | Provision Cloudflare resources | Confirms (the only question in this stage) | ✓ Database created · ✓ Database set up (4 steps) · ✓ Queues ready | 1 min |
-| 12 | Link Pre-existing employees | Works down the list with you (Enter links, `/` searches EH, `x` don't link), then `c`, `y` to save. Nothing is live yet: the sync's first run syncs every pack already approved, so this comes first (ADR-0012). An empty list asks you to confirm nobody is already in EH; quitting stops the wizard before the deploy. Re-run it alone later with `./scripts/setup-wizard.sh --stage link` | "Saved: N links added or changed", or "No changes to the Link list" | 2–15 min, by headcount |
+| 12 | Link Pre-existing employees | Works down the list with you (Enter links, `/` searches EH, `x` don't link), then `c`, `y` to save. Nothing is live yet: the sync's first run syncs every pack already approved, so this comes first (ADR-0012). An empty list asks you to confirm nobody is already in EH; quitting stops the wizard before the deploy. After saving, it names up to 5 people and asks whether to start with them as a trial: they link once the sync is live, approved or not. Say no to do it later. Re-run it alone later, which is also how to start the trial or release the rest, with `./scripts/setup-wizard.sh --stage link` | "Saved: N links added or changed", or "No changes to the Link list" | 2–15 min, by headcount |
 | 13 | Push secrets + deploy | Waits | ✓ Stored … (×4) · ✓ Deployed: the Worker's address · ✓ Health check passed | 1–2 min |
 | 14 | Register the webhook | Edits a test profile when asked | The webhook listed as `enabled`, then "the Worker accepted a profile update" | 2 min |
 | — | First approval check | Optionally waits | "✓ the first approval check ran" (up to 15 min on a first deploy) | 0–15 min |

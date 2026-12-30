@@ -133,7 +133,7 @@ const confirmedOn = (ms: number) => new Date(ms).toLocaleDateString("en-AU", { d
 /** One row of the Edit pop-up: keep or replace the External ID (#226), or one detail's Keep EH's / Use Connecteam's. */
 type EditOption =
   | { kind: "replace"; replace: boolean }
-  /** An External ID that can't be replaced (#222 item 5): leave them held, don't link, or pick another EH employee. */
+  /** An External ID that can't be replaced (#222 item 5): leave the link blocked, don't link, or pick another EH employee. */
   | { kind: "cantReplace"; choice: "held" | "unlink" | "repick" }
   | { kind: "detail"; unit: string; use: boolean };
 
@@ -287,7 +287,7 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
     return eh !== null && options.checks !== undefined && options.checks(rows[i]!.ctUserId, eh).agree.length > 0;
   };
   /**
-   * Row i's External ID is replaced at approval: chosen now, or saved so
+   * Row i's External ID is replaced at the link: chosen now, or saved so
    * while EH still holds the value the admin saw then.
    */
   const willReplace = (i: number): boolean => {
@@ -505,7 +505,7 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
       const r = rows[i]!;
       if (r.wouldBlock === "payroll-id-elsewhere") notes.push(p.bad("link will be blocked: Payroll ID on another EH employee"));
       if (willReplace(i)) notes.push(p.change("EH External ID will be replaced"));
-      else if (externalIdOf(i, ehEmployeeId) === "differs") notes.push(p.bad("EH External ID doesn't match · held at approval"));
+      else if (externalIdOf(i, ehEmployeeId) === "differs") notes.push(p.bad("EH External ID doesn't match · link will be blocked"));
       if (detailsUnchosen(i) || (edited.has(i) && detailsOf(i).length)) {
         const n = detailsOf(i).length;
         const k = sentFromConnecteam(i).length;
@@ -610,15 +610,15 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
     if (idState === "blank") idBody.push(`${p.mark.ok} ${p.ok(`Blank in EH: it'll be set to their ${idName}.`)}`);
     else if (idState === "matches") idBody.push(`${p.mark.ok} ${p.ok("They match. Nothing to choose.")}`);
     else if (canReplace(e.i) && theirs !== null) {
-      // #222 item 4: keep it (held at approval), or replace it, each saying what it does.
+      // #222 item 4: keep it (the link is blocked), or replace it, each saying what it does.
       const at = (replace: boolean) => popupOptions.findIndex((o) => o.kind === "replace" && o.replace === replace);
       const replacing = willReplace(e.i);
       idBody.push(
         p.dim("They don't match. Pick one:"),
         "",
-        ...option(at(false), !replacing, `Keep EH's External ID (${theirs})`, ["Nothing changes in EH. They're held at approval."]),
+        ...option(at(false), !replacing, `Keep EH's External ID (${theirs})`, ["Nothing changes in EH. The link is blocked, and an alert is posted."]),
         "",
-        ...option(at(true), replacing, `Replace it with the ${idName} (${payrollId})`, [`Overwritten at approval, only if EH still holds ${theirs}.`]),
+        ...option(at(true), replacing, `Replace it with the ${idName} (${payrollId})`, [`Overwritten at the link, only if EH still holds ${theirs}.`]),
       );
       if (e.confirming) {
         idBody.push("", `${p.mark.warn} ${p.change(`Replace EH External ID ${theirs} with ${idName} ${payrollId}?`)}   ${p.bold("y")} ${p.dim("replace")}   ${p.bold("n")} ${p.dim("keep EH's")}`);
@@ -640,13 +640,13 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
         "",
         p.dim("For now:"),
         "",
-        ...option(at("held"), linkedEh(e.i) !== null, "Leave them held", ["Held at approval and an alert is posted, until it's fixed."]),
+        ...option(at("held"), linkedEh(e.i) !== null, "Leave the link blocked", ["Nothing is written and an alert is posted, until it's fixed."]),
         "",
-        ...option(at("unlink"), false, "Don't link this person", ["Comes off the Link list. Checked again when they're approved."]),
+        ...option(at("unlink"), false, "Don't link this person", ["Comes off the Link list. Treated as a new hire from then on."]),
         "",
         ...option(at("repick"), false, "Pick a different EH employee", ["Back to the list's search for this row."]),
       );
-    } else idBody.push(`${p.mark.bad} ${p.bad("They don't match: they're held at approval.")}`);
+    } else idBody.push(`${p.mark.bad} ${p.bad("They don't match: the link will be blocked.")}`);
 
     const details = detailsOf(e.i);
     const detailBody: Body[] = [];
@@ -699,7 +699,7 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
 
   /**
    * The "Save these links?" pop-up (#222 item 8): what the save does, in
-   * counts. Held people are counted, not blocking: leaving them held is a
+   * counts. Links that will be blocked are counted, and don't stop the save: that's a
    * choice the Edit pop-up shows.
    */
   const savePopup = (p: Palette, size: LinkScreenSize): string[] => {
@@ -742,7 +742,7 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
         `${label("Re-confirmed")}${reconfirmed}${reconfirmed ? p.dim("  (saved before Baselines: one is taken now)") : ""}`,
         "",
         `${label("EH External ID replaced")}${count(replaced, p.change)}`,
-        `${label("Held at approval")}${count(held, p.bad)}${held ? p.dim("  (EH External ID doesn't match, or the link would be blocked)") : ""}`,
+        `${label("Link will be blocked")}${count(held, p.bad)}${held ? p.dim("  (EH External ID doesn't match, or their Payroll ID is on another EH employee)") : ""}`,
         "",
         `${label("Sent from Connecteam at link")}${sent.size ? p.change([...sent].map(([d, n]) => (n > 1 ? `${d} ×${n}` : d)).join(", ")) : "nothing"}`,
         `${label("Kept as EH's")}${kept} detail${kept === 1 ? "" : "s"}`,
@@ -818,8 +818,8 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
             : id === "matches"
               ? p.ok("matches")
               : willReplace(i)
-                ? p.change("will be replaced at approval")
-                : p.bad("doesn't match · held at approval");
+                ? p.change("will be replaced at the link")
+                : p.bad("doesn't match · link will be blocked");
         const n = detailsOf(i).length;
         const k = sentFromConnecteam(i).length;
         const r = rows[i]!;

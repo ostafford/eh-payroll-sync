@@ -423,11 +423,11 @@ grep -q '"name": "eh-payroll-sync"' package.json 2>/dev/null \
 [[ -d node_modules ]] || { printf 'installing dependencies...\n'; npm install; }
 
 # The check before go-live (#168): read-only, and it never blocks. It shows
-# what each approval will do, then carries on only once the human says so.
+# what syncing each person will do, then carries on only once the human says so.
 # Exit 2 means someone needs a look; 1 means the check itself failed.
 # preflight_check ["question"] ["hint"]: the yes that carries on, and a line
 # shown when someone needs a look (the link stage points at the Link list).
-# A "Link will be blocked" row (#228) needs a typed yes: that approval writes
+# A "Link will be blocked" row (#228) needs a typed yes: that link writes
 # nothing and alerts. The deploy still isn't refused.
 preflight_check() {
   local rc blocked list question="${1:-Carry on with the setup?}" hint="${2:-}"
@@ -443,12 +443,12 @@ preflight_check() {
       warn "The check couldn't run (the message above says why). Nothing was changed."
       note "Run it again later with: npm run preflight"
     elif [[ $rc -eq 2 ]]; then
-      warn "Some people need a look before their onboarding pack is approved (listed above)."
+      warn "Some people need a look before they sync (listed above)."
       note "You can carry on and fix them in Connecteam later; run 'npm run preflight' to check again."
       [[ -z "$hint" ]] || note "$hint"
     fi
     if [[ -n "$blocked" ]]; then
-      warn "$blocked link$([[ $blocked == 1 ]] || printf s) will be blocked: approval writes nothing for them and posts a Can't-link alert."
+      warn "$blocked link$([[ $blocked == 1 ]] || printf s) will be blocked: the sync writes nothing for them and posts a Can't-link alert."
       note "To fix: re-run the link stage (./scripts/setup-wizard.sh --stage link), and replace the EH External ID or pick a different EH employee."
       confirm_yes "$question" && { rm -f "$list"; return 0; }
     else
@@ -472,7 +472,8 @@ link_stage() {
       "already paid). They should be linked to that record, not created a second time." \
       "This lists every Connecteam user not yet synced beside their likely EH match."
   todo "With the client's admin (a screen-share is fine), go down the list. Enter links a suggestion, / searches all of EH, x means don't link." \
-       "Press c, then y, to save. Nothing reaches Employment Hero yet: each link is made when that person's onboarding pack is approved."
+       "Press c, then y, to save. It then asks before anything links: up to 5 people first, as a trial, and the rest once you release them." \
+       "Approval isn't needed for a confirmed link. Run this stage again to start, or to release the rest."
   if [[ "$mode" == "before-deploy" ]]; then
     note "Nothing is live yet. The sync goes live in the next stage, once this list is saved."
     note "If nobody is already in EH, save the empty list and confirm it."
@@ -483,8 +484,8 @@ link_stage() {
     return 0
   fi
   # The check before go-live first (#168): on a live Worker it reads the Link
-  # list too, so it shows what each approval would do before anything changes.
-  step "First, what each approval would do now (read-only: nothing is written)."
+  # list too, so it shows what each sync would do before anything changes.
+  step "First, what syncing each person would do now (read-only: nothing is written)."
   printf '\n'
   preflight_check "Open the Link list?" \
     "Someone held because they're already in EH can be linked to that record in the Link list, next."
@@ -884,7 +885,7 @@ if [[ -z "$v" || "$v" == "TODO" ]]; then
 fi
 save EH_BUSINESS_ID "$v" "the Employment Hero business"
 printf '\n'
-step "Checking what each approval will do (read-only: nothing is written)."
+step "Checking what syncing each person will do (read-only: nothing is written)."
 note "It reads everyone in the onboarding pack and the employees already in Employment Hero."
 note "The list shows Connecteam and EH ids only, never names or details."
 printf '\n'

@@ -2,7 +2,7 @@
  * The EH before/after diff (#157): proves EH changed nothing but the Payroll ID
  * for chosen employees. `snapshot` saves each one's full record; `diff` reads
  * them again and names the fields that changed, never their values. Used in
- * the linking rehearsal and to check a canary on a real client.
+ * the linking rehearsal and to check the linking trial on a real client.
  *
  * Read-only: it only ever calls `getEmployee`. A snapshot holds full values
  * (TFN, bank details), so it lives in a git-ignored file and nothing here

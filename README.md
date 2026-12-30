@@ -33,6 +33,9 @@ covers the same steps by hand and day-to-day operations.
 2. When an admin clicks **Approve Onboarding**, a scheduled check (every minute)
    notices and creates that person in Employment Hero Payroll.
 3. Any later change to their Connecteam profile updates Employment Hero automatically.
+   Someone who was already in Employment Hero doesn't wait for step 2: an admin
+   confirms who they are at setup, and starts with up to 5 people as a trial.
+   Only what they change in Connecteam after that is sent.
 4. If Employment Hero rejects something (e.g. an invalid bank BSB), the employee
    gets a Connecteam chat message telling them exactly what to fix.
 

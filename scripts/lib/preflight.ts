@@ -1,11 +1,12 @@
 /**
  * The read-only check before go-live (#168): predicts what each onboarding-pack
- * assignee's approval will do, given the employees already in EH and, when it
+ * assignee's first sync or link will do, given the employees already in EH and, when it
  * can be read, the sync's own database. Pure - the caller fetches all three.
- * Covers every assignee, not only approved ones, since Pre-existing employees
- * aren't approved yet.
+ * Covers every assignee, not only approved ones: a Pre-existing employee
+ * confirmed on the Link list links without approval, once linking is started
+ * (ADR-0018), and the rest aren't approved yet.
  *
- * It mirrors the sync's first-approval path (src/sync/consumer.ts), in order:
+ * It mirrors the sync's first-approval path (src/sync/consumer.ts), and a confirmed pair's link, in order:
  *
  *   - Someone left out by the field map's `rules.exclude` is never synced.
  *   - A Linked employee, or someone who has synced before, is updated (ADR-0009).
@@ -41,7 +42,7 @@
  * TFN, bank detail or Payroll ID reaches the terminal.
  */
 import type { EhEmployeePayload } from "../../src/eh/types.js";
-import { hasSyncedBefore } from "../../src/sync/consumer.js";
+import { hasSyncedBefore, isConfirmedPair } from "../../src/sync/linking.js";
 import type { SyncOutcomeLabel } from "../../src/sync/gateway.js";
 import { compareKeys, isTerminated, type MatchKey } from "../../src/sync/precheck.js";
 
@@ -158,7 +159,7 @@ function byId(id: string | null, eh: readonly PreflightEhEmployee[]): PreflightM
 }
 
 /**
- * The link step's refusals (consumer.ts `linkOnApproval`), in its order: the
+ * The link step's refusals (consumer.ts `makeLink`), in its order: the
  * EH record is already someone else's in employee_map; their External ID is on
  * a different EH record; the EH employee doesn't exist; it carries another
  * External ID. Each holds the link and posts a Can't-link alert.
@@ -209,7 +210,7 @@ export function linkBlockOf(args: {
 
 /**
  * What a link that isn't blocked writes to the EH employee `target`, as the
- * sync's link step decides it (consumer.ts `linkOnApproval`): nothing when it
+ * sync's link step decides it (consumer.ts `makeLink`): nothing when it
  * already holds `payrollId` (as EH's lookup compares it, or as written),
  * theirs when it holds none, else the replace the admin chose.
  */
@@ -276,7 +277,7 @@ export function classifyAll(
     // Decided before the Payroll ID is compared, in the sync's order.
     let decided: PreflightRow | null = null;
     if (p.excluded) decided = { ...base, outcome: "excluded" };
-    else if (synced && (synced.linkedAt !== null || hasSyncedBefore(synced))) {
+    else if (synced && (synced.linkedAt !== null || (hasSyncedBefore(synced) && !isConfirmedPair(linkTo ? { ehEmployeeId: linkTo } : null, synced)))) {
       // A Linked employee gets the changed-units sync instead (ADR-0009).
       decided = { ...base, outcome: "already-synced", eh: byId(synced.ehEmployeeId, eh), waitsForDetails: detailsIncomplete && synced.linkedAt === null };
     } else if (linkTo) {
@@ -333,7 +334,7 @@ interface Group {
   mark: string;
   title: string;
   action: string;
-  /** Needs a look before their approval. */
+  /** Needs a look before they sync. */
   attention: boolean;
 }
 
@@ -348,7 +349,7 @@ const GROUPS = {
   "link-blocked": {
     mark: "⛔",
     title: "Link will be blocked",
-    action: "Approval tries to link them, but the link step refuses (reason in brackets), writes nothing, and posts a Can't-link alert. To fix: re-run the link stage, and replace the EH External ID or pick a different EH employee.",
+    action: "The sync will try to link them, but the link step refuses (reason in brackets), writes nothing, and posts a Can't-link alert. To fix: re-run the link stage, and replace the EH External ID or pick a different EH employee.",
     attention: true,
   },
   "found-no-agreement": {
@@ -390,13 +391,13 @@ const GROUPS = {
   "on-link-list-no-write": {
     mark: "✅",
     title: "On the Link list: links, no EH write",
-    action: "The EH employee confirmed in the link stage already holds their EH External ID. Approval links them and writes nothing to EH.",
+    action: "The EH employee confirmed in the link stage already holds their EH External ID. Once their turn comes after linking is started in the link stage, the sync links them, approved or not, and writes nothing to EH.",
     attention: false,
   },
   "on-link-list": {
     mark: "✅",
     title: "On the Link list: links, writes External ID",
-    action: "Approval links them to the EH employee confirmed in the link stage, writing only their EH External ID (EH has none, or you chose to replace it).",
+    action: "Once their turn comes after linking is started in the link stage, the sync links them, approved or not, to the EH employee confirmed there. It writes their EH External ID (EH has none, or you chose to replace it), then anything changed in Connecteam since they were confirmed.",
     attention: false,
   },
   found: {
@@ -408,7 +409,7 @@ const GROUPS = {
   "already-synced": {
     mark: "✅",
     title: "Already synced or linked",
-    action: "The sync already has their EH record. Approval updates it.",
+    action: "The sync already has their EH record. Changes in Connecteam update it.",
     attention: false,
   },
   excluded: {
@@ -508,7 +509,7 @@ export function renderPreflight(rows: readonly PreflightRow[], ehCount: number, 
   out.push(
     attention === 0
       ? "✓ Nothing to look at."
-      : `⚠ ${attention} ${attention === 1 ? "person needs" : "people need"} a look before their approval. Fix them in Connecteam, then check again.`,
+      : `⚠ ${attention} ${attention === 1 ? "person needs" : "people need"} a look before they sync. Fix them in Connecteam, then check again.`,
   );
   return out.join("\n");
 }

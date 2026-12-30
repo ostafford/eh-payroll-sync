@@ -10,6 +10,7 @@
  * roster is never cut off, only split.
  */
 import type { RosterEntry, RosterState } from "./roster.js";
+import type { LinkListCounts } from "../sync/linking.js";
 import { correctionTopic } from "../sync/messages.js";
 
 export interface DigestEmployee extends RosterEntry {
@@ -37,17 +38,23 @@ function who(e: DigestEmployee): string {
 
 /**
  * One or more admin-channel messages, each already within the 500-char clamp.
- * `linksAwaitingApproval`: people on the Link list whose pack isn't approved
- * yet (#143 item 3), shown as a count, never names.
+ * `linksAwaitingApproval`: new hires on the Link list whose pack isn't approved
+ * yet (#143 item 3). `pairs`: confirmed pairs waiting for linking to be started
+ * or released (#258). Both shown as a count, never names.
  */
-export function digestMessages(employees: readonly DigestEmployee[], totalCount: number, linksAwaitingApproval = 0): string[] {
+export function digestMessages(
+  employees: readonly DigestEmployee[],
+  totalCount: number,
+  linksAwaitingApproval = 0,
+  pairs: Pick<LinkListCounts, "awaitingStart" | "awaitingRelease"> = { awaitingStart: 0, awaitingRelease: 0 },
+): string[] {
   const nonReady = employees.filter((e) => e.state !== "ready" && e.state !== "left_out");
-  const leftOut = [...leftOutLines(employees), ...linkListLines(linksAwaitingApproval)];
+  const countLines = [...leftOutLines(employees), ...linkListLines(linksAwaitingApproval), ...pairLines(pairs)];
   if (nonReady.length === 0) {
     const synced = totalCount - employees.filter((e) => e.state === "left_out").length;
     const singular = synced === 1;
     const clear = `✅ All ${synced} employee${singular ? "" : "s"} ${singular ? "is" : "are"} Complete in Employment Hero - no follow-up needed.`;
-    return chunk([clear, ...(leftOut.length ? ["", ...leftOut] : [])]);
+    return chunk([clear, ...(countLines.length ? ["", ...countLines] : [])]);
   }
 
   const lines: string[] = [
@@ -63,7 +70,7 @@ export function digestMessages(employees: readonly DigestEmployee[], totalCount:
     }
   }
   const complete = employees.filter((e) => e.state === "ready").length;
-  if (leftOut.length || complete) lines.push("", ...leftOut, ...(complete ? [`✅ ${complete} complete in Employment Hero`] : []));
+  if (countLines.length || complete) lines.push("", ...countLines, ...(complete ? [`✅ ${complete} complete in Employment Hero`] : []));
   return chunk(lines);
 }
 
@@ -91,6 +98,14 @@ function leftOutLines(employees: readonly DigestEmployee[]): string[] {
 function linkListLines(waiting: number): string[] {
   if (waiting <= 0) return [];
   return [`**🔗 ${waiting} ${waiting === 1 ? "person on the link list is" : "people on the link list are"} waiting for approval in Connecteam**`];
+}
+
+/** One count line while confirmed pairs wait for the admin to start linking, or to release the rest after the trial. */
+function pairLines({ awaitingStart, awaitingRelease }: Pick<LinkListCounts, "awaitingStart" | "awaitingRelease">): string[] {
+  const n = awaitingStart || awaitingRelease;
+  if (n <= 0) return [];
+  const what = awaitingStart ? "waiting for you to start linking" : "waiting for you to release after the trial";
+  return [`**🔗 ${n} confirmed ${n === 1 ? "link is" : "links are"} ${what}** (re-run the link stage)`];
 }
 
 /** Pack lines into messages no longer than {@link MAX_CHUNK}, splitting on line boundaries only. */

@@ -25,8 +25,8 @@ beyond `externalId` changed.
       (`d3082b9`, 2026-11-05), so the update in scenario 1 is the real one.
       Or, on the demo deployment (`self`, below), it's on its last deployed
       build and isn't updated before scenario 1.
-- [ ] Every fixture below exists, and every approval is still held (not approved)
-      except F7's.
+- [ ] Every fixture below exists, and no pack is approved except F7's. At least 6
+      of them can be confirmed (F1–F1d, F2 and F7), so there is a trial.
 - [ ] Nobody else is using the rehearsal accounts during the run.
 
 ### Running it on the demo deployment instead
@@ -71,18 +71,26 @@ Each scenario's expected result is what passes. Anything else fails it.
 
 1. **Rollout.** Pause the queue, approve F7, then follow the RUNBOOK's rollout
    steps: `./scripts/update.sh` → `./scripts/setup-wizard.sh --stage link`.
-   Save the Link list, then resume the queue.
+   Confirm every pair in one save, answer **no** to starting the trial, then
+   resume the queue.
    - [ ] `update.sh` says it put `BASELINE_KEY` (a new one, kept in `.dev.vars`;
          on the demo deployment it's already set) and ends with `✓ update complete`.
    - [ ] F1 (and F1b–d) are suggested; F2 needs a choice; F6 isn't listed;
          F8 shows "Can't link: already linked to someone else".
-   - [ ] F7 is linked within a minute or two of resuming, with no profile edit.
-2. **Canary.** `npm run eh-diff -- snapshot` F1–F1d's EH ids, approve them,
-   wait for the sync, then `npm run eh-diff -- diff`.
+   - [ ] Five minutes after resuming, nobody is linked, F7 included though
+         approved: neither the update nor the save links anyone.
+2. **Trial, then release** (ADR-0018). Snapshot the 5 people the link stage
+   names, run it again and start the trial. Once they've linked,
+   `npm run eh-diff -- diff`.
+   - [ ] Only those 5 link, though their packs aren't approved, and the rest wait.
    - [ ] The diff exits `0`: `externalId set` and nothing else for each.
-   - [ ] The first 3 get a Link notice each; the 4th is counted in one
+   - [ ] The first 3 get a Link notice each; the rest are counted in one
          Bulk summary about 3 minutes later (ADR-0013). No employee DMs.
+   - [ ] The alerts channel gets one "linking trial has finished" message.
    - [ ] `GET /status` shows each `ready` with `linked: true`.
+   - [ ] Approve someone who's waiting: nothing is created in EH, and no message.
+   - [ ] Re-run the link stage and release: the rest link within a few minutes,
+         with no profile edit.
 3. **Changed units.** Snapshot F1 again. F1 edits their phone and bank account.
    - [ ] The diff names only the phone and bank fields; F1's differing EH
          address is untouched.
@@ -95,7 +103,7 @@ Each scenario's expected result is what passes. Anything else fails it.
    - [ ] F3 is held: one Existing-match notice, `ops.held` goes up by 1, and
          `GET /status` shows `waiting_on_admin` "held on approval…".
    - [ ] In `--stage link`, F3 is under To review; link them and save.
-   - [ ] After F3's next profile edit (or the daily recheck), they're linked
+   - [ ] Within a few minutes of saving they're linked, with no second trial,
          and the diff shows only `externalId` changed.
 7. **"New hire, not this person".** Snapshot F4's terminated EH record. Approve F4.
    - [ ] F4 is held, and the notice says "Terminated in EH".
@@ -105,7 +113,9 @@ Each scenario's expected result is what passes. Anything else fails it.
 8. **Plain new hire.** Approve F5.
    - [ ] A full create (`matchType=None`) and the normal Success message and
          Admin success notice.
-9. **Release everyone.** Approve every remaining fixture pack.
+9. **Approve everyone.** Approve every remaining fixture pack.
+   - [ ] Approving a Linked employee with nothing changed writes nothing to EH
+         and sends no message.
    - [ ] `/health`: `ops.pendingLinks` and `ops.held` are `0`, `ops.queueBacklog`
          drains to `0`, `ops.linked` matches the links made.
 10. **Undo a link.** Follow the RUNBOOK's "Undoing a link by hand" on F1b.

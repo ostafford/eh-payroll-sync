@@ -11,11 +11,13 @@
  *      (per-client `messages.adminSuccess`).
  *   6. Existing-match notice    -> the admin channel, when the Pre-create check
  *      holds someone (ADR-0010).
- *   7. Link notice              -> the admin channel, when a first approval
- *      links a Pre-existing employee (ADR-0009), or their first sync does by
- *      an External ID copied into Connecteam (ADR-0011).
+ *   7. Link notice              -> the admin channel, when a confirmed pair
+ *      links (ADR-0009, ADR-0018), or a first sync links someone by an
+ *      External ID copied into Connecteam (ADR-0011).
  *   8. Can't-link alert         -> the admin channel, when a confirmed link
  *      can't be made (#227, ADR-0016).
+ *   9. Trial finished           -> the admin channel, once every trial pair has
+ *      linked or couldn't (#258, ADR-0018).
  *
  * Messages to a person (1 and 4) end with a short "this is automated" note
  * (per-client `messages.automatedNote`), kept whole however long the rest runs.
@@ -382,7 +384,7 @@ export function existingMatchLine(m: ExistingMatch): string {
 
 const EXISTING_MATCH_FOOT = [
   "➡️ To fix: re-run the setup wizard's link stage and either link them to the right employee or mark them **New hire, not this person**.",
-  "They'll sync at the next daily recheck, or straight away when their profile is edited.",
+  "A link takes minutes once linking has started; a new hire syncs at the daily recheck.",
 ];
 
 /** An Existing-match notice's line for a Payroll ID copied into Connecteam that EH doesn't hold (ADR-0011). */
@@ -414,8 +416,8 @@ export function existingMatchMessages(ref: PersonRef, matches: readonly Existing
 }
 
 /**
- * Link notice -> the admin channel, when a Pre-existing employee's first
- * approval links them (ADR-0009, #143 item 6). It replaces the Admin success
+ * Link notice -> the admin channel, when a Pre-existing employee is linked
+ * (ADR-0009, #143 item 6). It replaces the Admin success
  * notice; the employee gets nothing. The name isn't bold, as it would be on
  * the first line (see the module doc).
  */
@@ -485,6 +487,15 @@ export function bulkSummaryMessage(kind: RollupKind, count: number): string {
       // #227: GET /status lists each as Broken, with its reason.
       return `🚫 ${count} more ${one ? "link" : "links"} blocked: re-run the link stage (\`GET /status\` lists ${one ? "it" : "each"}). Nothing was written for them.`;
   }
+}
+
+/** Trial finished -> the admin channel (#258, ADR-0018): how the trial went and how to release the rest. Counts only. */
+export function trialFinishedMessage(linked: number, blocked: number): string {
+  return sections(
+    `🔗 The linking trial has finished: ${linked} linked, ${blocked} couldn't link.`,
+    blocked ? "Anyone who couldn't link has a **Can't-link alert** or is in `GET /status`. They don't stop you releasing the rest." : "",
+    "➡️ Next: check the linked people in Employment Hero, then re-run the setup wizard's link stage and release the rest. Nobody else links until you do.",
+  );
 }
 
 /** Why a confirmed link couldn't be made. EH ids and Connecteam ids only, never a value. */

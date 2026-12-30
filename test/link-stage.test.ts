@@ -7,6 +7,7 @@ import { applyFieldMap } from "../src/mapping/apply.js";
 import type { FieldMap } from "../src/mapping/schema.js";
 import { changedUnits, newUnits, takeBaseline } from "../src/sync/baseline.js";
 import type { Baseline } from "../src/sync/gateway.js";
+import type { LinkList } from "../src/sync/linking.js";
 import demoFieldMap from "./fixtures/demo-field-map.json" with { type: "json" };
 
 const ctUser = (userId: number, firstName: string, lastName: string, email: string): ConnecteamUser => ({
@@ -55,12 +56,30 @@ function stage(keys: string[], over: Partial<LinkStageDeps> = {}) {
       return "cancel";
     },
     execute,
+    readLinking: async () => ({ state: "released", startedAt: 1, people: [] }),
+    confirm: async () => false,
     print: (line) => out.push(line),
     now: () => 1762790400000,
     ...over,
   };
   return { run: () => runLinkStage(deps), execute, out };
 }
+
+/** Linking released, with these pairs on the saved list; null is someone marked as a new hire. */
+const released =
+  (...ids: Array<number | null>) =>
+  async (): Promise<LinkList> => ({
+    state: "released",
+    startedAt: 1,
+    people: ids.map((id) => ({
+      ctUserId: id ?? 900,
+      pending: { ehEmployeeId: id === null ? null : "1", queued: false },
+      record: null,
+      approved: false,
+      inTrial: false,
+      trialOutcome: null,
+    })),
+  });
 
 /**
  * Releases the Can't-link alert claims of Jack's and Mia's pairs (#227), and
@@ -89,7 +108,7 @@ describe("runLinkStage", () => {
     await expect(s.run()).resolves.toBe("cancelled");
     expect(s.execute).not.toHaveBeenCalled();
     expect(s.out.join("\n")).toContain("Nothing saved");
-    expect(s.out.join("\n")).not.toContain("Held people sync");
+    expect(s.out.join("\n")).not.toContain("link within a few minutes");
   });
 
   it("changes nothing on the Link list on a re-run that changes nothing, but lets each pair's Can't-link alert post again (#227)", async () => {
@@ -97,13 +116,13 @@ describe("runLinkStage", () => {
       { ctUserId: 100, ehEmployeeId: "40213" },
       { ctUserId: 101, ehEmployeeId: "40377" },
     ];
-    const s = stage([], { load: async () => data({ pendingLinks: saved }) });
+    const s = stage([], { load: async () => data({ pendingLinks: saved }), readLinking: released(100, 101) });
     await expect(s.run()).resolves.toBe("unchanged");
     expect(s.execute).toHaveBeenCalledTimes(1);
     expect(s.execute).toHaveBeenCalledWith(RELEASE_100_101);
     expect(s.out.join("\n")).toContain("No changes to the Link list");
     // A re-run is when the reminder of when people sync is wanted.
-    expect(s.out.join("\n")).toContain("Held people sync at the next daily recheck");
+    expect(s.out.join("\n")).toContain("2 confirmed pairs link within a few minutes, approved or not.");
   });
 
   it("writes 'New hire, not this person' for a Held employee as a row with no EH id", async () => {
@@ -117,14 +136,17 @@ describe("runLinkStage", () => {
     expect(s.execute.mock.calls[0]![0]).toContain("(101, NULL, 1762790400000)");
   });
 
-  it("ends by saying what was saved and when people sync: held ones at the next daily recheck or on a profile edit", async () => {
+  it("ends by saying what was saved and when people sync: confirmed pairs in minutes, new hires on approval (#258)", async () => {
     // Links Mia, then takes Omar's saved "new hire" off the list (row 3, in Everyone).
-    const s = stage(["<return>", "<tab>", "<down>", "x"], { load: async () => data({ pendingLinks: [{ ctUserId: 102, ehEmployeeId: null }] }) });
+    const s = stage(["<return>", "<tab>", "<down>", "x"], {
+      load: async () => data({ pendingLinks: [{ ctUserId: 102, ehEmployeeId: null }] }),
+      readLinking: released(100, 101, null),
+    });
     await expect(s.run()).resolves.toBe("saved");
     const out = s.out.join("\n");
     expect(out).toContain("Saved: 2 links added or changed, 1 taken off the Link list.");
-    expect(out).toContain("Everyone else on the Link list is linked when their onboarding pack is approved.");
-    expect(out).toContain("Held people sync at the next daily recheck, or straight away if their Connecteam profile is edited.");
+    expect(out).toContain("2 confirmed pairs link within a few minutes, approved or not.");
+    expect(out).toContain("People marked as a new hire sync when their onboarding pack is approved, or if Held, at the next daily recheck.");
   });
 
   describe("before the first deploy (ADR-0012)", () => {
