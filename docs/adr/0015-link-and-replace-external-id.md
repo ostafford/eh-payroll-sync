@@ -15,7 +15,7 @@ Two needs came out of it:
 
 ## Decision
 
-**Link and replace External ID (#217 decision 3).** When a confirmed pair's EH record holds a different External ID, the link stage's Edit pop-up names both values. It offers **Keep EH's External ID** (held at approval, as before) or **Replace it with the Connecteam User ID**, confirmed in a prompt that names both. The choice is stored with the pending link as the External ID the admin saw (`pending_link.external_id_to_replace`). At approval the External ID is replaced only if all three hold:
+**Link and replace External ID (#217 decision 3).** When a confirmed pair's EH record holds a different External ID, the link stage's Edit pop-up names both values. It offers **Keep EH's External ID** (the link is blocked, as before) or **Replace it with the Connecteam User ID**, confirmed in a prompt that names both. The choice is stored with the pending link as the External ID the admin saw (`pending_link.external_id_to_replace`). At the link the External ID is replaced only if all three hold:
 
 1. the admin chose Replace;
 2. EH's External ID still equals the value they saw;
@@ -23,7 +23,7 @@ Two needs came out of it:
 
 If any of these fails, the link is blocked with a Can't-link alert that says why: the External ID changed since confirmation, or no check agrees. Nothing is written. The default rule is otherwise unchanged: blank → write the Payroll ID; equal → link with no write; different and not chosen → block.
 
-**Can't replace.** When no check agrees, the pop-up offers no replace. It lists each check that fails, by name only ("different in Connecteam and EH", "not in both to compare"), and says how to fix it: make a check agree, or set EH's External ID by hand. It then offers **Leave them held** (the default), **Don't link this person**, or **Pick a different EH employee** (the row's search).
+**Can't replace.** When no check agrees, the pop-up offers no replace. It lists each check that fails, by name only ("different in Connecteam and EH", "not in both to compare"), and says how to fix it: make a check agree, or set EH's External ID by hand. It then offers **Leave the link blocked** (the default), **Don't link this person**, or **Pick a different EH employee** (the row's search).
 
 **The Link notice** says the External ID was replaced "with their Connecteam User ID (n)". It never includes the old value: admin messages carry ids, never values, as the can't-link alert already does.
 
@@ -47,6 +47,7 @@ It never becomes the Payroll ID, isn't a Pre-create check key (so it can't be th
 
 - A client with the wrong ID copied can be unstuck from the link stage, one confirmed choice per person, with no hand edits in EH.
 - A replace can't land on the wrong person: it needs the admin's choice, the same External ID they saw, and an agreeing identity check.
-- If EH's External ID changes between confirmation and approval, the person is held until the link stage is re-run. On that re-run, the saved Replace no longer applies.
+- If EH's External ID changes between confirmation and the link, the link is blocked until the link stage is re-run. On that re-run, the saved Replace no longer applies.
 - `pending_link` gains a column (migration 0010). `update.sh` applies migrations before it deploys, and the link stage needs the column, so a deployment updates before its link stage is re-run.
 - The hint is read only on the integrator's machine. A wrong hint costs a wrong suggestion the admin can turn down, nothing more.
+- The link, and so the replace, no longer waits for approval (#258, ADR-0018; amended 2026-12-30). The three conditions above are unchanged.

@@ -41,7 +41,7 @@ export type LinkDecision =
       details?: { useConnecteam: string[] };
       /**
        * **Link and replace External ID** chosen (#226): the EH External ID
-       * the admin saw, replaced at approval only if EH still holds it.
+       * the admin saw, replaced at the link only if EH still holds it.
        */
       externalIdToReplace?: string;
     }

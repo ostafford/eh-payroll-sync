@@ -102,7 +102,7 @@ export interface LinkRow {
   newHireChoice?: true;
   pack: PackStatus;
   /**
-   * A saved link the link step would refuse at approval, by preflight's own
+   * A saved link the link step would refuse, by preflight's own
    * check (#225), leaving out any replace chosen (#226): whether one goes
    * through needs the Pre-create check keys, which the screen compares.
    */

@@ -25,7 +25,8 @@
  *     surfacing a new admin reason stays the job of the next real sync
  *     (profile edit or approval), same as before this pass existed.
  *
- * It also re-queues every Held employee (#155, #165). Their hold can be
+ * It also re-queues every Held employee (#155, #165), except a confirmed pair
+ * whose turn to link hasn't come (#258, ADR-0018). Their hold can be
  * resolved without a profile edit - a link confirmed in the link list, or the
  * Payroll ID filled in in Connecteam (ADR-0011) - and D1 can't see the second,
  * so each one simply runs again. Deciding who that is is a D1 read, never an

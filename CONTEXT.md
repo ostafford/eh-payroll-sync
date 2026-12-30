@@ -50,7 +50,7 @@ A Connecteam Onboarding-feature assignment for one user, with fields split betwe
 - **Ready for review & approval** — `status: in_progress`, `isWaitingApproval: true`
 - **Approved** (admin clicked "Approve Onboarding") — `status: completed`
 
-The initial EH sync for a person fires when their assignment first reaches `status: completed`, detected by a 1-minute cron poll of the Onboarding API diffed against stored state (there is no approval webhook — see ADR-0002). After approval, further profile-field edits sync via the `user_updated` webhook.
+For a new hire, the initial EH sync fires when their assignment first reaches `status: completed`, detected by a 1-minute cron poll of the Onboarding API diffed against stored state (there is no approval webhook — see ADR-0002). After approval, further profile-field edits sync via the `user_updated` webhook. A confirmed pair on the Link list and a Linked employee don't need approval (see ADR-0018).
 
 **Correction cycle**:
 One attempt to sync a user that ended in a Validation failure, plus the resulting Correction message. Cycles for a user do not auto-retry — the next attempt only happens when the user edits their Connecteam data again. First two cycles message the employee only; the third also messages their direct manager. The counter resets on a successful sync.
@@ -70,19 +70,23 @@ A Connecteam field holding each person's EH Employee ID, chosen at setup. The li
 _Avoid_: backup Payroll ID, secondary match key
 
 **Pre-existing employee**:
-A person who already has an EH employee record, created outside the sync (e.g. entered by hand and already paid), before the client's go-live. Each one is matched either by the Payroll ID the client copied into Connecteam, or through the Link list the admin confirms at setup. On their approval the sync only links them (setting their Payroll ID if EH doesn't already hold it) and writes nothing else. From then on they're a Linked employee. Anyone hired after go-live is not pre-existing.
+A person who already has an EH employee record, created outside the sync (e.g. entered by hand and already paid), before the client's go-live. Each one is matched either by the Payroll ID the client copied into Connecteam, or through the Link list the admin confirms at setup. The sync links them by setting their Payroll ID, if EH doesn't already hold it, and then sends only what changed since their Baseline. Someone on the Link list is linked without their onboarding pack being approved, once their turn comes (see Linking trial); someone matched by a copied Payroll ID is linked on approval. From then on they're a Linked employee. Anyone hired after go-live is not pre-existing.
 _Avoid_: legacy employee, manual employee
 
 **Link list**:
-The confirmed pairs of a Connecteam user and an existing EH employee, which the admin approves during setup, for Pre-existing employees not already matched by Payroll ID. A pair waits on the list until that person's onboarding pack is approved, and only then is the link made. Anyone left off the list, and not matched by Payroll ID, is treated as a new hire.
+The confirmed pairs of a Connecteam user and an existing EH employee, which the admin approves during setup, for Pre-existing employees not already matched by Payroll ID. A **confirmed pair** waits on the list until its turn comes (see Linking trial), whether or not that person's onboarding pack is approved. The list also holds people marked "New hire, not this person", who aren't pairs and wait for approval like any new hire. Anyone left off the list, and not matched by Payroll ID, is treated as a new hire.
 _Avoid_: match list, mapping
 
+**Linking trial**:
+The first links made on a deployment: up to 5 confirmed pairs, so the admin can check them in EH before anyone else is linked. The admin starts it, and later **releases** the rest, both in the link stage. Until it's started no confirmed pair links, and until it's released only the trial pairs do. After the release every confirmed pair links, those confirmed later included. With 5 pairs or fewer there's no trial: starting releases them all (see ADR-0018).
+_Avoid_: canary, pilot, first batch
+
 **Linked employee**:
-A Pre-existing employee whose link has been made. From then on, EH is the source of truth for them: only what they change in Connecteam afterwards is synced, and only the parts that differ from their Baseline. They never go back to a full sync (see ADR-0009).
+A Pre-existing employee whose link has been made. From then on, EH is the source of truth for them: only what they change in Connecteam afterwards is synced, and only the parts that differ from their Baseline. Their edits sync whether or not their onboarding pack is approved. They never go back to a full sync (see ADR-0009).
 _Avoid_: migrated employee, legacy employee
 
 **Baseline**:
-What a Pre-existing employee's Connecteam data looked like when EH was last known to be right for it. It's first taken when the admin confirms their pair in the link stage, minus any detail the admin chose to take from Connecteam, and it moves on each sync EH accepts. It's kept as fingerprints, never values, and is used only to tell what has changed since. Every change after it reaches EH once the link is made, including changes made while the link waited for approval or was blocked.
+What a Pre-existing employee's Connecteam data looked like when EH was last known to be right for it. It's first taken when the admin confirms their pair in the link stage, minus any detail the admin chose to take from Connecteam, and it moves on each sync EH accepts. It's kept as fingerprints, never values, and is used only to tell what has changed since. Every change after it reaches EH once the link is made, including changes made while the link waited its turn or was blocked. An incomplete bank account waits until it's filled in, and then goes whole.
 _Avoid_: snapshot, last-known profile
 
 **Pre-create check**:
