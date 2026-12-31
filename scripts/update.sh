@@ -50,8 +50,19 @@ printf '%s\n' "$deploy_out"
 url=$(printf '%s' "$deploy_out" | grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' | head -1 || true)
 if [[ -n "$url" ]]; then
   echo "▸ health check: $url/health"
-  curl -fsS "$url/health" \
-    | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const h=JSON.parse(s);if(!h.ok){console.error("  /health not ok:",JSON.stringify(h));process.exit(1)}console.log("  ok — d1:",h.d1,"fieldMap:",h.fieldMap)})'
+  # No -f: when something is wrong /health answers 503, and its body says what (#275).
+  curl -sS "$url/health" | node -e '
+    let s = "";
+    process.stdin.on("data", (d) => (s += d)).on("end", () => {
+      let h = null;
+      try { h = JSON.parse(s); } catch {}
+      if (h === null || typeof h !== "object") {
+        console.error("  couldn\u0027t read /health: no answer, or not the JSON the sync sends. The deploy itself went through.");
+        process.exit(1);
+      }
+      if (!h.ok) { console.error("  /health not ok:", JSON.stringify(h)); process.exit(1); }
+      console.log("  ok — d1:", h.d1, "fieldMap:", h.fieldMap);
+    })'
 else
   echo "  (couldn't read the sync's address from the deploy output: check it by hand by opening /health on the address the sync uses, such as your own domain)" >&2
 fi

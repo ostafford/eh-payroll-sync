@@ -132,12 +132,41 @@ describe("update.sh", () => {
     expect(run.stdout).not.toContain("update complete");
   });
 
-  // The Worker answers 503 when it isn't ok, and `curl -f` then prints no body.
-  it("stops with an error when /health isn't ok", () => {
-    const error = "curl: (22) The requested URL returned error: 503";
-    const run = update("abc1234", { health: `echo "${error}" >&2; exit 22` });
+  /** A `curl` whose server sends this: like the real one, `-f` turns a 4xx or 5xx into an error with no body. */
+  const answers = (status: number, body: string) => `
+    if [[ ${status} -ge 400 && " $* " =~ " -"[a-zA-Z]*f ]]; then
+      echo "curl: (22) The requested URL returned error: ${status}" >&2; exit 22
+    fi
+    printf '%s' '${body}'`;
+
+  // The Worker answers 503 when it isn't ok (#275).
+  it("stops and shows what /health says is wrong when it isn't ok", () => {
+    const body = '{"ok":false,"d1":"error","fieldMap":"ok"}';
+    const run = update("abc1234", { health: answers(503, body) });
+    expect(run.status).not.toBe(0);
+    expect(run.stderr).toContain(`/health not ok: ${body}`);
+    expect(run.stdout).not.toContain("update complete");
+  });
+
+  it("stops and shows curl's own error when /health doesn't answer", () => {
+    const error = "curl: (7) Failed to connect";
+    const run = update("abc1234", { health: `echo "${error}" >&2; exit 7` });
     expect(run.status).not.toBe(0);
     expect(run.stderr).toContain(error);
+    expect(run.stderr).toContain("couldn't read /health");
+    expect(run.stderr).not.toContain("SyntaxError");
+    expect(run.stdout).not.toContain("update complete");
+  });
+
+  it.each([
+    [502, "<html>Bad gateway</html>"],
+    [200, "<html>Sign in</html>"],
+    [200, "null"],
+  ])("stops without a stack trace when /health answers %i with %s", (status, body) => {
+    const run = update("abc1234", { health: answers(status, body) });
+    expect(run.status).not.toBe(0);
+    expect(run.stderr).toContain("couldn't read /health");
+    expect(run.stderr).not.toMatch(/SyntaxError|TypeError/);
     expect(run.stdout).not.toContain("update complete");
   });
 });
