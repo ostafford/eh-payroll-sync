@@ -96,6 +96,12 @@ describe("setup wizard, health check after the deploy", () => {
 
 // The live webhook check and the wait for the first sweep read these.
 describe("setup wizard, reading one value from /health", () => {
+  const UNREADABLE: [string, string][] = [
+    ["nothing answers", NO_ANSWER],
+    ["the answer isn't JSON", answers(500, "error code: 1101")],
+    ["the database can't be read", answers(503, '{"ok":false,"d1":"error","fieldMap":"ok","ops":null}')],
+  ];
+
   it.each([200, 503])("reads it whether or not the sync is healthy (%i)", (status) => {
     const body = report("ok", status === 200 ? "ok" : "made-up reason");
     expect(run("health_num webhookAccepted", answers(status, body))).toBe("7");
@@ -103,19 +109,13 @@ describe("setup wizard, reading one value from /health", () => {
   });
 
   it.each([
-    ["nothing answers", NO_ANSWER],
-    ["the answer isn't JSON", answers(500, "error code: 1101")],
-    ["the database can't be read", answers(503, '{"ok":false,"d1":"error","fieldMap":"ok","ops":null}')],
+    ...UNREADABLE,
     ["the count isn't a number", answers(200, '{"ok":true,"ops":{"webhookAccepted":"made-up"}}')],
   ])("gives no count, not 0, when %s (#282)", (_, curl) => {
     expect(run("health_num webhookAccepted", curl)).toBe("");
   });
 
-  it.each([
-    ["nothing answers", NO_ANSWER],
-    ["the answer isn't JSON", answers(500, "error code: 1101")],
-    ["the database can't be read", answers(503, '{"ok":false,"d1":"error","fieldMap":"ok","ops":null}')],
-  ])("gives no text when %s", (_, curl) => {
+  it.each(UNREADABLE)("gives no text when %s", (_, curl) => {
     expect(run("health_str lastSweepOkAt", curl)).toBe("");
   });
 

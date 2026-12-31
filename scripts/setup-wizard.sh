@@ -667,10 +667,10 @@ webhook_stage() {
       while (( waited < 90 )); do
         sleep 5 ; waited=$(( waited + 5 )) ; printf '.'
         # A failed read is empty: not a delivery, so keep waiting (#282).
-        now=$(health_num webhookAccepted)
-        if [[ -n "$now" ]] && (( now > before ));     then result="ok";       break; fi
-        now=$(health_num webhookRejected)
-        if [[ -n "$now" ]] && (( now > rej_before )); then result="rejected"; break; fi
+        accepted=$(health_num webhookAccepted)
+        if [[ -n "$accepted" ]] && (( accepted > before ));     then result="ok";       break; fi
+        rejected=$(health_num webhookRejected)
+        if [[ -n "$rejected" ]] && (( rejected > rej_before )); then result="rejected"; break; fi
       done
       printf '\n'
       case "$result" in

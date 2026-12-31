@@ -248,10 +248,13 @@ describe("setup wizard, live delivery check (#282)", () => {
     expect(r.stdout).toContain("no delivery seen in 90s");
     expect(r.stdout).toContain(TODO);
     expect(r.stdout).not.toContain(ACCEPTED);
+    expect(r.status).toBe(1);
   });
 
   it("sees the first delivery ever, from a count of 0", () => {
-    expect(check([counts(0), counts(0), counts(0), counts(1)]).stdout).toContain(ACCEPTED);
+    const r = check([counts(0), counts(0), counts(0), counts(1)]);
+    expect(r.stdout).toContain(ACCEPTED);
+    expect(r.status, r.stderr).toBe(0);
   });
 
   it("still says when a delivery was rejected", () => {
