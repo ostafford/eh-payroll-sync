@@ -342,14 +342,21 @@ show_wr_tail() {
   note "Full output: ${WIZARD_DETAILS#"$PWD"/}"
 }
 
-# No -f on any /health call here: a sync that isn't ok answers 503, with what
-# is wrong in the body (#278).
+# health_body: print what the deployed Worker's /health answers, or nothing if
+# there is no whole answer within 5 seconds (#284). Never fails. Needs
+# $WORKER_URL. No -f: a sync that isn't ok answers 503, with what is wrong in
+# the body (#278).
+health_body() {
+  local body
+  body=$(curl -sS --max-time 5 "$WORKER_URL/health" 2>/dev/null) || return 0
+  printf '%s' "$body"
+}
 
 # health_num KEY: print the deployed Worker's /health ops.KEY as an integer
 # (0 if ops has no such key, nothing if the count can't be read). Never fails.
 # Needs $WORKER_URL.
 health_num() {
-  curl -sS "${WORKER_URL}/health" 2>/dev/null | node -e '
+  health_body | node -e '
     const key = process.argv[1];
     let s = ""; process.stdin.on("data", d => s += d).on("end", () => {
       try { const n = JSON.parse(s).ops[key] ?? 0; if (Number.isInteger(n)) process.stdout.write(String(n)); }
@@ -360,7 +367,7 @@ health_num() {
 # health_str KEY: print the deployed Worker's /health ops.KEY as a string
 # (empty if absent, null or /health is unreachable). Needs $WORKER_URL.
 health_str() {
-  curl -sS "${WORKER_URL}/health" 2>/dev/null | node -e '
+  health_body | node -e '
     const key = process.argv[1];
     let s = ""; process.stdin.on("data", d => s += d).on("end", () => {
       try { const v = (JSON.parse(s).ops || {})[key]; process.stdout.write(v == null ? "" : String(v)); }
@@ -371,7 +378,7 @@ health_str() {
 # health_state: print "ok" when the deployed Worker is healthy, or else what is
 # wrong on one line. Never fails. Needs $WORKER_URL.
 health_state() {
-  curl -sS "$WORKER_URL/health" 2>/dev/null | node -e '
+  health_body | node -e '
     let s = ""; process.stdin.on("data", d => s += d).on("end", () => {
       if (!s.trim()) return console.log("no answer");
       let h = null; try { h = JSON.parse(s); } catch {}
@@ -663,14 +670,17 @@ webhook_stage() {
       say ""
       step "Now edit ANY mapped field on a TEST user's Connecteam profile and save it."
       printf '  %swaiting up to 90s for the delivery%s ' "$DIM" "$RESET"
-      result="" ; waited=0
-      while (( waited < 90 )); do
-        sleep 5 ; waited=$(( waited + 5 )) ; printf '.'
+      result="unread"
+      # By the clock, so slow reads count towards the 90 seconds too (#284).
+      deadline=$(( $(date +%s) + 90 ))
+      while (( $(date +%s) < deadline )); do
+        sleep 5 ; printf '.'
         # A failed read is empty: not a delivery, so keep waiting (#282).
         accepted=$(health_num webhookAccepted)
         if [[ -n "$accepted" ]] && (( accepted > before ));     then result="ok";       break; fi
         rejected=$(health_num webhookRejected)
         if [[ -n "$rejected" ]] && (( rejected > rej_before )); then result="rejected"; break; fi
+        if [[ -n "$accepted$rejected" ]]; then result="none"; fi
       done
       printf '\n'
       case "$result" in
@@ -682,6 +692,11 @@ webhook_stage() {
           warn "does not match CT_WEBHOOK_SECRET. Run ./scripts/setup-wizard.sh --stage webhook:"
           warn "it updates the existing webhook with the current secret (no new one is added)."
           SKIPPED+=("Webhook secret mismatch - run ./scripts/setup-wizard.sh --stage webhook to update the Connecteam webhook's secret (docs/RUNBOOK.md step 6)") ;;
+        unread)
+          warn "couldn't read $WORKER_URL/health at any point in the wait, so the wizard"
+          warn "can't tell whether the delivery arrived. Open that address once it answers:"
+          warn "if ops.webhookAccepted there is above $before, it did."
+          SKIPPED+=("Confirm the first webhook delivery (docs/RUNBOOK.md 'Verify')") ;;
         *)
           warn "no delivery seen in 90s. Usual causes:"
           note "  - the registered URL is not exactly $WEBHOOK_TARGET"
@@ -719,7 +734,7 @@ if [[ "$STAGE_ONLY" == "webhook" ]]; then
     fail "Couldn't work out the sync's address (see above). Nothing was changed."; exit 1
   fi
   # 503 still answers: /health reports a problem with JSON, it doesn't go quiet.
-  if [[ "$(curl -sS "$WORKER_URL/health" 2>/dev/null || true)" != *'"ok":'* ]]; then
+  if [[ "$(health_body)" != *'"ok":'* ]]; then
     fail "Nothing answers at $WORKER_URL/health: is the sync deployed? Nothing was changed."; exit 1
   fi
   webhook_stage
