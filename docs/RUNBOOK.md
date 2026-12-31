@@ -1206,7 +1206,9 @@ checks the field map (see §5,
 "Where the deployment's values live") → `wrangler d1 migrations apply --remote`
 → `wrangler deploy` → `/health` check. If the deploy prints no `workers.dev`
 address (a copy on its own domain may not), it says so: open `/health` on the
-sync's own address yourself.
+sync's own address yourself. If the `/health` check fails, the script stops
+without "update complete", but the new version is already deployed: it says so,
+with the version.
 
 A deployment from before linking has no `BASELINE_KEY` on the live Worker.
 The check then puts one: the one in `.dev.vars` if it's there, otherwise a new

@@ -46,6 +46,9 @@ deploy_out=$(npx --yes wrangler deploy --config wrangler.deploy.json 2>&1) \
   || { printf '%s\n' "$deploy_out" >&2; echo "the deploy failed: see the error above" >&2; exit 1; }
 printf '%s\n' "$deploy_out"
 
+# From the config, not /health: the old Worker can still answer just after a deploy.
+version=$(node -p 'JSON.parse(require("fs").readFileSync("wrangler.deploy.json", "utf8")).vars.DEPLOYED_COMMIT')
+
 # No match is fine: a copy on its own domain may print no workers.dev address (#273).
 url=$(printf '%s' "$deploy_out" | grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' | head -1 || true)
 if [[ -n "$url" ]]; then
@@ -62,11 +65,10 @@ if [[ -n "$url" ]]; then
         }
         if (!h.ok) { console.error("  /health not ok:", JSON.stringify(h)); process.exit(1); }
         console.log("  ok — d1:", h.d1, "fieldMap:", h.fieldMap);
-      });'
+      });' \
+    || { echo "the health check failed, but the new version is deployed (version: $version): open $url/health to see whether the sync is well" >&2; exit 1; }
 else
   echo "  (couldn't read the sync's address from the deploy output: check it by hand by opening /health on the address the sync uses, such as your own domain)" >&2
 fi
 
-# From the config, not /health: the old Worker can still answer just after a deploy.
-version=$(node -p 'JSON.parse(require("fs").readFileSync("wrangler.deploy.json", "utf8")).vars.DEPLOYED_COMMIT')
 echo "✓ update complete (version: $version)"

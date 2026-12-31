@@ -131,6 +131,7 @@ describe("update.sh", () => {
     const run = update("abc1234", { deploy: `echo "made-up deploy error" >&2; exit 1` });
     expect(run.status).not.toBe(0);
     expect(run.stderr).toContain("made-up deploy error");
+    expect(run.stdout + run.stderr).not.toContain("new version is deployed");
     expect(run.stdout).not.toContain("update complete");
   });
 
@@ -188,6 +189,19 @@ describe("update.sh", () => {
       server.close();
     }
   }, 20_000);
+
+  // Without it, someone could think the update didn't go through (#289).
+  it.each([
+    ["nothing answers", `echo "curl: (7) Failed to connect" >&2; exit 7`],
+    ["it answers 503", answers(503, '{"ok":false,"d1":"error","fieldMap":"ok"}')],
+  ])("says the new version is already deployed, and to open /health, when %s", (_, health) => {
+    const run = update("abc1234", { health });
+    expect(run.status).not.toBe(0);
+    const last = run.stderr.trim().split("\n").at(-1);
+    expect(last).toContain("the new version is deployed (version: abc1234)");
+    expect(last).toContain("open https://eh-payroll-sync.acme.workers.dev/health");
+    expect(run.stdout).not.toContain("update complete");
+  });
 
   it("shows what answered in place of /health", () => {
     const run = update("abc1234", { health: answers(500, "error code: 1101") });
