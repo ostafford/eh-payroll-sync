@@ -42,16 +42,18 @@ echo "▸ applying new D1 migrations (remote)"
 npx --yes wrangler d1 migrations apply eh-payroll-sync --remote --config wrangler.deploy.json
 
 echo "▸ deploying"
-deploy_out=$(npx --yes wrangler deploy --config wrangler.deploy.json 2>&1)
+deploy_out=$(npx --yes wrangler deploy --config wrangler.deploy.json 2>&1) \
+  || { printf '%s\n' "$deploy_out" >&2; echo "the deploy failed: see the error above" >&2; exit 1; }
 printf '%s\n' "$deploy_out"
 
-url=$(printf '%s' "$deploy_out" | grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' | head -1)
+# No match is fine: a copy on its own domain may print no workers.dev address (#273).
+url=$(printf '%s' "$deploy_out" | grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' | head -1 || true)
 if [[ -n "$url" ]]; then
   echo "▸ health check: $url/health"
   curl -fsS "$url/health" \
     | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const h=JSON.parse(s);if(!h.ok){console.error("  /health not ok:",JSON.stringify(h));process.exit(1)}console.log("  ok — d1:",h.d1,"fieldMap:",h.fieldMap)})'
 else
-  echo "  (could not read the deployed URL — check $url/health manually)" >&2
+  echo "  (couldn't read the sync's address from the deploy output: check it by hand by opening /health on the address the sync uses, such as your own domain)" >&2
 fi
 
 # From the config, not /health: the old Worker can still answer just after a deploy.

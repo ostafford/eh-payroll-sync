@@ -88,8 +88,11 @@ describe("the version in the deploy config", () => {
 });
 
 describe("update.sh", () => {
+  const DEPLOYED = `echo "https://eh-payroll-sync.acme.workers.dev"`;
+  const HEALTHY = `echo '{"ok":true,"d1":"ok","fieldMap":"ok","version":"0ld0ld0"}'`;
+
   /** Runs the real script with every outside command stubbed: `npm` builds a config with this version. */
-  function update(version: string) {
+  function update(version: string, { deploy = DEPLOYED, health = HEALTHY } = {}) {
     mkdirSync(join(dir, "scripts"));
     mkdirSync(join(dir, "bin"));
     cpSync(join(root, "scripts/update.sh"), join(dir, "scripts/update.sh"));
@@ -97,8 +100,8 @@ describe("update.sh", () => {
     const stub = (name: string, body: string) => writeFileSync(join(dir, "bin", name), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
     stub("git", "exit 0");
     stub("npm", `[[ "$*" != *deploy:config* ]] || echo '{"vars":{"DEPLOYED_COMMIT":"${version}"}}' > wrangler.deploy.json`);
-    stub("npx", `[[ "$*" != *"wrangler deploy"* ]] || echo "https://eh-payroll-sync.acme.workers.dev"`);
-    stub("curl", `echo '{"ok":true,"d1":"ok","fieldMap":"ok","version":"0ld0ld0"}'`);
+    stub("npx", `[[ "$*" != *"wrangler deploy"* ]] || { ${deploy}; }`);
+    stub("curl", health);
     return spawnSync("bash", ["scripts/update.sh"], {
       cwd: dir,
       env: { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}` },
@@ -111,5 +114,30 @@ describe("update.sh", () => {
     const run = update(version);
     expect(run.status).toBe(0);
     expect(run.stdout.trim().split("\n").at(-1)).toBe(`✓ update complete (version: ${version})`);
+  });
+
+  // A copy on the client's own domain prints that instead (#273).
+  it("finishes, saying to check /health by hand, when the deploy prints no workers.dev address", () => {
+    const run = update("abc1234", { deploy: `echo "  sync.example.com (custom domain)"`, health: "exit 99" });
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stderr).toContain("couldn't read the sync's address");
+    expect(run.stderr).toContain("check it by hand by opening /health");
+    expect(run.stdout.trim().split("\n").at(-1)).toBe("✓ update complete (version: abc1234)");
+  });
+
+  it("stops and shows the deploy's own error when the deploy fails", () => {
+    const run = update("abc1234", { deploy: `echo "made-up deploy error" >&2; exit 1` });
+    expect(run.status).not.toBe(0);
+    expect(run.stderr).toContain("made-up deploy error");
+    expect(run.stdout).not.toContain("update complete");
+  });
+
+  // The Worker answers 503 when it isn't ok, and `curl -f` then prints no body.
+  it("stops with an error when /health isn't ok", () => {
+    const error = "curl: (22) The requested URL returned error: 503";
+    const run = update("abc1234", { health: `echo "${error}" >&2; exit 22` });
+    expect(run.status).not.toBe(0);
+    expect(run.stderr).toContain(error);
+    expect(run.stdout).not.toContain("update complete");
   });
 });

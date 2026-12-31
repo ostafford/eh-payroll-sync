@@ -1202,7 +1202,9 @@ starts them again. Nothing is lost: the next hourly run covers everyone.
 `git pull` → `npm ci` → `npm test` → `deploy:config --check-live`, which also
 checks the field map (see §5,
 "Where the deployment's values live") → `wrangler d1 migrations apply --remote`
-→ `wrangler deploy` → `/health` check.
+→ `wrangler deploy` → `/health` check. If the deploy prints no `workers.dev`
+address (a copy on its own domain may not), it says so: open `/health` on the
+sync's own address yourself.
 
 A deployment from before linking has no `BASELINE_KEY` on the live Worker.
 The check then puts one: the one in `.dev.vars` if it's there, otherwise a new
@@ -1218,6 +1220,11 @@ this unaided.
 What to do for a given release, beyond the update itself: usually after
 `update.sh`, but a note that says "before" comes first.
 
+- **#273 (copies whose deploy prints no `workers.dev` address):** the update
+  that brings this in still runs the old script, so it stops once more right
+  after the deploy, without its "update complete" line. If wrangler's output
+  shows the deploy went through, the new code is live: check `/health` by hand.
+  Later updates finish normally.
 - **#258 (confirmed pairs link without approval, trial first; ADR-0018):**
   tell the client's admin before updating.
   - **Waiting confirmed pairs stop linking at approval.** After the update
