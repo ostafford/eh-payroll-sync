@@ -364,15 +364,16 @@ health_num() {
     });' "$1" 2>/dev/null || true
 }
 
-# health_str KEY: print the deployed Worker's /health ops.KEY as a string
-# (empty if absent, null or /health is unreachable). Needs $WORKER_URL.
+# health_str KEY [NONE]: print the deployed Worker's /health ops.KEY as a string,
+# or NONE (default empty) if ops has no value there. Prints nothing if ops can't
+# be read. Never fails. Needs $WORKER_URL.
 health_str() {
   health_body | node -e '
-    const key = process.argv[1];
+    const [key, none] = process.argv.slice(1);
     let s = ""; process.stdin.on("data", d => s += d).on("end", () => {
-      try { const v = (JSON.parse(s).ops || {})[key]; process.stdout.write(v == null ? "" : String(v)); }
-      catch (e) { process.stdout.write(""); }
-    });' "$1" 2>/dev/null || printf ''
+      try { process.stdout.write(String(JSON.parse(s).ops[key] ?? none)); }
+      catch (e) {}
+    });' "$1" "${2:-}" 2>/dev/null || true
 }
 
 # health_state: print "ok" when the deployed Worker is healthy, or else what is
@@ -396,6 +397,51 @@ health_check() {
   else
     warn "The health check didn't pass (${health:-no answer}) - open $WORKER_URL/health to see why."
   fi
+}
+
+# first_check_wait: offer to wait until the approval sweep has run once. It is a
+# Cron Trigger, and Cloudflare can take up to 15 minutes to start a new one
+# after the first deploy (#69). Until it has run, an approved employee won't
+# appear in EH - don't promise "~1 minute". Sets $sweep_at to when the sweep
+# last ran, or empty. Needs $WORKER_URL.
+first_check_wait() {
+  local start now shown=0 reading looked=""
+  sweep_at=$(health_str lastSweepOkAt)
+  [[ -z "$sweep_at" ]] || return 0
+  say ""
+  say "The Worker checks Connecteam for approved packs every minute, but on a first"
+  say "deploy Cloudflare can take up to 15 minutes to start that check."
+  confirm "Wait here until the first check has run (up to 16 minutes)" || return 0
+  printf '  %swaiting for the first check%s ' "$DIM" "$RESET"
+  # By the clock, so slow reads count towards the 16 minutes too (#286).
+  start=$(date +%s) ; now=$start
+  while (( now - start < 960 )); do
+    sleep 15
+    # A failed read is empty: it says nothing about the check, so keep waiting.
+    reading=$(health_str lastSweepOkAt none)
+    [[ -z "$reading" ]] || looked=1
+    if [[ -n "$reading" && "$reading" != "none" ]]; then sweep_at="$reading"; break; fi
+    now=$(date +%s)
+    if (( (now - start) / 60 > shown )); then
+      shown=$(( (now - start) / 60 )) ; printf '%d min ' "$shown"
+    else
+      printf '.'
+    fi
+  done
+  printf '\n'
+  if [[ -n "$sweep_at" ]]; then
+    printf '  %s✓ the first approval check ran (%s)%s\n' "$GREEN" "$sweep_at" "$RESET"
+    return 0
+  fi
+  if [[ -n "$looked" ]]; then
+    warn "the first check hasn't run after 16 minutes. Check $WORKER_URL/health:"
+    warn "ops.lastSweepOkAt should show a time; if it stays empty, see docs/RUNBOOK.md 'Verify'."
+  else
+    warn "couldn't read $WORKER_URL/health at any point in the wait, so the wizard"
+    warn "can't tell whether the first check has run. Open that address once it answers:"
+    warn "ops.lastSweepOkAt should show a time; if it stays empty, see docs/RUNBOOK.md 'Verify'."
+  fi
+  SKIPPED+=("Confirm the first approval check ran (ops.lastSweepOkAt on /health)")
 }
 
 # next_steps SWEEP_AT: what to try now that setup is done. SWEEP_AT is empty
@@ -1092,36 +1138,8 @@ next_up "connect Connecteam's profile updates to the sync."
 # ─────────────────────────────────────────────────────────────────────────
 webhook_stage
 
-# The approval sweep is a Cron Trigger, and Cloudflare can take up to 15
-# minutes to start a new one after the first deploy (#69). Until it has run
-# once, an approved employee won't appear in EH - don't promise "~1 minute".
 sweep_at=""
-if [[ -n "${WORKER_URL:-}" ]]; then
-  sweep_at=$(health_str lastSweepOkAt)
-  if [[ -z "$sweep_at" ]]; then
-    say ""
-    say "The Worker checks Connecteam for approved packs every minute, but on a first"
-    say "deploy Cloudflare can take up to 15 minutes to start that check."
-    if confirm "Wait here until the first check has run (up to 16 minutes)"; then
-      printf '  %swaiting for the first check%s ' "$DIM" "$RESET"
-      waited=0
-      while (( waited < 960 )); do
-        sleep 15 ; waited=$(( waited + 15 ))
-        sweep_at=$(health_str lastSweepOkAt)
-        [[ -n "$sweep_at" ]] && break
-        (( waited % 60 == 0 )) && printf '%d min ' $(( waited / 60 )) || printf '.'
-      done
-      printf '\n'
-      if [[ -n "$sweep_at" ]]; then
-        printf '  %s✓ the first approval check ran (%s)%s\n' "$GREEN" "$sweep_at" "$RESET"
-      else
-        warn "the first check hasn't run after 16 minutes. Check $WORKER_URL/health:"
-        warn "ops.lastSweepOkAt should show a time; if it stays empty, see docs/RUNBOOK.md 'Verify'."
-        SKIPPED+=("Confirm the first approval check ran (ops.lastSweepOkAt on /health)")
-      fi
-    fi
-  fi
-fi
+[[ -z "${WORKER_URL:-}" ]] || first_check_wait
 
 finish
 next_steps "$sweep_at"

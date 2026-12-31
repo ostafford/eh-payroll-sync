@@ -51,7 +51,8 @@ url=$(printf '%s' "$deploy_out" | grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev
 if [[ -n "$url" ]]; then
   echo "▸ health check: $url/health"
   # No -f: a sync that isn't ok answers 503, with what is wrong in the body (#275).
-  curl -sS "$url/health" \
+  # A time limit: the deploy is done, so a silent address mustn't hold the update here (#286).
+  curl -sS --max-time 5 "$url/health" \
     | node -e '
       let s = ""; process.stdin.on("data", d => s += d).on("end", () => {
         let h = null; try { h = JSON.parse(s); } catch {}

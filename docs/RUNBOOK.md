@@ -496,7 +496,7 @@ the sweep doesn't use the webhook.
 
 | Path | Test | Expected |
 |---|---|---|
-| Approval | Approve a test employee's Onboarding pack | They appear in Employment Hero within ~1 min (the sweep runs every minute). **On a first deploy, allow up to 15 min**: Cloudflare can take that long to start a new Cron Trigger. Until `ops.lastSweepOkAt` on `/health` shows a time, the sweep hasn't run yet; the wizard offers to wait for it |
+| Approval | Approve a test employee's Onboarding pack | They appear in Employment Hero within ~1 min (the sweep runs every minute). **On a first deploy, allow up to 15 min**: Cloudflare can take that long to start a new Cron Trigger. Until `ops.lastSweepOkAt` on `/health` shows a time, the sweep hasn't run yet; the wizard offers to wait for it. If the wizard says it couldn't read `/health` at any point in that wait, it doesn't know whether the sweep ran: look yourself once `/health` answers |
 | Edit | Change that employee's **Legal Surname** (or another synced custom field) in Connecteam | Their EH record updates (via the `user_updated` webhook — step 6). Don't test with the profile *First name*: it doesn't sync (see below) |
 | Correction | Enter a deliberately bad BSB | The employee gets a **Correction message** from the custom publisher |
 | Follow-up | Set a test employee to non-resident | A **Manual-follow-up notice** appears in the **alerts channel**; the Sync still completes |
