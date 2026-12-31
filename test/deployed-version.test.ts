@@ -134,7 +134,7 @@ describe("update.sh", () => {
 
   /** A `curl` whose server sends this: like the real one, `-f` turns a 4xx or 5xx into an error with no body. */
   const answers = (status: number, body: string) => `
-    if [[ ${status} -ge 400 && " $* " =~ " -"[a-zA-Z]*f ]]; then
+    if [[ ${status} -ge 400 && " $* " =~ " -"([a-zA-Z]*f|-fail)" " ]]; then
       echo "curl: (22) The requested URL returned error: ${status}" >&2; exit 22
     fi
     printf '%s' '${body}'`;
