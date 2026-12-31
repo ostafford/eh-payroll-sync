@@ -15,6 +15,9 @@ import { compareWithLive } from "../scripts/lib/deploy-config.js";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const tsx = join(root, "node_modules/.bin/tsx");
 
+// Set inside a git hook, these would point every git command here at the real repo.
+for (const key of Object.keys(process.env)) if (key.startsWith("GIT_")) delete process.env[key];
+
 let dir: string;
 
 beforeEach(() => {
@@ -46,8 +49,7 @@ function commitIn(folder: string): string {
 /** Runs the real deploy-config script in `folder`; returns the version it put in the built config. */
 function builtVersion(folder: string, env: NodeJS.ProcessEnv = process.env): string {
   const run = spawnSync(process.execPath, [tsx, join(root, "scripts/deploy-config.ts")], { cwd: folder, env, encoding: "utf8" });
-  expect(run.stderr).toBe("");
-  expect(run.status).toBe(0);
+  expect(run.status, run.stderr).toBe(0);
   return JSON.parse(readFileSync(join(folder, "wrangler.deploy.json"), "utf8")).vars.DEPLOYED_COMMIT;
 }
 

@@ -56,5 +56,4 @@ back. To count them: `grep -c '^- \[' docs/agents/lessons.md`.
 
 ## The list
 
-None yet. The first takes the place of this line, in this shape:
-`- [tag] What to do next time. What went wrong. (#issue, YYYY-MM-DD)`
+- [testing] When a test runs a script, check its exit status, not that stderr is empty. A harmless Node warning failed the test, and `update.sh` runs `npm test`, so it would stop a client's update. (#272, 2026-12-31)
