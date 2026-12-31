@@ -121,7 +121,7 @@ describe("update.sh", () => {
     const run = update("abc1234", { deploy: `echo "  sync.example.com (custom domain)"`, health: "exit 99" });
     expect(run.status, run.stderr).toBe(0);
     expect(run.stderr).toContain("couldn't read the sync's address");
-    expect(run.stderr).toContain("open /health on that address");
+    expect(run.stderr).toContain("check it by hand by opening /health");
     expect(run.stdout.trim().split("\n").at(-1)).toBe("✓ update complete (version: abc1234)");
   });
 
@@ -132,11 +132,10 @@ describe("update.sh", () => {
     expect(run.stdout).not.toContain("update complete");
   });
 
-  it.each([
-    ["isn't ok", `echo '{"ok":false,"d1":"error"}'`, "/health not ok"],
-    ["can't be reached", `echo "curl: (22) 503" >&2; exit 22`, "curl: (22) 503"],
-  ])("stops with an error when /health %s", (_, health, error) => {
-    const run = update("abc1234", { health });
+  // The Worker answers 503 when it isn't ok, and `curl -f` then prints no body.
+  it("stops with an error when /health isn't ok", () => {
+    const error = "curl: (22) The requested URL returned error: 503";
+    const run = update("abc1234", { health: `echo "${error}" >&2; exit 22` });
     expect(run.status).not.toBe(0);
     expect(run.stderr).toContain(error);
     expect(run.stdout).not.toContain("update complete");

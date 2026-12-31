@@ -56,4 +56,5 @@ back. To count them: `grep -c '^- \[' docs/agents/lessons.md`.
 
 ## The list
 
+- [testing] Before stubbing a reply from our own Worker, read what it really sends, status code included. A stub had `/health` answer 200 when not ok; the Worker sends 503, so the test checked a message no client can see. (#273, 2026-12-31)
 - [testing] When a test runs a script, check its exit status, not that stderr is empty. A harmless Node warning failed the test, and `update.sh` runs `npm test`, so it would stop a client's update. (#272, 2026-12-31)

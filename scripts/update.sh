@@ -53,7 +53,7 @@ if [[ -n "$url" ]]; then
   curl -fsS "$url/health" \
     | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const h=JSON.parse(s);if(!h.ok){console.error("  /health not ok:",JSON.stringify(h));process.exit(1)}console.log("  ok — d1:",h.d1,"fieldMap:",h.fieldMap)})'
 else
-  echo "  (couldn't read the sync's address from the deploy output: open /health on that address to check it)" >&2
+  echo "  (couldn't read the sync's address from the deploy output: check it by hand by opening /health on the address the sync uses, such as your own domain)" >&2
 fi
 
 # From the config, not /health: the old Worker can still answer just after a deploy.
