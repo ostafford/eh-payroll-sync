@@ -106,9 +106,24 @@ describe("setup wizard, reading one value from /health", () => {
     ["nothing answers", NO_ANSWER],
     ["the answer isn't JSON", answers(500, "error code: 1101")],
     ["the database can't be read", answers(503, '{"ok":false,"d1":"error","fieldMap":"ok","ops":null}')],
-  ])("gives 0 or nothing when %s", (_, curl) => {
-    expect(Number(run("health_num webhookAccepted", curl))).toBe(0);
+    ["the count isn't a number", answers(200, '{"ok":true,"ops":{"webhookAccepted":"made-up"}}')],
+  ])("gives no count, not 0, when %s (#282)", (_, curl) => {
+    expect(run("health_num webhookAccepted", curl)).toBe("");
+  });
+
+  it.each([
+    ["nothing answers", NO_ANSWER],
+    ["the answer isn't JSON", answers(500, "error code: 1101")],
+    ["the database can't be read", answers(503, '{"ok":false,"d1":"error","fieldMap":"ok","ops":null}')],
+  ])("gives no text when %s", (_, curl) => {
     expect(run("health_str lastSweepOkAt", curl)).toBe("");
+  });
+
+  it.each([
+    ["the count is 0", '{"ok":true,"ops":{"webhookAccepted":0}}'],
+    ["the report has no such count", '{"ok":true,"ops":{}}'],
+  ])("gives 0 when %s", (_, body) => {
+    expect(run("health_num webhookAccepted", answers(200, body))).toBe("0");
   });
 });
 

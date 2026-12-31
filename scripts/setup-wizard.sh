@@ -346,14 +346,15 @@ show_wr_tail() {
 # is wrong in the body (#278).
 
 # health_num KEY: print the deployed Worker's /health ops.KEY as an integer
-# (0 if the field is absent or /health is unreachable). Needs $WORKER_URL.
+# (0 if ops has no such key, nothing if the count can't be read). Never fails.
+# Needs $WORKER_URL.
 health_num() {
   curl -sS "${WORKER_URL}/health" 2>/dev/null | node -e '
     const key = process.argv[1];
     let s = ""; process.stdin.on("data", d => s += d).on("end", () => {
-      try { process.stdout.write(String(Number((JSON.parse(s).ops || {})[key] || 0))); }
-      catch (e) { process.stdout.write("0"); }
-    });' "$1" 2>/dev/null || printf '0'
+      try { const n = JSON.parse(s).ops[key] ?? 0; if (Number.isInteger(n)) process.stdout.write(String(n)); }
+      catch (e) {}
+    });' "$1" 2>/dev/null || true
 }
 
 # health_str KEY: print the deployed Worker's /health ops.KEY as a string
@@ -665,8 +666,11 @@ webhook_stage() {
       result="" ; waited=0
       while (( waited < 90 )); do
         sleep 5 ; waited=$(( waited + 5 )) ; printf '.'
-        if (( $(health_num webhookAccepted) > before ));     then result="ok";       break; fi
-        if (( $(health_num webhookRejected) > rej_before )); then result="rejected"; break; fi
+        # A failed read is empty: not a delivery, so keep waiting (#282).
+        now=$(health_num webhookAccepted)
+        if [[ -n "$now" ]] && (( now > before ));     then result="ok";       break; fi
+        now=$(health_num webhookRejected)
+        if [[ -n "$now" ]] && (( now > rej_before )); then result="rejected"; break; fi
       done
       printf '\n'
       case "$result" in

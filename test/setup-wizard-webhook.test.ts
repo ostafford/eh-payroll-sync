@@ -36,6 +36,8 @@ type Opts = {
   devVars?: string;
   /** Connecteam's webhook list before the stage; after a POST, the new one is added. */
   webhooks?: Hook[];
+  /** What `/health` answers, one per read; the last one repeats. `null` is no answer. */
+  health?: (string | null)[];
   env?: Record<string, string>;
   input?: string;
 };
@@ -51,6 +53,10 @@ function wizard(opts: Opts = {}) {
   writeFileSync(list, JSON.stringify({ data: { webhooks: opts.webhooks ?? [] } }));
   const npmLog = join(dir, "npm.log");
   const curlLog = join(dir, "curl.log");
+  const health = join(dir, "health.txt");
+  writeFileSync(health, (opts.health ?? ['{"ok":true,"ops":{}}']).map((h) => `${h ?? ""}\n`).join(""));
+  // The live delivery check waits 90 seconds in all; the test doesn't.
+  writeFileSync(join(bin, "sleep"), "#!/usr/bin/env bash\n", { mode: 0o755 });
   writeFileSync(
     join(bin, "npm"),
     `#!/usr/bin/env bash
@@ -73,7 +79,11 @@ done
 url="\${args[\${#args[@]}-1]}"
 printf '%s %s %s\\n' "$method" "$url" "$body" >> "${curlLog}"
 case "$method $url" in
-  "GET ${URL_}/health") [[ -n "\${NO_HEALTH:-}" ]] && exit 7; echo '{"ok":true,"ops":{}}' ;;
+  "GET ${URL_}/health") [[ -n "\${NO_HEALTH:-}" ]] && exit 7
+    n=$(grep -c "^GET ${URL_}/health" "${curlLog}"); total=$(grep -c "" "${health}")
+    reply=$(sed -n "$(( n < total ? n : total ))p" "${health}")
+    [[ -n "$reply" ]] || exit 7
+    printf '%s' "$reply" ;;
   "GET https://api.connecteam.com/settings/v1/webhooks") cat "${list}" ;;
   "POST https://api.connecteam.com/settings/v1/webhooks")
     [[ -n "\${POST_FAILS:-}" ]] && { echo '{"detail":"bad request"}'; exit 0; }
@@ -195,5 +205,58 @@ describe("setup wizard, --stage webhook", () => {
     expect(deploy).toBeGreaterThan(-1);
     expect(call).toBeGreaterThan(deploy);
     expect(script.slice(call + 1)).not.toMatch(/^\s*webhook_stage\b/m);
+  });
+});
+
+// Reads of /health in order: is it there, accepted before, rejected before,
+// then accepted and rejected again every 5 seconds.
+describe("setup wizard, live delivery check (#282)", () => {
+  const counts = (webhookAccepted: number, webhookRejected = 0) => JSON.stringify({ ok: true, ops: { webhookAccepted, webhookRejected } });
+  const NO_OPS = '{"ok":false,"d1":"error","fieldMap":"ok","ops":null}';
+  const check = (health: (string | null)[]) => wizard({ health, input: "y\n" });
+  const ACCEPTED = "the Worker accepted a profile update from Connecteam";
+  const TODO = "Confirm the first webhook delivery";
+
+  it.each([
+    ["nothing answers for the accepted count", [null, counts(7)]],
+    ["nothing answers for the rejected count", [counts(7), null]],
+    ["the answer isn't JSON", ["error code: 1101", counts(7)]],
+    ["the database can't be read", [NO_OPS, counts(7)]],
+  ])("skips the check and leaves it to do when, before the edit, %s", (_, before) => {
+    const r = check([counts(7), ...before, counts(7, 3)]);
+    expect(r.stdout).toContain(`couldn't read ${URL_}/health to baseline the check - skipping.`);
+    expect(r.stdout).not.toContain("Now edit ANY mapped field");
+    expect(r.stdout).not.toContain(ACCEPTED);
+    expect(r.stdout.slice(r.stdout.indexOf("still to do by hand:"))).toContain(TODO);
+    expect(r.status).toBe(1);
+  });
+
+  it.each([
+    ["nothing answers", null],
+    ["the answer isn't JSON", "error code: 1101"],
+    ["the database can't be read", NO_OPS],
+  ])("keeps waiting for the delivery when, during the wait, %s", (_, failed) => {
+    const r = check([counts(7), counts(7), counts(7), failed, failed, counts(7), counts(7), counts(8)]);
+    expect(r.stdout).toContain(ACCEPTED);
+    expect(r.curl.filter((c) => c.startsWith(`GET ${URL_}/health`))).toHaveLength(8);
+    expect(r.stderr).not.toContain("syntax error");
+    expect(r.status, r.stderr).toBe(0);
+  });
+
+  it("doesn't count a failed read as a delivery", () => {
+    const r = check([counts(0), counts(0), counts(0), null, null, counts(0)]);
+    expect(r.stdout).toContain("no delivery seen in 90s");
+    expect(r.stdout).toContain(TODO);
+    expect(r.stdout).not.toContain(ACCEPTED);
+  });
+
+  it("sees the first delivery ever, from a count of 0", () => {
+    expect(check([counts(0), counts(0), counts(0), counts(1)]).stdout).toContain(ACCEPTED);
+  });
+
+  it("still says when a delivery was rejected", () => {
+    const r = check([counts(7), counts(7), counts(7), null, null, counts(7, 1)]);
+    expect(r.stdout).toContain("a delivery ARRIVED but was rejected (401)");
+    expect(r.status).toBe(1);
   });
 });
