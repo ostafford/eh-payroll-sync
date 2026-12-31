@@ -1,0 +1,113 @@
+/**
+ * Which version a client's copy runs (#272): the deploy config carries the
+ * short code of the commit being deployed, and `update.sh` prints it. Runs the
+ * real scripts in a scratch folder, with stubs first on PATH for anything that
+ * would reach the network, so nothing is deployed.
+ */
+import { execFileSync, spawnSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { compareWithLive } from "../scripts/lib/deploy-config.js";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const tsx = join(root, "node_modules/.bin/tsx");
+
+let dir: string;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "deployed-version-"));
+  fillFolder(dir);
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+/** What a deploy needs in the repo folder, with made-up values. */
+function fillFolder(folder: string) {
+  mkdirSync(join(folder, "clients/self"), { recursive: true });
+  cpSync(join(root, "wrangler.jsonc"), join(folder, "wrangler.jsonc"));
+  cpSync(join(root, "test/fixtures/demo-field-map.json"), join(folder, "clients/self/field-map.json"));
+  cpSync(join(root, "test/fixtures/leave-types.json"), join(folder, "clients/self/leave-types.json"));
+  writeFileSync(
+    join(folder, ".dev.vars"),
+    "D1_DATABASE_ID=11111111-2222-3333-4444-555555555555\nEH_BUSINESS_ID=1\nCT_ONBOARDING_PACK_ID=2\nCT_CUSTOM_PUBLISHER_ID=3\nADMIN_CONNECTEAM_CHANNEL_ID=4\n",
+  );
+}
+
+/** Makes `folder` a git repo with one commit; returns the commit's full code. */
+function commitIn(folder: string): string {
+  const git = (...args: string[]) => execFileSync("git", ["-C", folder, ...args], { encoding: "utf8" }).trim();
+  git("init", "-q");
+  git("-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "one");
+  return git("rev-parse", "HEAD");
+}
+
+/** Runs the real deploy-config script in `folder`; returns the version it put in the built config. */
+function builtVersion(folder: string, env: NodeJS.ProcessEnv = process.env): string {
+  const run = spawnSync(process.execPath, [tsx, join(root, "scripts/deploy-config.ts")], { cwd: folder, env, encoding: "utf8" });
+  expect(run.stderr).toBe("");
+  expect(run.status).toBe(0);
+  return JSON.parse(readFileSync(join(folder, "wrangler.deploy.json"), "utf8")).vars.DEPLOYED_COMMIT;
+}
+
+describe("the version in the deploy config", () => {
+  it("is the first 7 characters of the commit being deployed", () => {
+    const commit = commitIn(dir);
+    expect(builtVersion(dir)).toBe(commit.slice(0, 7));
+  });
+
+  it("is unknown, and the config is still built, without a commit to read", () => {
+    expect(builtVersion(dir)).toBe("unknown");
+    execFileSync("git", ["-C", dir, "init", "-q"]);
+    expect(builtVersion(dir)).toBe("unknown");
+  });
+
+  it("is unknown when git isn't installed", () => {
+    commitIn(dir);
+    expect(builtVersion(dir, { ...process.env, PATH: join(dir, "nothing-here") })).toBe("unknown");
+  });
+
+  it("is unknown for a copy inside some other project's repo, not that project's commit", () => {
+    commitIn(dir);
+    const copy = join(dir, "copy");
+    fillFolder(copy);
+    expect(builtVersion(copy)).toBe("unknown");
+  });
+
+  it("isn't listed as a setting the deploy changes", () => {
+    const vars = { EH_BUSINESS_ID: "1" };
+    const live = [
+      { name: "EH_BUSINESS_ID", type: "plain_text", text: "1" },
+      { name: "DEPLOYED_COMMIT", type: "plain_text", text: "abc1234" },
+    ];
+    expect(compareWithLive({ databaseId: "db", vars }, live).varChanges).toEqual([]);
+  });
+});
+
+describe("update.sh", () => {
+  /** Runs the real script with every outside command stubbed: `npm` builds a config with this version. */
+  function update(version: string) {
+    mkdirSync(join(dir, "scripts"));
+    mkdirSync(join(dir, "bin"));
+    cpSync(join(root, "scripts/update.sh"), join(dir, "scripts/update.sh"));
+    writeFileSync(join(dir, "package.json"), '{\n  "name": "eh-payroll-sync"\n}\n');
+    const stub = (name: string, body: string) => writeFileSync(join(dir, "bin", name), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
+    stub("git", "exit 0");
+    stub("npm", `[[ "$*" != *deploy:config* ]] || echo '{"vars":{"DEPLOYED_COMMIT":"${version}"}}' > wrangler.deploy.json`);
+    stub("npx", `[[ "$*" != *"wrangler deploy"* ]] || echo "https://eh-payroll-sync.acme.workers.dev"`);
+    stub("curl", `echo '{"ok":true,"d1":"ok","fieldMap":"ok","version":"0ld0ld0"}'`);
+    return spawnSync("bash", ["scripts/update.sh"], {
+      cwd: dir,
+      env: { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}` },
+      encoding: "utf8",
+    });
+  }
+
+  // /health can still be answered by the old Worker just after a deploy, so its version isn't the one to print.
+  it.each(["abc1234", "unknown"])("ends with the version it deployed (%s)", (version) => {
+    const run = update(version);
+    expect(run.status).toBe(0);
+    expect(run.stdout.trim().split("\n").at(-1)).toBe(`✓ update complete (version: ${version})`);
+  });
+});

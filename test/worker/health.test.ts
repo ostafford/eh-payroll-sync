@@ -13,9 +13,9 @@ beforeEach(async () => {
   ]);
 });
 
-const getHealth = async () => {
+const getHealth = async (over: Partial<typeof env> = {}) => {
   const ctx = createExecutionContext();
-  const res = await worker.fetch(new Request("https://w.example/health"), env, ctx);
+  const res = await worker.fetch(new Request("https://w.example/health"), { ...env, ...over }, ctx);
   await waitOnExecutionContext(ctx);
   return { status: res.status, body: (await res.json()) as Record<string, unknown> };
 };
@@ -93,5 +93,19 @@ describe("/health (in workerd, real D1)", () => {
 
     const { body } = await getHealth();
     expect(body.ops).toMatchObject({ linked: 2, held: 1, pendingLinks: 3 });
+  });
+
+  it("shows the version that was deployed (#272)", async () => {
+    const { status, body } = await getHealth({ DEPLOYED_COMMIT: "abc1234" });
+    expect(body.version).toBe("abc1234");
+    expect({ status, ok: body.ok }).toEqual({ status: 200, ok: true });
+  });
+
+  it("says unknown, and is still ok, when the deploy couldn't read a commit (#272)", async () => {
+    for (const DEPLOYED_COMMIT of ["unknown", "", undefined]) {
+      const { status, body } = await getHealth({ DEPLOYED_COMMIT });
+      expect(body.version).toBe("unknown");
+      expect({ status, ok: body.ok }).toEqual({ status: 200, ok: true });
+    }
   });
 });

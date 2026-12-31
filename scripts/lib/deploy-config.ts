@@ -22,6 +22,9 @@ export const DATABASE_ID_KEY = "D1_DATABASE_ID";
 /** The template's stand-in for the database id: not a real id, so a raw deploy fails before it changes anything. */
 export const DATABASE_ID_PLACEHOLDER = "set-D1_DATABASE_ID-in-.dev.vars";
 
+/** The built config's var holding the short code of the commit being deployed (#272). Never in the template or `.dev.vars`. */
+export const DEPLOYED_COMMIT_KEY = "DEPLOYED_COMMIT";
+
 /** Vars a Worker can't run without: a blank one deploys fine and then silently does nothing. */
 export const REQUIRED_VARS = [
   "EH_BUSINESS_ID",
@@ -214,6 +217,7 @@ export function compareWithLive(
   const liveVars = new Map(live.filter((b) => b.type === "plain_text").map((b) => [b.name, b.text ?? ""]));
   // Both sides' names: a deploy also removes a setting that's only on the live Worker.
   const varChanges = [...new Set([...Object.keys(rendered.vars), ...liveVars.keys()])]
+    .filter((name) => name !== DEPLOYED_COMMIT_KEY) // changes with every update, and isn't a setting
     .map((name) => ({ name, live: liveVars.get(name) ?? "", next: rendered.vars[name] ?? "" }))
     .filter(({ live, next }) => live !== next);
   return {

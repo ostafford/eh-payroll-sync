@@ -553,7 +553,7 @@ either. Everything below works with the Cloudflare membership alone:
 
 | What | How |
 |---|---|
-| Health | `curl https://<worker>.workers.dev/health`: public, no login |
+| Health | `curl https://<worker>.workers.dev/health`: public, no login. `version` is the short code of the commit the copy was deployed from: open `https://github.com/ostafford/eh-payroll-sync/commit/<version>` to see it. The copy has everything merged up to that commit and nothing merged later. `unknown` means the deploy couldn't read a commit; no `version` at all means the copy is from before this was added (#272). Edits made on the client's computer and never committed don't show |
 | Emergency stop / resume | `npx wrangler queues pause-delivery eh-payroll-sync-queue` (`resume-delivery` to undo); see [Emergency stop](#emergency-stop) |
 | Live logs | `npx wrangler tail eh-payroll-sync`, or the dashboard: Workers & Pages → eh-payroll-sync → Logs |
 | Database | Dashboard → D1 → `eh-payroll-sync` → Console, read-only queries only |

@@ -19,11 +19,14 @@ export interface HealthEnv {
   FIELD_MAP_CLIENT?: string;
   EH_BUSINESS_ID: string;
   LEAVE_SYNC?: string;
+  DEPLOYED_COMMIT?: string;
 }
 
 export interface Health {
   ok: boolean;
   service: "eh-payroll-sync";
+  /** Short code of the commit that was deployed, or "unknown". Public, so nothing more about the copy goes here. */
+  version: string;
   time: string;
   d1: "ok" | "error";
   /** "ok", or the reason the client's field-map failed to load. */
@@ -82,6 +85,7 @@ export async function buildHealth(env: HealthEnv): Promise<Health> {
   return {
     ok: d1 === "ok" && fieldMap === "ok",
     service: "eh-payroll-sync",
+    version: env.DEPLOYED_COMMIT || "unknown",
     time: new Date().toISOString(),
     d1,
     fieldMap,
