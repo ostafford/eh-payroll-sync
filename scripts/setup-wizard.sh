@@ -696,6 +696,8 @@ webhook_stage() {
           warn "couldn't read $WORKER_URL/health at any point in the wait, so the wizard"
           warn "can't tell whether the delivery arrived. Open that address once it answers:"
           warn "if ops.webhookAccepted there is above $before, it did."
+          warn "If ops.webhookRejected is above $rej_before, it arrived with the wrong secret: run"
+          warn "./scripts/setup-wizard.sh --stage webhook."
           SKIPPED+=("Confirm the first webhook delivery (docs/RUNBOOK.md 'Verify')") ;;
         *)
           warn "no delivery seen in 90s. Usual causes:"
@@ -735,7 +737,7 @@ if [[ "$STAGE_ONLY" == "webhook" ]]; then
   fi
   # 503 still answers: /health reports a problem with JSON, it doesn't go quiet.
   if [[ "$(health_body)" != *'"ok":'* ]]; then
-    fail "Nothing answers at $WORKER_URL/health: is the sync deployed? Nothing was changed."; exit 1
+    fail "Nothing answers at $WORKER_URL/health within 5 seconds: is the sync deployed? If it is, try again. Nothing was changed."; exit 1
   fi
   webhook_stage
   if (( ${#SKIPPED[@]} )); then

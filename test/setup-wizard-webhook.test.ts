@@ -194,6 +194,7 @@ describe("setup wizard, --stage webhook", () => {
     const r = wizard({ env: { NO_HEALTH: "1" } });
     expect(r.status).not.toBe(0);
     expect(r.stdout).toContain(`Nothing answers at ${URL_}/health`);
+    expect(r.stdout).toContain("If it is, try again");
     expect(r.connecteam).toEqual([]);
   });
 
@@ -265,7 +266,8 @@ describe("setup wizard, live delivery check (#282)", () => {
   ])("says it couldn't look, and blames nothing, when for the whole wait %s (#284)", (_, failed) => {
     const r = check([counts(7), counts(7), counts(7), failed]);
     expect(r.stdout).toContain(`couldn't read ${URL_}/health at any point in the wait`);
-    expect(r.stdout).toContain("ops.webhookAccepted there is above 7");
+    expect(r.stdout).toContain("ops.webhookAccepted there is above 7, it did.");
+    expect(r.stdout).toContain("ops.webhookRejected is above 0, it arrived with the wrong secret");
     expect(r.stdout).not.toContain("no delivery seen");
     expect(r.stdout).not.toContain("Usual causes");
     expect(r.stdout.slice(r.stdout.indexOf("still to do by hand:"))).toContain(TODO);

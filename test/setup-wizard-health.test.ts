@@ -1,8 +1,8 @@
 /**
  * How the wizard reads the deployed Worker's `/health` (#278): it answers 503,
  * with the reason in the body, when the sync isn't healthy. Runs the wizard's
- * own functions, cut from the script, with a stub `curl` first on PATH, so
- * nothing reaches a real Worker.
+ * own functions, cut from the script, with a stub `curl` first on PATH or, for
+ * the time limit, a server on this computer, so nothing reaches a real Worker.
  */
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
