@@ -342,10 +342,13 @@ show_wr_tail() {
   note "Full output: ${WIZARD_DETAILS#"$PWD"/}"
 }
 
+# No -f on any /health call here: a sync that isn't ok answers 503, with what
+# is wrong in the body (#278).
+
 # health_num KEY: print the deployed Worker's /health ops.KEY as an integer
 # (0 if the field is absent or /health is unreachable). Needs $WORKER_URL.
 health_num() {
-  curl -fsS "${WORKER_URL}/health" 2>/dev/null | node -e '
+  curl -sS "${WORKER_URL}/health" 2>/dev/null | node -e '
     const key = process.argv[1];
     let s = ""; process.stdin.on("data", d => s += d).on("end", () => {
       try { process.stdout.write(String(Number((JSON.parse(s).ops || {})[key] || 0))); }
@@ -356,12 +359,54 @@ health_num() {
 # health_str KEY: print the deployed Worker's /health ops.KEY as a string
 # (empty if absent, null or /health is unreachable). Needs $WORKER_URL.
 health_str() {
-  curl -fsS "${WORKER_URL}/health" 2>/dev/null | node -e '
+  curl -sS "${WORKER_URL}/health" 2>/dev/null | node -e '
     const key = process.argv[1];
     let s = ""; process.stdin.on("data", d => s += d).on("end", () => {
       try { const v = (JSON.parse(s).ops || {})[key]; process.stdout.write(v == null ? "" : String(v)); }
       catch (e) { process.stdout.write(""); }
     });' "$1" 2>/dev/null || printf ''
+}
+
+# health_state: print "ok" when the deployed Worker is healthy, or else what is
+# wrong on one line. Never fails. Needs $WORKER_URL.
+health_state() {
+  curl -sS "$WORKER_URL/health" 2>/dev/null | node -e '
+    let s = ""; process.stdin.on("data", d => s += d).on("end", () => {
+      if (!s.trim()) return console.log("no answer");
+      let h = null; try { h = JSON.parse(s); } catch {}
+      if (typeof h?.ok !== "boolean") return console.log("unreadable");
+      console.log(h.ok && h.d1 === "ok" && h.fieldMap === "ok" ? "ok" : `d1: ${h.d1}, field map: ${h.fieldMap}`.replace(/\s+/g, " "));
+    });' || true
+}
+
+# health_check: tell the person what health_state found.
+health_check() {
+  local health
+  health=$(health_state)
+  if [[ "$health" == "ok" ]]; then
+    ok "Health check passed: the database and the field map are OK."
+  else
+    warn "The health check didn't pass (${health:-no answer}) - open $WORKER_URL/health to see why."
+  fi
+}
+
+# next_steps SWEEP_AT: what to try now that setup is done. SWEEP_AT is empty
+# until the first approval check has run. Needs $WORKER_URL.
+next_steps() {
+  local sweep_at="$1" health="ok"
+  [[ -z "${WORKER_URL:-}" ]] || health=$(health_state)
+  if [[ "$health" != "ok" ]]; then
+    warn "The health check isn't passing (${health:-no answer}). Until it does, approved people may not reach Employment Hero."
+    say "Next: put that right before you approve a test onboarding pack. $WORKER_URL/health shows when it's fixed."
+    return
+  fi
+  if [[ -n "$sweep_at" ]]; then
+    say "Next: approve a test onboarding pack; the employee appears in Employment Hero within ~1 minute."
+  else
+    say "Next: approve a test onboarding pack. The first approval check can take up to 15 minutes"
+    say "to start after a first deploy; once ops.lastSweepOkAt shows a time on"
+    say "$WORKER_URL/health, approvals appear in Employment Hero within ~1 minute."
+  fi
 }
 
 # ── session log (#83) ─────────────────────────────────────────────────────
@@ -1016,12 +1061,7 @@ fi
 WORKER_URL=$(printf '%s' "$WR_OUT" | grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' | head -1 || true)
 if [[ -n "$WORKER_URL" ]]; then
   ok "Deployed: $WORKER_URL"
-  health=$(curl -fsS "$WORKER_URL/health" 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const h=JSON.parse(s);console.log(h.ok&&h.d1==="ok"&&h.fieldMap==="ok"?"ok":`d1: ${h.d1}, field map: ${h.fieldMap}`)}catch(e){console.log("unreadable")}})' || true)
-  if [[ "$health" == "ok" ]]; then
-    ok "Health check passed: the database and the field map are OK."
-  else
-    warn "The health check didn't pass (${health:-no answer}) - open $WORKER_URL/health to see why."
-  fi
+  health_check
 else
   warn "Couldn't read the sync's address from the deploy - find it in the Cloudflare dashboard (Workers)."
   note "Full output: ${WIZARD_DETAILS#"$PWD"/}"
@@ -1063,12 +1103,6 @@ if [[ -n "${WORKER_URL:-}" ]]; then
 fi
 
 finish
-if [[ -n "$sweep_at" ]]; then
-  say "Next: approve a test onboarding pack; the employee appears in Employment Hero within ~1 minute."
-else
-  say "Next: approve a test onboarding pack. The first approval check can take up to 15 minutes"
-  say "to start after a first deploy; once ops.lastSweepOkAt shows a time on"
-  say "$WORKER_URL/health, approvals appear in Employment Hero within ~1 minute."
-fi
+next_steps "$sweep_at"
 say "Profile edits after that sync within seconds (the webhook)."
 say "Ongoing updates: scripts/update.sh"
