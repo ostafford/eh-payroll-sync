@@ -132,10 +132,9 @@ describe("update.sh", () => {
     expect(run.stdout).not.toContain("update complete");
   });
 
-  // Whatever curl itself complains about still shows.
-  it("stops with an error when /health isn't ok", () => {
-    const error = "curl: (22) The requested URL returned error: 503";
-    const run = update("abc1234", { health: `echo "${error}" >&2; exit 22` });
+  it("stops and shows curl's own error when /health can't be reached", () => {
+    const error = "curl: (7) Failed to connect to eh-payroll-sync.acme.workers.dev port 443";
+    const run = update("abc1234", { health: `echo "${error}" >&2; exit 7` });
     expect(run.status).not.toBe(0);
     expect(run.stderr).toContain(error);
     expect(run.stdout).not.toContain("update complete");
