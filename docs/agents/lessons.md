@@ -57,6 +57,6 @@ back. To count them: `grep -c '^- \[' docs/agents/lessons.md`.
 ## The list
 
 - [testing] Before trusting a try-out against `wrangler dev`, check that its port was free and that `/health` shows the data you put in. Stopping `npx wrangler dev` leaves the server itself running, so the next try quietly used the last one's empty database. (#282, 2026-12-31)
-- [setup] When a fix lets a script read a value it couldn't before, follow that value to every message it decides. Once the wizard could read a 503 from `/health`, it saw the first approval check had run and promised a new employee "within ~1 minute" from a sync that couldn't send anyone. (#278, 2026-12-31)
+- [setup] When a fix changes when a script can or can't read a value, follow that value to every message it decides, and check each message for every outcome. Once the wizard could read a 503 from `/health`, it saw the first approval check had run and promised a new employee "within ~1 minute" from a sync that couldn't send anyone; once reads had a time limit, a slow Worker was called not deployed. (#278, #284, 2026-12-31)
 - [testing] Before stubbing a reply from our own Worker, read what it really sends, status code included. A stub had `/health` answer 200 when not ok; the Worker sends 503, so the test checked a message no client can see. (#273, 2026-12-31)
 - [testing] When a test runs a script, check its exit status, not that stderr is empty. A harmless Node warning failed the test, and `update.sh` runs `npm test`, so it would stop a client's update. (#272, 2026-12-31)

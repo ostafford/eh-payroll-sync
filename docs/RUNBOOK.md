@@ -474,7 +474,9 @@ the sweep doesn't use the webhook.
 > going up means a delivery arrived but its `secretKey` doesn't match
 > `CT_WEBHOOK_SECRET` (run `./scripts/setup-wizard.sh --stage webhook`, or `PUT` the secret as above). Nothing after 90 s
 > usually means a wrong URL, a disabled webhook, or an unmapped field — inspect
-> with `npx wrangler tail --format pretty`.
+> with `npx wrangler tail --format pretty`. If the wizard says it couldn't read
+> `/health` at any point, it doesn't know whether the delivery arrived: check the
+> count yourself once `/health` answers.
 
 > **Signature scheme (confirmed against a real delivery, #22).**
 > Connecteam webhook `webhookVersion: 1` does **not** sign the body. It sends the

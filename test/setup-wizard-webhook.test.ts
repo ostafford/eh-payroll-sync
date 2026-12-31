@@ -38,6 +38,8 @@ type Opts = {
   webhooks?: Hook[];
   /** What `/health` answers, one per read; the last one repeats. `null` is no answer. */
   health?: (string | null)[];
+  /** How many seconds each `/health` read takes, on the test's own clock. */
+  healthSeconds?: number;
   env?: Record<string, string>;
   input?: string;
 };
@@ -55,8 +57,12 @@ function wizard(opts: Opts = {}) {
   const curlLog = join(dir, "curl.log");
   const health = join(dir, "health.txt");
   writeFileSync(health, (opts.health ?? ['{"ok":true,"ops":{}}']).map((h) => `${h ?? ""}\n`).join(""));
-  // The live delivery check waits 90 seconds in all; the test doesn't.
-  writeFileSync(join(bin, "sleep"), "#!/usr/bin/env bash\n", { mode: 0o755 });
+  // The live delivery check waits 90 seconds in all; the test doesn't: only this clock moves.
+  const clock = join(dir, "clock.txt");
+  writeFileSync(clock, "1000\n");
+  const tick = (seconds: string) => `echo $(( $(cat "${clock}") + ${seconds} )) > "${clock}"`;
+  writeFileSync(join(bin, "sleep"), `#!/usr/bin/env bash\n${tick("$1")}\n`, { mode: 0o755 });
+  writeFileSync(join(bin, "date"), `#!/usr/bin/env bash\n[[ "$*" == "+%s" ]] && exec cat "${clock}"\nPATH="\${PATH#*:}" exec date "$@"\n`, { mode: 0o755 });
   writeFileSync(
     join(bin, "npm"),
     `#!/usr/bin/env bash
@@ -80,6 +86,7 @@ url="\${args[\${#args[@]}-1]}"
 printf '%s %s %s\\n' "$method" "$url" "$body" >> "${curlLog}"
 case "$method $url" in
   "GET ${URL_}/health") [[ -n "\${NO_HEALTH:-}" ]] && exit 7
+    ${tick(String(opts.healthSeconds ?? 0))}
     n=$(grep -c "^GET ${URL_}/health" "${curlLog}"); total=$(grep -c "" "${health}")
     reply=$(sed -n "$(( n < total ? n : total ))p" "${health}")
     [[ -n "$reply" ]] || exit 7
@@ -111,7 +118,7 @@ esac
     }
   };
   const curl = lines(curlLog);
-  return { ...r, npm: lines(npmLog), curl, connecteam: curl.filter((c) => c.includes("api.connecteam.com")) };
+  return { ...r, seconds: Number(lines(clock)[0]) - 1000, npm: lines(npmLog), curl, connecteam: curl.filter((c) => c.includes("api.connecteam.com")) };
 }
 
 describe("setup wizard, --stage webhook", () => {
@@ -187,6 +194,7 @@ describe("setup wizard, --stage webhook", () => {
     const r = wizard({ env: { NO_HEALTH: "1" } });
     expect(r.status).not.toBe(0);
     expect(r.stdout).toContain(`Nothing answers at ${URL_}/health`);
+    expect(r.stdout).toContain("If it is, try again");
     expect(r.connecteam).toEqual([]);
   });
 
@@ -249,6 +257,39 @@ describe("setup wizard, live delivery check (#282)", () => {
     expect(r.stdout).toContain(TODO);
     expect(r.stdout).not.toContain(ACCEPTED);
     expect(r.status).toBe(1);
+  });
+
+  it.each([
+    ["nothing answers", null],
+    ["the answer isn't JSON", "error code: 1101"],
+    ["the database can't be read", NO_OPS],
+  ])("says it couldn't look, and blames nothing, when for the whole wait %s (#284)", (_, failed) => {
+    const r = check([counts(7), counts(7), counts(7), failed]);
+    expect(r.stdout).toContain(`couldn't read ${URL_}/health at any point in the wait`);
+    expect(r.stdout).toContain("ops.webhookAccepted there is above 7, it did.");
+    expect(r.stdout).toContain("ops.webhookRejected is above 0, it arrived with the wrong secret");
+    expect(r.stdout).not.toContain("no delivery seen");
+    expect(r.stdout).not.toContain("Usual causes");
+    expect(r.stdout.slice(r.stdout.indexOf("still to do by hand:"))).toContain(TODO);
+    expect(r.status).toBe(1);
+  });
+
+  it.each([
+    ["accepted", [null, counts(7)]],
+    ["rejected", [counts(7), null]],
+  ])("still lists the usual causes when only one reading worked, with the first %s count missing (#284)", (_, first) => {
+    const r = check([counts(7), counts(7), counts(7), ...first, null]);
+    expect(r.stdout).toContain("no delivery seen in 90s. Usual causes:");
+    expect(r.stdout).toContain(TODO);
+    expect(r.status).toBe(1);
+  });
+
+  it("counts the time slow reads take towards the 90 seconds (#284)", () => {
+    const r = wizard({ health: [counts(7)], healthSeconds: 5, input: "y\n" });
+    expect(r.stdout).toContain("no delivery seen in 90s");
+    // Three reads come before the wait, and a round already under way finishes.
+    expect(r.seconds).toBeGreaterThanOrEqual(15 + 90);
+    expect(r.seconds).toBeLessThanOrEqual(15 + 90 + 15);
   });
 
   it("sees the first delivery ever, from a count of 0", () => {

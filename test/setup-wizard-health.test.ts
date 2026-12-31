@@ -1,11 +1,12 @@
 /**
  * How the wizard reads the deployed Worker's `/health` (#278): it answers 503,
  * with the reason in the body, when the sync isn't healthy. Runs the wizard's
- * own functions, cut from the script, with a stub `curl` first on PATH, so
- * nothing reaches a real Worker.
+ * own functions, cut from the script, with a stub `curl` first on PATH or, for
+ * the time limit, a server on this computer, so nothing reaches a real Worker.
  */
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -45,20 +46,25 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(bin, { recursive: true, force: true }));
 
-/** Runs `call` as the wizard would, with this stub `curl`; the wizard carrying on is part of the check. */
+/** Runs `call` as the wizard would, with this stub `curl`. */
 function run(call: string, curl: string): string {
   writeFileSync(join(bin, "curl"), `#!/usr/bin/env bash\n[[ "\${@: -1}" == "${WORKER_URL}/health" ]] || exit 6\n${curl}\n`, { mode: 0o755 });
+  return runAt(WORKER_URL, call);
+}
+
+/** Runs `call` as the wizard would; the wizard carrying on is part of the check. */
+function runAt(workerUrl: string, call: string): string {
   const lines = [
     "set -euo pipefail",
     "DIM= RESET= YELLOW= GREEN=",
-    `WORKER_URL=${WORKER_URL}`,
-    ...["ok", "warn", "say", "health_num", "health_str", "health_state", "health_check", "next_steps"].map(fn),
+    `WORKER_URL=${workerUrl}`,
+    ...["ok", "warn", "say", "health_body", "health_num", "health_str", "health_state", "health_check", "next_steps"].map(fn),
     call,
     `printf '\\nCARRIED-ON'`,
   ];
   const r = spawnSync("bash", ["-c", lines.join("\n")], {
     encoding: "utf8",
-    env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, NO_PROXY: "127.0.0.1", no_proxy: "127.0.0.1" },
     timeout: 10_000,
   });
   expect(r.status, r.stderr).toBe(0);
@@ -124,6 +130,29 @@ describe("setup wizard, reading one value from /health", () => {
     ["the report has no such count", '{"ok":true,"ops":{}}'],
   ])("gives 0 when %s", (_, body) => {
     expect(run("health_num webhookAccepted", answers(200, body))).toBe("0");
+  });
+});
+
+describe("setup wizard, when /health stops answering (#284)", () => {
+  // The real curl. While runAt blocks this process, the system still accepts the connection and nothing answers it.
+  it("gives up on every kind of read after a few seconds", async () => {
+    const server = createServer();
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const out = runAt(url, `for read in "health_num webhookAccepted" "health_str lastSweepOkAt" health_state; do echo "[$read: $($read)]" & done; wait`);
+      expect(out.split("\n").sort()).toEqual(["[health_num webhookAccepted: ]", "[health_state: no answer]", "[health_str lastSweepOkAt: ]"]);
+    } finally {
+      server.close();
+    }
+  }, 15_000);
+
+  it("takes an answer cut off part-way for no answer", () => {
+    expect(run("health_state", `printf '{"ok":true,'; exit 28`)).toBe("no answer");
+  });
+
+  it("reads /health in one place, so no read misses the time limit", () => {
+    expect(script.match(/^(?!\s*#).*\bcurl\b.*\/health/gm)).toHaveLength(1);
   });
 });
 
