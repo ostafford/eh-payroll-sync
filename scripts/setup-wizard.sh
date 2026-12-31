@@ -670,10 +670,9 @@ webhook_stage() {
   wh_out=$(ct_api "/settings/v1/webhooks" | node -e '
     const target = process.argv[1];
     let s = ""; process.stdin.on("data", d => s += d).on("end", () => {
-      let ours = [], read = 0;
+      let ours = [], read = false;
       try {
         const webhooks = JSON.parse(s).data?.webhooks;
-        if (Array.isArray(webhooks)) read = 1;
         const list = webhooks || [];
         if (list.length === 0) console.log("   (none returned - inspect GET /settings/v1/webhooks by hand)");
         for (const w of list) {
@@ -683,9 +682,10 @@ webhook_stage() {
           console.log(`   ${mine ? "->" : "  "} ${w.id}  ${w.url}  events: ${(w.eventTypes || []).join(",") || "?"}  ${state}`);
         }
         if (ours.length) console.log("   (-> = this Worker)");
+        read = Array.isArray(webhooks);
       } catch (e) { console.log("   (could not parse the webhook list)"); }
-      const status = ours.length === 0 ? "missing" : ours.every(w => w.isDisabled === true) ? "disabled" : "ok";
-      console.log(`STATUS=${status} READ=${read} COUNT=${ours.length} DISABLED_IDS=${ours.filter(w => w.isDisabled === true).map(w => w.id).join(",")}`);
+      const status = !read ? "unread" : ours.length === 0 ? "missing" : ours.every(w => w.isDisabled === true) ? "disabled" : "ok";
+      console.log(`STATUS=${status} COUNT=${ours.length} DISABLED_IDS=${ours.filter(w => w.isDisabled === true).map(w => w.id).join(",")}`);
     })' "$WEBHOOK_TARGET")
   printf '%s\n' "$wh_out" | sed '$d'
   wh_summary=$(printf '%s\n' "$wh_out" | tail -n1)
@@ -705,10 +705,12 @@ webhook_stage() {
   fi
   if [[ "$wh_status" == "missing" && -n "${WORKER_URL:-}" ]]; then
     warn "No webhook points at $WEBHOOK_TARGET - profile edits won't sync. See docs/RUNBOOK.md step 6."
-    # Only if the list was really read, and registering didn't already leave a line (#291).
-    if [[ "$wh_summary" == *" READ=1 "* ]] && (( ${#SKIPPED[@]} == todos_before )); then
+    # Unless registering or updating it already left a line (#291).
+    if (( ${#SKIPPED[@]} == todos_before )); then
       SKIPPED+=("Connecteam webhook - no webhook points at $WEBHOOK_TARGET, so profile edits won't sync: register it (docs/RUNBOOK.md step 6)")
     fi
+  elif [[ "$wh_status" == "unread" && -n "${WORKER_URL:-}" ]]; then
+    warn "Couldn't read Connecteam's webhook list, so the wizard can't tell whether the webhook is there. See docs/RUNBOOK.md step 6."
   fi
 
   # Close the loop: prove Connecteam is actually delivering to the Worker now,
