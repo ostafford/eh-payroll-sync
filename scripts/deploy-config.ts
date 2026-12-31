@@ -33,6 +33,7 @@ import { appendFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import {
   DEPLOY_CONFIG_PATH,
   DATABASE_ID_KEY,
+  DEPLOYED_COMMIT_KEY,
   compareWithLive,
   missingLeaveSecrets,
   missingSecrets,
@@ -77,6 +78,20 @@ function wrangler(args: string[], input?: string): string {
   } catch (e) {
     const err = e as { stdout?: string; stderr?: string };
     throw new Error(`${err.stdout ?? ""}\n${err.stderr ?? ""}`);
+  }
+}
+
+/** The short code of the commit in this folder, or "unknown": a copy without git still deploys. */
+function deployedCommit(): string {
+  try {
+    // --show-cdup's line is blank only at the top of a repo: a copy inside another project's repo isn't at that commit.
+    const out = execFileSync("git", ["rev-parse", "--show-cdup", "--short=7", "HEAD"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    return /^\n([0-9a-f]{7,40})\n$/.exec(out)?.[1] ?? "unknown";
+  } catch {
+    return "unknown";
   }
 }
 
@@ -125,7 +140,9 @@ if (leaveTypesProblems.length > 0 && (rendered.vars.LEAVE_SYNC || !isJson(leaveT
   stop("✗ The Leave type mapping can't be deployed:", ...leaveTypesProblems.map((p) => `    ${p}`));
 }
 
-writeFileSync(DEPLOY_CONFIG_PATH, `${JSON.stringify(rendered.config, null, 2)}\n`);
+const commit = deployedCommit();
+const config = { ...rendered.config, vars: { ...rendered.vars, [DEPLOYED_COMMIT_KEY]: commit } };
+writeFileSync(DEPLOY_CONFIG_PATH, `${JSON.stringify(config, null, 2)}\n`);
 console.log(`✓ ${DEPLOY_CONFIG_PATH} written (database ${rendered.databaseId}).`);
 if (rendered.vars.LEAVE_SYNC) console.log(`✓ Leave balances: ${rendered.vars.LEAVE_SYNC}.`);
 if (unrecognisedLeaveSync(devVars.LEAVE_SYNC)) {

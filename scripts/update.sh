@@ -54,4 +54,6 @@ else
   echo "  (could not read the deployed URL — check $url/health manually)" >&2
 fi
 
-echo "✓ update complete"
+# From the config, not /health: the old Worker can still answer just after a deploy.
+version=$(node -p 'JSON.parse(require("fs").readFileSync("wrangler.deploy.json", "utf8")).vars.DEPLOYED_COMMIT')
+echo "✓ update complete (version: $version)"

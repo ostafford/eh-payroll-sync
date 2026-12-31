@@ -47,6 +47,9 @@ export interface Env {
   /** Short slug identifying this client on the shared relay (e.g. "acme"). */
   INTEGRATOR_CLIENT_ID?: string;
 
+  /** Short code of the deployed commit, or "unknown". `scripts/deploy-config.ts` sets it on every deploy (#272). */
+  DEPLOYED_COMMIT?: string;
+
   /** Leave balances (ADR-0017): `off` (also unset, or anything unrecognised), `preview` or `on`. */
   LEAVE_SYNC?: string;
   /** Only bound when leave isn't off. */
