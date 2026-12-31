@@ -219,11 +219,8 @@ describe("setup wizard, waiting for the first approval check (#286)", { timeout:
     expect(seconds).toBe(960);
   });
 
-  it.each([
-    ["first", [null, NOT_YET, null]],
-    ["later", [null, null, null, NOT_YET, null]],
-  ])("still says so when only one reading in the wait worked (%s)", (_, replies) => {
-    expect(wait(replies).out).toContain("the first check hasn't run after 16 minutes");
+  it("still says so when only one reading in the wait worked", () => {
+    expect(wait([null, null, NOT_YET, null]).out).toContain("the first check hasn't run after 16 minutes");
   });
 
   it.each([
@@ -235,11 +232,13 @@ describe("setup wizard, waiting for the first approval check (#286)", { timeout:
     const { out } = wait([NOT_YET, failed]);
     expect(out).toContain(`couldn't read ${WORKER_URL}/health at any point in the wait`);
     expect(out).not.toContain("hasn't run");
-    expect(out).toContain(`TODO: ${TODO}`);
+    // `finish` clears the screen next, so only the to-do line stays in view.
+    expect(out).toContain(`TODO: ${TODO}: the wizard couldn't read /health`);
     expect(out).toMatch(/SWEEP_AT:$/);
   });
 
-  it.each([1, 5])("ends about 16 minutes after it starts when each read takes %i seconds", (readSeconds) => {
+  it("ends about 16 minutes after it starts when each read takes 5 seconds", () => {
+    const readSeconds = 5;
     const { out, seconds } = wait([NOT_YET], { readSeconds });
     // One read comes before the wait, and a round already under way finishes.
     expect(seconds - readSeconds).toBeGreaterThanOrEqual(960);

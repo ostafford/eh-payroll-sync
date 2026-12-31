@@ -178,7 +178,7 @@ describe("update.sh", () => {
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     try {
       const silent = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-      const health = `args=("$@"); args[$# - 1]="${silent}/health"; PATH="\${PATH#*:}" exec curl --noproxy '*' "\${args[@]}"`;
+      const health = `args=("$@"); args[$# - 1]="${silent}/health"; PATH="\${PATH#*:}"; exec curl --noproxy '*' "\${args[@]}"`;
       const run = update("abc1234", { health });
       expect(run.signal).toBeNull();
       expect(run.status).toBe(1);

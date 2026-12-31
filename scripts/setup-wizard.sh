@@ -436,12 +436,14 @@ first_check_wait() {
   if [[ -n "$looked" ]]; then
     warn "the first check hasn't run after 16 minutes. Check $WORKER_URL/health:"
     warn "ops.lastSweepOkAt should show a time; if it stays empty, see docs/RUNBOOK.md 'Verify'."
+    SKIPPED+=("Confirm the first approval check ran (ops.lastSweepOkAt on /health)")
   else
     warn "couldn't read $WORKER_URL/health at any point in the wait, so the wizard"
     warn "can't tell whether the first check has run. Open that address once it answers:"
     warn "ops.lastSweepOkAt should show a time; if it stays empty, see docs/RUNBOOK.md 'Verify'."
+    # `finish` clears the screen next, so the to-do line has to say it too.
+    SKIPPED+=("Confirm the first approval check ran: the wizard couldn't read /health (ops.lastSweepOkAt there should show a time)")
   fi
-  SKIPPED+=("Confirm the first approval check ran (ops.lastSweepOkAt on /health)")
 }
 
 # next_steps SWEEP_AT: what to try now that setup is done. SWEEP_AT is empty
