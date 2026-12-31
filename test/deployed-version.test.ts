@@ -6,6 +6,7 @@
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -106,6 +107,7 @@ describe("update.sh", () => {
       cwd: dir,
       env: { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}` },
       encoding: "utf8",
+      timeout: 15_000,
     });
   }
 
@@ -169,6 +171,23 @@ describe("update.sh", () => {
     expect(run.stderr).not.toMatch(/^\s+at /m);
     expect(run.stdout).not.toContain("update complete");
   });
+
+  // The real curl. While spawnSync blocks this process, the system still accepts the connection and nothing answers it.
+  it("gives up on a /health that accepts the connection and never answers (#286)", async () => {
+    const server = createServer();
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const silent = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const health = `args=("$@"); args[$# - 1]="${silent}/health"; PATH="\${PATH#*:}"; exec curl --noproxy '*' "\${args[@]}"`;
+      const run = update("abc1234", { health });
+      expect(run.signal).toBeNull();
+      expect(run.status).toBe(1);
+      expect(run.stderr).toContain("couldn't read /health: no answer");
+      expect(run.stdout).not.toContain("update complete");
+    } finally {
+      server.close();
+    }
+  }, 20_000);
 
   it("shows what answered in place of /health", () => {
     const run = update("abc1234", { health: answers(500, "error code: 1101") });

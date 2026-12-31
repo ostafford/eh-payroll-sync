@@ -47,13 +47,13 @@ beforeEach(() => {
 afterEach(() => rmSync(bin, { recursive: true, force: true }));
 
 /** Runs `call` as the wizard would, with this stub `curl`. */
-function run(call: string, curl: string): string {
+function run(call: string, curl: string, timeout?: number): string {
   writeFileSync(join(bin, "curl"), `#!/usr/bin/env bash\n[[ "\${@: -1}" == "${WORKER_URL}/health" ]] || exit 6\n${curl}\n`, { mode: 0o755 });
-  return runAt(WORKER_URL, call);
+  return runAt(WORKER_URL, call, timeout);
 }
 
 /** Runs `call` as the wizard would; the wizard carrying on is part of the check. */
-function runAt(workerUrl: string, call: string): string {
+function runAt(workerUrl: string, call: string, timeout = 10_000): string {
   const lines = [
     "set -euo pipefail",
     "DIM= RESET= YELLOW= GREEN=",
@@ -65,7 +65,7 @@ function runAt(workerUrl: string, call: string): string {
   const r = spawnSync("bash", ["-c", lines.join("\n")], {
     encoding: "utf8",
     env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, NO_PROXY: "127.0.0.1", no_proxy: "127.0.0.1" },
-    timeout: 10_000,
+    timeout,
   });
   expect(r.status, r.stderr).toBe(0);
   expect(r.stdout).toMatch(/\nCARRIED-ON$/);
@@ -153,6 +153,103 @@ describe("setup wizard, when /health stops answering (#284)", () => {
 
   it("reads /health in one place, so no read misses the time limit", () => {
     expect(script.match(/^(?!\s*#).*\bcurl\b.*\/health/gm)).toHaveLength(1);
+  });
+});
+
+// A whole wait starts a few hundred short processes, so allow for a slow computer.
+describe("setup wizard, waiting for the first approval check (#286)", { timeout: 60_000 }, () => {
+  const TODO = "Confirm the first approval check ran";
+  const NOT_YET = '{"ok":true,"d1":"ok","fieldMap":"ok","ops":{"lastSweepOkAt":null}}';
+  const NO_OPS = '{"ok":false,"d1":"error","fieldMap":"ok","ops":null}';
+  const RAN = report("ok", "ok");
+
+  /**
+   * Runs the wait on its own clock, which only `sleep` and slow reads move.
+   * `replies` are what `/health` answers, one per read; the last one repeats, and
+   * `null` is no answer. The first is the read before the wait is offered.
+   */
+  function wait(replies: (string | null)[], { readSeconds = 0, reply = "y" } = {}) {
+    const file = (name: string) => join(bin, name);
+    const tick = (seconds: string) => `echo $(( $(cat "${file("clock")}") + ${seconds} )) > "${file("clock")}"`;
+    writeFileSync(file("clock"), "1000\n");
+    writeFileSync(file("reads"), "");
+    writeFileSync(file("replies"), replies.map((r) => `${r ?? ""}\n`).join(""));
+    writeFileSync(file("sleep"), `#!/usr/bin/env bash\n${tick("$1")}\n`, { mode: 0o755 });
+    writeFileSync(file("date"), `#!/usr/bin/env bash\n[[ "$*" == "+%s" ]] || exit 1\ncat "${file("clock")}"\n`, { mode: 0o755 });
+    const curl = `
+      echo read >> "${file("reads")}"; ${tick(String(readSeconds))}
+      n=$(grep -c "" "${file("reads")}")
+      reply=$(sed -n "$(( n < ${replies.length} ? n : ${replies.length} ))p" "${file("replies")}")
+      [[ -n "$reply" ]] || exit 28
+      printf '%s' "$reply"`;
+    const out = run(
+      [fn("confirm"), fn("first_check_wait"), "SKIPPED=()", `first_check_wait <<< "${reply}"`, `printf 'TODO: %s\\n' "\${SKIPPED[*]-}"`, `echo "SWEEP_AT: $sweep_at"`].join("\n"),
+      curl,
+      50_000,
+    );
+    return { out, seconds: Number(readFileSync(file("clock"), "utf8")) - 1000 };
+  }
+
+  it("doesn't offer to wait when the first check already ran", () => {
+    const { out, seconds } = wait([RAN]);
+    expect(out).not.toContain("Wait here");
+    expect(out).toContain(`SWEEP_AT: ${SWEPT}`);
+    expect(seconds).toBe(0);
+  });
+
+  it("doesn't wait when the answer is no", () => {
+    const { out, seconds } = wait([NOT_YET], { reply: "n" });
+    expect(out).toMatch(/SWEEP_AT:$/);
+    expect(seconds).toBe(0);
+  });
+
+  it("stops waiting once the check has run, whatever the reads before it did", () => {
+    const { out, seconds } = wait([null, NOT_YET, null, NO_OPS, RAN]);
+    expect(out).toContain(`the first approval check ran (${SWEPT})`);
+    expect(out).toContain(`SWEEP_AT: ${SWEPT}`);
+    expect(out).not.toContain(TODO);
+    expect(seconds).toBe(60);
+  });
+
+  it("says the check hasn't run when it could look and saw no time", () => {
+    const { out, seconds } = wait([NOT_YET]);
+    expect(out).toContain("the first check hasn't run after 16 minutes");
+    expect(out).toContain(`TODO: ${TODO}`);
+    expect(out).toMatch(/SWEEP_AT:$/);
+    expect(seconds).toBe(960);
+  });
+
+  it("still says so when only one reading in the wait worked", () => {
+    expect(wait([null, null, NOT_YET, null]).out).toContain("the first check hasn't run after 16 minutes");
+  });
+
+  it.each([
+    ["nothing answers", null],
+    ["the answer isn't JSON", "error code: 1101"],
+    ["the database can't be read", NO_OPS],
+  ])("says it couldn't look when for the whole wait %s", (_, failed) => {
+    // The read before the wait worked: only readings in the wait count.
+    const { out } = wait([NOT_YET, failed]);
+    expect(out).toContain(`couldn't read ${WORKER_URL}/health at any point in the wait`);
+    expect(out).not.toContain("hasn't run");
+    // `finish` clears the screen next, so only the to-do line stays in view.
+    expect(out).toContain(`TODO: ${TODO}: the wizard couldn't read /health`);
+    expect(out).toMatch(/SWEEP_AT:$/);
+  });
+
+  it("ends about 16 minutes after it starts when each read takes 5 seconds", () => {
+    const readSeconds = 5;
+    const { out, seconds } = wait([NOT_YET], { readSeconds });
+    // One read comes before the wait, and a round already under way finishes.
+    expect(seconds - readSeconds).toBeGreaterThanOrEqual(960);
+    expect(seconds - readSeconds).toBeLessThan(960 + 15 + readSeconds);
+    expect(out.match(/\d+ min /g)!.map((m) => parseInt(m))).toEqual(Array.from({ length: 16 }, (_, i) => i + 1));
+  });
+
+  it("runs before the wizard says what to try next", () => {
+    const call = script.search(/^\[\[ -z "\$\{WORKER_URL:-\}" \]\] \|\| first_check_wait$/m);
+    expect(call).toBeGreaterThan(-1);
+    expect(script.indexOf('\nnext_steps "$sweep_at"')).toBeGreaterThan(call);
   });
 });
 
