@@ -91,9 +91,12 @@ case "$method $url" in
     reply=$(sed -n "$(( n < total ? n : total ))p" "${health}")
     [[ -n "$reply" ]] || exit 7
     printf '%s' "$reply" ;;
-  "GET https://api.connecteam.com/settings/v1/webhooks") cat "${list}" ;;
+  "GET https://api.connecteam.com/settings/v1/webhooks")
+    [[ -n "\${LIST_REPLY+set}" ]] && { printf '%s' "$LIST_REPLY"; exit 0; }
+    cat "${list}" ;;
   "POST https://api.connecteam.com/settings/v1/webhooks")
     [[ -n "\${POST_FAILS:-}" ]] && { echo '{"detail":"bad request"}'; exit 0; }
+    [[ -n "\${POST_UNLISTED:-}" ]] && { echo '{"data":{"id":77}}'; exit 0; }
     node -e 'const f=process.argv[1];const j=JSON.parse(require("fs").readFileSync(f,"utf8"));j.data.webhooks.push({id:77,...JSON.parse(process.argv[2])});require("fs").writeFileSync(f,JSON.stringify(j))' "${list}" "$body"
     echo '{"data":{"id":77}}' ;;
   PUT*) echo '{"data":{}}' ;;
@@ -173,6 +176,35 @@ describe("setup wizard, --stage webhook", () => {
     expect(r.status).not.toBe(0);
     expect(r.stdout).toContain("could not confirm the webhook registered");
     expect(r.stdout).toContain("still to do by hand:");
+  });
+
+  describe("when Connecteam's list doesn't show this Worker's webhook (#291)", () => {
+    const todoList = (r: { stdout: string }) => r.stdout.split("still to do by hand:")[1] ?? "";
+    const MISSING = `no webhook points at ${TARGET}`;
+
+    it("says so in the to-do list, and exits 1, though registering it seemed to work", () => {
+      const r = wizard({ env: { POST_UNLISTED: "1" }, webhooks: [hook(3, { url: "https://other.example/hook" })] });
+      expect(r.stdout).toContain("registered webhook id 77");
+      expect(todoList(r)).toContain(MISSING);
+      expect(todoList(r)).toContain("docs/RUNBOOK.md step 6");
+      expect(r.status).toBe(1);
+    });
+
+    it("leaves one line, not two, when registering it already left one", () => {
+      const r = wizard({ env: { POST_FAILS: "1" } });
+      expect(r.stdout).toContain(`No webhook points at ${TARGET}`);
+      expect(todoList(r).match(/^ *- .*/gm)).toHaveLength(1);
+      expect(todoList(r)).toContain("Connecteam webhook - register by API");
+    });
+
+    it.each([
+      ["nothing", ""],
+      ["an error", '{"detail":"Unauthorized"}'],
+    ])("doesn't claim it's missing when the list couldn't be read: Connecteam answered %s", (_, reply) => {
+      const r = wizard({ env: { LIST_REPLY: reply } });
+      expect(r.stdout).not.toContain("still to do by hand:");
+      expect(r.status, r.stderr).toBe(0);
+    });
   });
 
   it("stops before Connecteam when the deploy settings don't check out against the live Worker", () => {
@@ -284,6 +316,14 @@ describe("setup wizard, live delivery check (#282)", () => {
     expect(todo).toContain("ops.webhookRejected was 3");
     expect(todo).toContain("run ./scripts/setup-wizard.sh --stage webhook");
     expect(todo).not.toContain("no delivery");
+  });
+
+  it("says in the to-do list that it couldn't read /health before the edit (#291)", () => {
+    const todo = todoList(check([counts(7), null, counts(7)]));
+    expect(todo).toContain(TODO);
+    expect(todo).toContain(`couldn't read ${URL_}/health before the edit`);
+    expect(todo).toContain("docs/RUNBOOK.md step 6, 'Confirm the first delivery'");
+    expect(todo).not.toContain("'Verify'");
   });
 
   it("says in the to-do list that no delivery was seen in 90 seconds (#288)", () => {

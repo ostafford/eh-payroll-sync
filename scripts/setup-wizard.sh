@@ -605,6 +605,7 @@ webhook_stage() {
       "seconds, Connecteam tells the sync whenever a profile changes (a \"webhook\")." \
       "Only the API can give it the secret the sync checks, so the wizard does this."
   WEBHOOK_TARGET="${WORKER_URL:-https://<your-worker>.workers.dev}/webhook"
+  local todos_before=${#SKIPPED[@]}
   printf '\n'
   note "URL:    $WEBHOOK_TARGET"
   note "Event:  users / user_updated"
@@ -669,9 +670,11 @@ webhook_stage() {
   wh_out=$(ct_api "/settings/v1/webhooks" | node -e '
     const target = process.argv[1];
     let s = ""; process.stdin.on("data", d => s += d).on("end", () => {
-      let ours = [];
+      let ours = [], read = 0;
       try {
-        const list = JSON.parse(s).data?.webhooks || [];
+        const webhooks = JSON.parse(s).data?.webhooks;
+        if (Array.isArray(webhooks)) read = 1;
+        const list = webhooks || [];
         if (list.length === 0) console.log("   (none returned - inspect GET /settings/v1/webhooks by hand)");
         for (const w of list) {
           const mine = w.url === target;
@@ -682,7 +685,7 @@ webhook_stage() {
         if (ours.length) console.log("   (-> = this Worker)");
       } catch (e) { console.log("   (could not parse the webhook list)"); }
       const status = ours.length === 0 ? "missing" : ours.every(w => w.isDisabled === true) ? "disabled" : "ok";
-      console.log(`STATUS=${status} COUNT=${ours.length} DISABLED_IDS=${ours.filter(w => w.isDisabled === true).map(w => w.id).join(",")}`);
+      console.log(`STATUS=${status} READ=${read} COUNT=${ours.length} DISABLED_IDS=${ours.filter(w => w.isDisabled === true).map(w => w.id).join(",")}`);
     })' "$WEBHOOK_TARGET")
   printf '%s\n' "$wh_out" | sed '$d'
   wh_summary=$(printf '%s\n' "$wh_out" | tail -n1)
@@ -702,6 +705,10 @@ webhook_stage() {
   fi
   if [[ "$wh_status" == "missing" && -n "${WORKER_URL:-}" ]]; then
     warn "No webhook points at $WEBHOOK_TARGET - profile edits won't sync. See docs/RUNBOOK.md step 6."
+    # Only if the list was really read, and registering didn't already leave a line (#291).
+    if [[ "$wh_summary" == *" READ=1 "* ]] && (( ${#SKIPPED[@]} == todos_before )); then
+      SKIPPED+=("Connecteam webhook - no webhook points at $WEBHOOK_TARGET, so profile edits won't sync: register it (docs/RUNBOOK.md step 6)")
+    fi
   fi
 
   # Close the loop: prove Connecteam is actually delivering to the Worker now,
@@ -713,7 +720,7 @@ webhook_stage() {
     if [[ ! "$before" =~ ^[0-9]+$ || ! "$rej_before" =~ ^[0-9]+$ ]]; then
       warn "couldn't read $WORKER_URL/health to baseline the check - skipping."
       warn "verify by hand: edit a test profile, then re-check $WORKER_URL/health (ops.webhookAccepted)."
-      SKIPPED+=("Confirm the first webhook delivery (docs/RUNBOOK.md 'Verify')")
+      SKIPPED+=("Confirm the first webhook delivery: the wizard couldn't read $WORKER_URL/health before the edit, so it skipped the check. Edit a test profile and see whether ops.webhookAccepted there goes up (docs/RUNBOOK.md step 6, 'Confirm the first delivery')")
     else
       say ""
       step "Now edit ANY mapped field on a TEST user's Connecteam profile and save it."
