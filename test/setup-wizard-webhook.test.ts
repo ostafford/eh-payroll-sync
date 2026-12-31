@@ -279,8 +279,8 @@ describe("setup wizard, live delivery check (#282)", () => {
   it("says in the to-do list that it couldn't read /health, with both counts to compare (#288)", () => {
     const todo = todoList(check([counts(7, 3), counts(7, 3), counts(7, 3), null]));
     expect(todo).toContain(TODO);
-    expect(todo).toContain("couldn't read /health");
-    expect(todo).toContain("ops.webhookAccepted was 7");
+    expect(todo).toContain(`couldn't read ${URL_}/health`);
+    expect(todo).toContain("ops.webhookAccepted there was 7");
     expect(todo).toContain("ops.webhookRejected was 3");
     expect(todo).toContain("run ./scripts/setup-wizard.sh --stage webhook");
     expect(todo).not.toContain("no delivery");
@@ -290,6 +290,7 @@ describe("setup wizard, live delivery check (#282)", () => {
     const todo = todoList(check([counts(7)]));
     expect(todo).toContain(TODO);
     expect(todo).toContain("no delivery was seen in 90 seconds");
+    expect(todo).toContain("docs/RUNBOOK.md step 6, 'Confirm the first delivery'");
     expect(todo).not.toContain("couldn't read");
   });
 

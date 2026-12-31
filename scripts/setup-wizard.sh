@@ -747,14 +747,14 @@ webhook_stage() {
           warn "If ops.webhookRejected is above $rej_before, it arrived with the wrong secret: run"
           warn "./scripts/setup-wizard.sh --stage webhook."
           # On a first setup `finish` clears the screen, so the to-do line has to say it too (#288).
-          SKIPPED+=("Confirm the first webhook delivery: the wizard couldn't read /health. Before your edit, ops.webhookAccepted was $before and ops.webhookRejected was $rej_before there: if the first is higher now, it arrived; if the second is, the secret is wrong: run ./scripts/setup-wizard.sh --stage webhook") ;;
+          SKIPPED+=("Confirm the first webhook delivery: the wizard couldn't read $WORKER_URL/health. Before your edit, ops.webhookAccepted there was $before and ops.webhookRejected was $rej_before. If the first is higher now, it arrived. If the second is, the secret is wrong: run ./scripts/setup-wizard.sh --stage webhook") ;;
         *)
           warn "no delivery seen in 90s. Usual causes:"
           note "  - the registered URL is not exactly $WEBHOOK_TARGET"
           note "  - the webhook shows DISABLED above (turn it on in Connecteam's webhook settings)"
           note "  - the edited field isn't mapped, or it was the admin-only side of the pack"
           say  "See raw deliveries with:  npx wrangler tail --format pretty   then edit a profile again."
-          SKIPPED+=("Confirm the first webhook delivery: no delivery was seen in 90 seconds (docs/RUNBOOK.md 'Verify')") ;;
+          SKIPPED+=("Confirm the first webhook delivery: no delivery was seen in 90 seconds (usual causes: docs/RUNBOOK.md step 6, 'Confirm the first delivery')") ;;
       esac
     fi
   fi
