@@ -132,12 +132,47 @@ describe("update.sh", () => {
     expect(run.stdout).not.toContain("update complete");
   });
 
-  // The Worker answers 503 when it isn't ok, and `curl -f` then prints no body.
+  // Whatever curl itself complains about still shows.
   it("stops with an error when /health isn't ok", () => {
     const error = "curl: (22) The requested URL returned error: 503";
     const run = update("abc1234", { health: `echo "${error}" >&2; exit 22` });
     expect(run.status).not.toBe(0);
     expect(run.stderr).toContain(error);
     expect(run.stdout).not.toContain("update complete");
+  });
+
+  /** Answers as the real curl does: with `-f`, an error status prints curl's own error and drops the body. */
+  const answers = (status: number, body: string) => `
+    for arg in "$@"; do
+      if [[ ${status} -ge 400 && ( "$arg" == --fail || "$arg" =~ ^-[a-zA-Z]*f ) ]]; then
+        echo "curl: (22) The requested URL returned error: ${status}" >&2; exit 22
+      fi
+    done
+    printf '%s' '${body}'`;
+
+  it("shows what is wrong when /health answers 503", () => {
+    const body = '{"ok":false,"d1":"error","fieldMap":"ok"}';
+    const run = update("abc1234", { health: answers(503, body) });
+    expect(run.status).not.toBe(0);
+    expect(run.stderr).toContain(`/health not ok: ${body}`);
+    expect(run.stdout).not.toContain("update complete");
+  });
+
+  it.each([
+    ["nothing answers", `echo "curl: (7) Failed to connect" >&2; exit 7`],
+    ["the answer is empty", answers(503, "")],
+    ["the answer is a web page", answers(500, "<html>made-up error page</html>")],
+    ["the answer is JSON but not a health report", answers(200, "null")],
+  ])("says /health couldn't be read, without a stack trace, when %s", (_, health) => {
+    const run = update("abc1234", { health });
+    expect(run.status).not.toBe(0);
+    expect(run.stderr).toContain("couldn't read /health");
+    expect(run.stderr).not.toMatch(/^\s+at /m);
+    expect(run.stdout).not.toContain("update complete");
+  });
+
+  it("shows what answered in place of /health", () => {
+    const run = update("abc1234", { health: answers(500, "error code: 1101") });
+    expect(run.stderr).toContain("error code: 1101");
   });
 });
