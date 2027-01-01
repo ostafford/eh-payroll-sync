@@ -50,7 +50,7 @@ add a lesson, when a repeat becomes a test instead, and when to tidy the list.
 
 - **Agents, on their own:** triage issues, add `ready-for-agent` once an issue
   says what "done" means and how to test it, build, test, review, file follow-up
-  issues and open the pull request.
+  issues, tidy the `someday` ones and open the pull request.
 - **Okky:** reads and merges every pull request, and settles what an agent
   couldn't make clear.
 - **Going live** is a separate step after the merge, in each client's own
@@ -63,8 +63,10 @@ which ends when the run does.
 
 **Stuck:** after three tries that leave an issue unclear, or its checks failing,
 stop. Comment on the issue, starting "Stuck:", with what you tried and the one
-question Okky needs to answer. Then swap its label for `ready-for-human`. Okky
-settles it, perhaps with `grill-me` or `wayfinder`, and labels it again.
+question Okky needs to answer. Start it with what it needs, as
+`docs/agents/triage-labels.md` says, and swap its label for `ready-for-human`.
+Okky answers on the issue, perhaps after a `grill-me` or `wayfinder`, and the next
+run takes it from there.
 
 ### Rules that win over any skill
 
@@ -74,8 +76,10 @@ permission for every step in it. Whatever a skill says:
 - Merging and deploying stay with Okky. See Merging below.
 - Leave `.claude/hooks/`, `.claude/settings.json`, GitHub's rules and existing
   tests as strict as they are.
-- Leave issues open. Merging a pull request that says "Closes #" closes its
-  issue. Treat one you'd close as `wontfix` as stuck.
+- Leave issues open, except those that the factory's prompt lets a run close: its
+  own small follow-ups that are fixed, repeated or not worth building. Merging a
+  pull request that says "Closes #" closes its issue. Treat any other you'd close
+  as `wontfix` as stuck.
 - Don't triage, label or build an issue labelled `waiting-on-client` or
   `eh-relay`. The first waits for a client. The second is an alert from a
   client's running copy: it shows as opened by ostafford, but a script wrote it,
