@@ -109,6 +109,7 @@ describe("an EH leave delivery", () => {
   });
 
   it("never has its contents logged, whatever the time is", async () => {
+    // A time that contains the hours looked for below.
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-01-02T09:20:27.677Z") });
     await deliver(delivery(notification));
     await deliver(delivery({ ...notification, EmployeeId: null }));

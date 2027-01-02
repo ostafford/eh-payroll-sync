@@ -145,6 +145,7 @@ describe("a leave job", () => {
   });
 
   it("logs counts and IDs, never hours or names, whatever the time is", async () => {
+    // A time that contains the hours looked for below.
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-01-02T09:20:43.217Z") });
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     const w = world({ ehBalance: { 501: { 701: 43.21, 704: 20 } } });
