@@ -61,6 +61,7 @@ fixture's Connecteam user id and EH employee id on your own copy, not here.
 | F3 | Near-miss | record with a matching TFN but a different email | pack, not on the Link list |
 | F4 | Terminated rehire | terminated record, same name + date of birth | pack, not on the Link list |
 | F5 | Plain new hire | none | pack |
+| F5b | Changed surname | record with the same first name and mobile, another surname and email | pack |
 | F6 | EH-only | record | none |
 | F7 | Approved but never synced | record | approved before the update, while the queue is paused |
 | F8 | Can't link: already linked to someone else | record carrying another Connecteam user's Payroll ID | pack with a matching email |
@@ -77,6 +78,10 @@ Each scenario's expected result is what passes. Anything else fails it.
          on the demo deployment it's already set) and ends with `✓ update complete`.
    - [ ] F1 (and F1b–d) are suggested; F2 needs a choice; F6 isn't listed;
          F8 shows "Can't link: already linked to someone else".
+   - [ ] F5 shows "not found in EH: new hire?" and F5b suggests their record
+         as "similar first name, same mobile" (#311). Answer both: F5 a new
+         hire, F5b linked. Stop with Ctrl-C, run it again: both answers are
+         still there.
    - [ ] "Save these links?" names F5 as created new. Leave F2 undecided: it's
          counted as "held on approval, not created" (#264).
    - [ ] Five minutes after resuming, nobody is linked, F7 included though
@@ -174,7 +179,7 @@ field check refuses a field holding EH Employee IDs, before anything is set.
 
 - [ ] Keep the deployment and the new `BASELINE_KEY` (back up `.dev.vars`).
 - [ ] Delete every fixture in EH (including F4's new record and F2's spare) and in Connecteam.
-- [ ] Delete their `employee_map`, `pending_link`, `unlinked_user` and `sync_log` rows in D1
+- [ ] Delete their `employee_map`, `pending_link`, `unlinked_user`, `link_answer` and `sync_log` rows in D1
       (`npx wrangler d1 execute eh-payroll-sync --remote --config wrangler.deploy.json --command "DELETE FROM … WHERE ct_user_id IN (…)"`).
 - [ ] Delete `eh-snapshot.json`: it holds the fixtures' full EH records.
 - [ ] Log the run below.

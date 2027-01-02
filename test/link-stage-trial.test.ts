@@ -69,6 +69,7 @@ async function rerun({ linking, ids, yes = false, users, externalId, over }: Set
       payrollIdFrom: "userId",
     }),
     drive: async (_screen: LinkScreen) => "save",
+    executeInBackground: async () => {},
     execute,
     readLinking: async () => linking,
     confirm: async (q) => {

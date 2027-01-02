@@ -5,7 +5,8 @@
  * reads or writes a database other than the live one. Used by the link stage
  * and the preflight.
  */
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
 import { DEPLOY_CONFIG_PATH } from "./deploy-config.js";
 
 const DATABASE = "eh-payroll-sync";
@@ -25,15 +26,13 @@ export function checkDeployConfig(extra: readonly string[] = []): void {
   }
 }
 
+const d1Args = (sql: string) => ["--yes", "wrangler", "d1", "execute", DATABASE, "--remote", "--json", "--command", sql, "--config", DEPLOY_CONFIG_PATH];
+
 /** Runs one SQL statement on the live database; call {@link checkDeployConfig} first. */
 export function d1(sql: string): unknown[] {
   let out: string;
   try {
-    out = execFileSync(
-      "npx",
-      ["--yes", "wrangler", "d1", "execute", DATABASE, "--remote", "--json", "--command", sql, "--config", DEPLOY_CONFIG_PATH],
-      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 },
-    );
+    out = execFileSync("npx", d1Args(sql), { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 });
   } catch (e) {
     const err = e as { stdout?: string; stderr?: string };
     throw new Error(`wrangler d1 execute failed:\n${err.stdout ?? ""}\n${err.stderr ?? ""}`);
@@ -67,4 +66,10 @@ export function scriptBatches(sql: string, max = MAX_SCRIPT_CHARS): string[] {
 /** Runs a one-statement-per-line script, in as few `wrangler d1 execute` calls as fit. */
 export function d1Script(sql: string): void {
   for (const batch of scriptBatches(sql)) d1(batch);
+}
+
+/** {@link d1Script} without holding up the screen: saves the link stage's answers while the admin carries on (#311). */
+export async function d1ScriptInBackground(sql: string): Promise<void> {
+  const run = promisify(execFile);
+  for (const batch of scriptBatches(sql)) await run("npx", d1Args(batch), { maxBuffer: 64 * 1024 * 1024 });
 }

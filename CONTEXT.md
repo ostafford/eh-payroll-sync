@@ -74,8 +74,12 @@ A person who already has an EH employee record, created outside the sync (e.g. e
 _Avoid_: legacy employee, manual employee
 
 **Link list**:
-The confirmed pairs of a Connecteam user and an existing EH employee, which the admin approves during setup, for Pre-existing employees not already matched by Payroll ID. A **confirmed pair** waits on the list until its turn comes (see Linking trial), whether or not that person's onboarding pack is approved. The list also holds people marked "New hire, not this person", who aren't pairs and wait for approval like any new hire. Anyone else not matched by Payroll ID is treated as a new hire, except someone the link stage flagged as maybe already in EH and the admin left **undecided**: they aren't on the list either, and are held on approval (see Held employee).
+The confirmed pairs of a Connecteam user and an existing EH employee, which the admin approves during setup, for Pre-existing employees not already matched by Payroll ID. A **confirmed pair** waits on the list until its turn comes (see Linking trial), whether or not that person's onboarding pack is approved. The list also holds people marked "New hire, not this person", who aren't pairs and wait for approval like any new hire. Anyone else the link stage shows is **undecided** until the admin answers, whether or not EH has a possible match: they aren't on the list, and are held on approval (see Held employee). Someone who joins after the list is first **finished** (saved at the end of the link stage) is a new hire without being asked about, unless an EH employee might be them.
 _Avoid_: match list, mapping
+
+**Close name**:
+A name that might be the same person's though it isn't the same: a nickname, a typo, a changed surname with the same mobile. The link stage shows it as "similar name", and only ever suggests it; nobody is linked from it without the admin's answer (ADR-0010).
+_Avoid_: fuzzy match, partial match
 
 **Linking trial**:
 The first links made on a deployment: up to 5 confirmed pairs, so the admin can check them in EH before anyone else is linked. The admin starts it, and later **releases** the rest, both in the link stage. Until it's started no confirmed pair links, and until it's released only the trial pairs do. After the release every confirmed pair links, those confirmed later included. With 5 pairs or fewer there's no trial: starting releases them all (see ADR-0018).

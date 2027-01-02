@@ -97,7 +97,7 @@ export function linkChanges(existing: readonly LinkPendingRow[], decisions: read
 /** Well under D1's 100 KB cap on one SQL statement. */
 export const MAX_STATEMENT_CHARS = 50_000;
 
-const sqlText = (s: string | null): string => (s === null ? "NULL" : `'${s.replace(/'/g, "''")}'`);
+export const sqlText = (s: string | null): string => (s === null ? "NULL" : `'${s.replace(/'/g, "''")}'`);
 
 /** The SQL for `wrangler d1 execute`, or null when there's nothing to write. */
 export function pendingLinkSql(changes: LinkChanges, confirmedAt: number): string | null {
@@ -207,7 +207,7 @@ export function clearLinkBlockedSql(ctUserIds: readonly number[], at: number): s
   );
 }
 
-const setMarkerSql = (key: string, at: number): string =>
+export const setMarkerSql = (key: string, at: number): string =>
   `INSERT INTO sync_meta (key, num, updated_at) VALUES ('${key}', ${at}, ${at}) ON CONFLICT(key) DO UPDATE SET num = excluded.num, updated_at = excluded.updated_at;`;
 
 /**

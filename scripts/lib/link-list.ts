@@ -1,11 +1,13 @@
 /**
  * The link list's data (#153): which Connecteam user matches which EH
  * employee, for the wizard's link stage (#132, #137). Pure - the caller
- * fetches both sides and the D1 rows. Matches on email and name only: TFN and
- * date of birth are never read, so they never reach the integrator's terminal.
+ * fetches both sides and the D1 rows. Matches on email and name, and suggests
+ * close names (#311), some by a shared mobile. TFN and date of birth are never
+ * read, and the mobile is only compared, so none reaches the integrator's terminal.
  */
 import type { OnboardingAssignment } from "../../src/connecteam/types.js";
 import { isTerminated } from "../../src/sync/precheck.js";
+import { closeMatch, closeNameFinder, type CloseReason, type NamedPerson } from "./close-names.js";
 import { linkBlockOf, norm, type LinkBlock } from "./preflight.js";
 
 export interface LinkCtUser {
@@ -20,6 +22,8 @@ export interface LinkCtUser {
    * Connecteam field holds for them. It only suggests a link or confirms one.
    */
   ehEmployeeIdHint?: string;
+  /** Compared in memory for a close name (#311): never shown or saved. */
+  mobile?: string | null;
 }
 
 export interface LinkEhEmployee {
@@ -30,6 +34,9 @@ export interface LinkEhEmployee {
   email: string | null;
   externalId: string | null;
   status?: string;
+  preferredName?: string | null;
+  /** Compared in memory for a close name (#311): never shown or saved. */
+  mobile?: string | null;
 }
 
 export type LinkAssignment = Pick<OnboardingAssignment, "userId" | "status" | "isWaitingApproval">;
@@ -66,6 +73,8 @@ export interface LinkListInput {
   undecided?: ReadonlySet<number>;
   /** People an earlier save marked "don't link" while flagged (#264). */
   dontLink?: ReadonlySet<number>;
+  /** The list was finished once with everyone asked about (#311): someone not found who isn't marked since joined later. */
+  listDone?: boolean;
 }
 
 export type LinkRowKind = "matched" | "choice" | "newHire" | "alreadySynced" | "taken" | "held" | "onLinkList";
@@ -81,7 +90,9 @@ export type ChoiceReason =
   | "goneFromEh"
   | "payrollIdShared"
   /** Found only by their EH Employee ID hint (#226): a suggestion, never a match. */
-  | "hintOnly";
+  | "hintOnly"
+  /** Found only by a close name (#311): a suggestion, never a match. */
+  | CloseReason;
 
 export interface LinkCandidate {
   ehEmployeeId: string;
@@ -102,8 +113,10 @@ export interface LinkRow {
   suggestion: string | null;
   /** The EH employees the admin chooses between, or the one a Link-list row points at, re-checked. */
   candidates: LinkCandidate[];
-  /** A Held employee, or someone left undecided, also offers "New hire, not this person". */
+  /** A Held employee, someone left undecided, or someone with no match or a close name, also offers "New hire". */
   newHireChoice?: true;
+  /** Nobody in EH matches, and the admin hasn't yet said they're new (#311). */
+  unasked?: true;
   /** An earlier save left them undecided (#264): they need a decision, whatever matches them now. */
   undecided?: true;
   /** An earlier save marked them "don't link" (#264): decided, unless the check has Held them since. */
@@ -170,6 +183,7 @@ interface Index {
   held: Set<number>;
   onLinkList: Map<number, string | null>;
   pending: Map<number, LinkPendingRow>;
+  closeNames: (who: NamedPerson) => { person: LinkEhEmployee; reason: CloseReason }[];
 }
 
 function indexInput(input: LinkListInput): Index {
@@ -203,6 +217,7 @@ function indexInput(input: LinkListInput): Index {
     held: new Set(input.employeeMap.filter((m) => m.lastOutcome === "existing_match").map((m) => m.ctUserId)),
     onLinkList: new Map(input.pendingLinks.map((p) => [p.ctUserId, p.ehEmployeeId])),
     pending: new Map(input.pendingLinks.map((p) => [p.ctUserId, p])),
+    closeNames: closeNameFinder(input.ehEmployees),
   };
 }
 
@@ -248,7 +263,23 @@ function hintedCandidate(ix: Index, u: LinkCtUser, already: readonly string[]): 
   return e && !already.includes(e.id) ? [candidateFor(ix, e, u.ctUserId, ["hintOnly"])] : [];
 }
 
-/** Everyone in EH who could be this person: by email, by name alone, by their EH Employee ID hint, or by a Payroll ID they share. */
+const namedPerson = (u: LinkCtUser): NamedPerson => ({ firstName: u.firstName, surname: u.lastName, mobile: u.mobile ?? null });
+
+/** Most close names offered: enough to spot someone, and few enough to pick by number. */
+const MAX_CLOSE_NAMES = 5;
+const CLOSE: readonly ChoiceReason[] = ["closeName", "sameMobile"];
+
+/** EH employees with a close name (#311), not one of `already` and not someone else's. */
+function closeCandidates(ix: Index, u: LinkCtUser, already: ReadonlySet<string>): LinkCandidate[] {
+  return ix
+    .closeNames(namedPerson(u))
+    .filter(({ person }) => !already.has(person.id))
+    .map(({ person, reason }) => candidateFor(ix, person, u.ctUserId, [reason]))
+    .filter((c) => !c.reasons.includes("linkedElsewhere"))
+    .slice(0, MAX_CLOSE_NAMES);
+}
+
+/** Everyone in EH who could be this person: by email, by name alone, by their EH Employee ID hint, by a Payroll ID they share, or by a close name. */
 function matchCandidates(ix: Index, u: LinkCtUser, sharedIdRecord: LinkEhEmployee | undefined): LinkCandidate[] {
   const email = norm(u.email);
   const sameEmail = email ? (ix.ehByEmail.get(email) ?? []) : [];
@@ -267,7 +298,10 @@ function matchCandidates(ix: Index, u: LinkCtUser, sharedIdRecord: LinkEhEmploye
     .filter((c) => !c.reasons.includes("linkedElsewhere"));
   const seen = new Set([...byEmail, ...byHint, ...byNameOnly].map((c) => c.ehEmployeeId));
   const bySharedId = sharedIdRecord && !seen.has(sharedIdRecord.id) ? [candidateFor(ix, sharedIdRecord, u.ctUserId, [])] : [];
-  return [...byEmail, ...byHint, ...byNameOnly, ...bySharedId];
+  // Not once the email agrees and the name is the same or close: that's them, whoever else has a close name.
+  const isThem = (e: LinkEhEmployee) => sameName(u, e) || closeMatch(namedPerson(u), e) !== null;
+  const byClose = sameEmail.some(isThem) ? [] : closeCandidates(ix, u, new Set([...seen, ...bySharedId.map((c) => c.ehEmployeeId)]));
+  return [...byEmail, ...byHint, ...byNameOnly, ...bySharedId, ...byClose];
 }
 
 /** The row for one Connecteam user not yet synced, in precedence order. */
@@ -306,7 +340,10 @@ function classify(ix: Index, u: LinkCtUser): Omit<LinkRow, "pack"> {
 
   const candidates = matchCandidates(ix, u, idShared ? own : undefined);
   const [first] = candidates;
-  if (!first) return { ctUserId, kind: "newHire", suggestion: null, candidates, ...earlier };
+  if (!first) {
+    const unasked = !ix.input.listDone && !earlier.undecided && !earlier.dontLink;
+    return { ctUserId, kind: "newHire", suggestion: null, candidates, ...earlier, ...(unasked ? { unasked: true, newHireChoice: true } : {}) };
+  }
   if (candidates.every((c) => c.reasons.includes("linkedElsewhere"))) {
     return { ctUserId, kind: "taken", suggestion: null, candidates, ...earlier };
   }
@@ -314,7 +351,9 @@ function classify(ix: Index, u: LinkCtUser): Omit<LinkRow, "pack"> {
   if (candidates.length === 1 && first.reasons.length === 0 && !earlier.undecided && !earlier.dontLink) {
     return { ctUserId, kind: "matched", suggestion: first.ehEmployeeId, candidates: [] };
   }
-  return { ctUserId, kind: "choice", suggestion: null, candidates, ...earlier };
+  // Beside a close name, "new hire" is as likely an answer, and a second choice means Enter alone can't link one.
+  const hasClose = candidates.some((c) => c.reasons.some((x) => CLOSE.includes(x)));
+  return { ctUserId, kind: "choice", suggestion: null, candidates, ...earlier, ...(hasClose ? { newHireChoice: true } : {}) };
 }
 
 /** The link list's rows for everyone not already synced, plus how many EH employees nobody matched. */

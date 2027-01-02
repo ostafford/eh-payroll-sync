@@ -38,6 +38,8 @@ const data = (over: Partial<LinkStageData> = {}): LinkStageData => ({
   pendingLinks: [],
   heldDetails: [],
   payrollIdFrom: "userId",
+  // Finished once already, so Omar joined since: test/link-stage-answers.test.ts has a first run.
+  listDone: true,
   ...over,
 });
 
@@ -56,6 +58,7 @@ function stage(keys: string[], over: Partial<LinkStageDeps> = {}) {
       return "cancel";
     },
     execute,
+    executeInBackground: async () => {},
     readLinking: async () => ({ state: "released", startedAt: 1, people: [] }),
     confirm: async () => false,
     print: (line) => out.push(line),

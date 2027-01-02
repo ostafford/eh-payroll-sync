@@ -25,7 +25,7 @@ describe("link stage, not in a terminal", () => {
     expect(r.stdout).not.toContain("\u001b");
     expect(r.stdout).toMatch(/1 \[ok\]\s+Jack Mitchell .*matched by email/);
     expect(r.stdout).toMatch(/2 \[!\]\s+Mia Chen .*name differs/);
-    expect(r.stdout).toMatch(/3 \[-\]\s+Omar Haddad .*new hire/);
+    expect(r.stdout).toMatch(/3 \[!\]\s+Omar Haddad .*not found in EH: new hire\?/);
     expect(r.stdout + r.stderr).toContain("needs a terminal");
     expect(r.stdout).not.toContain("Saved");
   });
