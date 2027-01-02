@@ -140,6 +140,14 @@ _Avoid_: System alert
 This client's own settings as kept in the sync's database: the field map and the Leave type mapping, which the sync runs on, and a copy of the field check's choices, which it doesn't read. `npm run save-settings` saves them from the files in `clients/self/`. Until one is first saved, the sync uses the copy built into it (ADR-0019). Never anything about a person.
 _Avoid_: config (that also means the deploy's own values), database settings
 
+**Release**:
+One numbered version of the sync and the control panel that a client can install without Git: the built files, plain notes, and the integrator's signature. Made from one commit on `main` (ADR-0020). An **urgent** release is one the client should install soon; nothing installs by itself either way. Not the same as releasing the rest of a Linking trial.
+_Avoid_: build, package, version (on its own)
+
+**Release key**:
+One of the two keys the integrator can sign a Release with: the one in use, and a spare kept somewhere separate. A client's control panel trusts both. Only the integrator holds them.
+_Avoid_: deploy key, signing certificate
+
 **Leave type mapping**:
 The per-client list pairing one Connecteam time-off policy type with one EH leave category, both in hours. A leave type not on it is never touched.
 _Avoid_: policy mapping, category map

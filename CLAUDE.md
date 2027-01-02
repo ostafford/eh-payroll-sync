@@ -99,6 +99,9 @@ permission for every step in it. Whatever a skill says:
   if a key is there.
 - **Migrations:** an update applies them while the old Worker is still running,
   then deploys. Keep them safe for the old code and for the rows a client has.
+  `npm run check-migrations` runs the older version's tests against them.
+- **Releases:** an agent may run `npm run release:prepare`. Making a release key
+  and signing are Okky's alone (ADR-0020).
 - **More than an update:** when a client must do something besides run
   `update.sh`, add it to "Upgrade notes" in `docs/RUNBOOK.md` in the same pull
   request, and say so in the summary.

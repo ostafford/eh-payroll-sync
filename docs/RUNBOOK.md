@@ -1507,6 +1507,75 @@ it to the integrator first. After this, `git pull` never touches the map again.
 
 ---
 
+## Making a release
+
+For the integrator. Clients don't install from releases yet: until the control
+panel is ready (#260), they update with `update.sh`, and nothing here affects them.
+The reasons are in ADR-0020.
+
+### Once, before the first release: make the two keys
+
+Each key is a file you choose the place for, outside this repo, locked with a
+passphrase. Keep them apart: the one in use on your computer, and the spare
+somewhere else, such as a USB stick in a safe.
+
+```bash
+npm run release:key -- in-use ~/release-in-use.pem
+npm run release:key -- spare /Volumes/spare-key/release-spare.pem
+```
+
+Keep both passphrases in a password manager, each away from its key file. Commit
+`src/release/trusted-keys.json`, which holds only the public halves, and merge it.
+
+### Each release
+
+1. Copy `release-notes/TEMPLATE.md` to `release-notes/<number>.md`, one higher
+   than the last. Fill in "Urgent:" and "What you'll notice:", and merge it.
+2. On your own computer, with `main` merged and CI green:
+
+   ```bash
+   git checkout main && git pull && npm ci
+   npm run release:prepare
+   npm run release:sign -- ~/release-in-use.pem
+   ```
+
+   `release:sign` builds the release again and compares it, says what it's about
+   to sign, then asks for the passphrase. Read what it says first: typing the
+   passphrase is what approves it. Press Ctrl+C to stop.
+3. Put everything in `release/` in a GitHub release tagged `release-<number>`, on
+   the commit that `release:sign` named. The tag matters: it's how the next
+   release's number and database changes are checked.
+
+### If a release key is lost or copied
+
+The other key still works, so clients can still update. Do this the same day if a
+key was copied: whoever has it can sign a release that clients' pages accept.
+
+1. Make a new key in place of the lost or copied one, under a new file name. Use
+   `in-use` or `spare`, whichever it was:
+
+   ```bash
+   npm run release:key -- in-use ~/release-in-use-2.pem
+   ```
+
+2. Commit `trusted-keys.json`. Make a release as above, marked urgent if the key
+   was copied, and **sign it with the key you still have**.
+3. Ask each client to install it. Until they do, their page still trusts the old
+   key and doesn't know the new one.
+4. **Keep signing with the key you still have until every client has installed
+   that release.** Their page refuses anything signed with the new one before then.
+
+If a key was copied, also check that every release on GitHub is one you made, and
+ask each client which release number they run. If one runs a release you didn't
+make, treat it as a breach: use "Emergency stop" and change their keys
+("Rotating keys").
+
+If both keys are lost, no installed page will accept another release. Make two
+new ones, then replace each client's page by hand. If both were copied, do that
+straight away.
+
+---
+
 ## Rolling out linking on a live deployment
 
 For a client already running the sync whose **Pre-existing employees** aren't
