@@ -1,5 +1,5 @@
 import { buildLeaveHealth, type LeaveHealth } from "./leave/health.js";
-import { loadFieldMap } from "./mapping/loader.js";
+import { readFieldMap } from "./mapping/loader.js";
 import {
   ROSTER_QUERY_SQL,
   countLinking,
@@ -76,7 +76,7 @@ export async function buildHealth(env: HealthEnv): Promise<Health> {
 
   let fieldMap = "ok";
   try {
-    loadFieldMap(env.FIELD_MAP_CLIENT);
+    await readFieldMap(env.DB, env.FIELD_MAP_CLIENT);
   } catch (err) {
     fieldMap = err instanceof Error ? err.message : "invalid field-map";
   }

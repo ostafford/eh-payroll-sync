@@ -1,5 +1,5 @@
 /** The `leave` part of `GET /health`: counts and times only. It never decides whether the sync is healthy. */
-import { loadLeaveTypes } from "./config.js";
+import { readLeaveMapping } from "./config.js";
 import { leaveMode, type LeaveMode } from "./settings.js";
 
 export interface LeaveHealth {
@@ -28,7 +28,7 @@ export async function buildLeaveHealth(env: { DB: Db; LEAVE_SYNC?: string }): Pr
   if (mode === "off") return null;
   let leaveTypes = "ok";
   try {
-    loadLeaveTypes();
+    await readLeaveMapping(env.DB);
   } catch (error) {
     leaveTypes = error instanceof Error ? error.message : "can't be used";
   }

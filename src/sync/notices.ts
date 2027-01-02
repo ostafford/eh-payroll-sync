@@ -51,7 +51,8 @@ export type NoticeKind =
   | "address_lost"
   | "baseline_key_changed"
   | "bulk_summary"
-  | "trial_finished";
+  | "trial_finished"
+  | "field_map_stopped";
 
 /** A follow-up can wait on a payroll admin for a while - at most twice a day. */
 export const FOLLOW_UP_NOTICE_DEDUPE_MS = 12 * 60 * 60 * 1000;

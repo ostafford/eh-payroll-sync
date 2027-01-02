@@ -1548,19 +1548,7 @@ export async function dispatchBatch(
   deps: SyncDeps,
   dlqName: string,
 ): Promise<void> {
-  if (batch.queue === dlqName) {
-    for (const message of batch.messages) {
-      try {
-        await handleDeadLetter(message.body, deps);
-      } catch {
-        // Best effort - a failed alert must not loop the dead-letter queue.
-      } finally {
-        message.ack();
-      }
-    }
-    await bump(deps, "dl_total", batch.messages.length);
-    return;
-  }
+  if (batch.queue === dlqName) return dispatchDeadLetters(batch, deps);
 
   // Connecteam fires one `user_updated` delivery per changed field, so a single
   // profile edit arrives as a burst of jobs for the same user in one batch.
@@ -1601,7 +1589,23 @@ export async function dispatchBatch(
   await bump(deps, "acked_total", acked);
 }
 
-async function bump(deps: SyncDeps, key: string, delta: number): Promise<void> {
+/** What a dead letter needs: no field map, so it still raises its alert while that can't be used. */
+export type DeadLetterDeps = Pick<SyncDeps, "ct" | "store" | "adminChannelId" | "now" | "onSystemAlert">;
+
+export async function dispatchDeadLetters(batch: QueueBatchLike<SyncJob>, deps: DeadLetterDeps): Promise<void> {
+  for (const message of batch.messages) {
+    try {
+      await handleDeadLetter(message.body, deps);
+    } catch {
+      // Best effort - a failed alert must not loop the dead-letter queue.
+    } finally {
+      message.ack();
+    }
+  }
+  await bump(deps, "dl_total", batch.messages.length);
+}
+
+async function bump(deps: Pick<SyncDeps, "store">, key: string, delta: number): Promise<void> {
   if (delta > 0) await deps.store.bumpCounter(key, delta);
 }
 
@@ -1619,7 +1623,7 @@ async function bestEffortPerson(deps: Pick<SyncDeps, "ct">, ctUserId: number): P
 /** DLQ handler: a job that exhausted its retries. Raise a System alert. */
 export async function handleDeadLetter(
   job: SyncJob,
-  deps: Pick<SyncDeps, "ct" | "store" | "adminChannelId" | "now" | "onSystemAlert">,
+  deps: DeadLetterDeps,
 ): Promise<void> {
   const now = deps.now ?? Date.now;
   // A confirmed pair still waiting its turn sends no message, whatever failed (#258).

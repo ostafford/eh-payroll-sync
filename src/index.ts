@@ -1,11 +1,13 @@
 import { Hono, type Context } from "hono";
 import type { Env, SyncJob } from "./env.js";
 import { buildHealth } from "./health.js";
-import { loadFieldMap } from "./mapping/loader.js";
+import { FieldMapError, readFieldMap } from "./mapping/loader.js";
+import type { FieldMap } from "./mapping/schema.js";
 import { EhPayrollClient } from "./eh/client.js";
 import { ConnecteamClient } from "./connecteam/client.js";
 import { SyncStore } from "./db/store.js";
-import { dispatchBatch, type SyncDeps } from "./sync/consumer.js";
+import { dispatchBatch, dispatchDeadLetters, retryDelaySeconds, type DeadLetterDeps } from "./sync/consumer.js";
+import { alertStopped, clearStopped, holdDelaySeconds } from "./sync/stopped.js";
 import { runBulkSummaries } from "./sync/rollup.js";
 import { postTrialFinished } from "./sync/trial-notice.js";
 import { runSweep } from "./cron/sweep.js";
@@ -48,8 +50,8 @@ function checkStatusAuth(c: Context<{ Bindings: Env }>): boolean {
 }
 
 /** The field map's "left out by choice" rules, to label those people in the status roster and digest. */
-function excludeRules(env: Env) {
-  return loadFieldMap(env.FIELD_MAP_CLIENT).rules?.exclude ?? [];
+async function excludeRules(env: Env) {
+  return (await readFieldMap(env.DB, env.FIELD_MAP_CLIENT)).rules?.exclude ?? [];
 }
 
 function buildCt(env: Env): ConnecteamClient {
@@ -65,7 +67,7 @@ function buildCt(env: Env): ConnecteamClient {
  */
 app.get("/status", async (c) => {
   if (!checkStatusAuth(c)) return c.json({ error: "unauthorized" }, 401);
-  const roster = await buildStatusRoster({ store: new SyncStore(c.env.DB), ct: buildCt(c.env), exclude: excludeRules(c.env) });
+  const roster = await buildStatusRoster({ store: new SyncStore(c.env.DB), ct: buildCt(c.env), exclude: await excludeRules(c.env) });
   return c.json(redact(roster));
 });
 
@@ -76,7 +78,7 @@ app.post("/status/digest", async (c) => {
     store: new SyncStore(c.env.DB),
     ct: buildCt(c.env),
     adminChannelId: c.env.ADMIN_CONNECTEAM_CHANNEL_ID,
-    exclude: excludeRules(c.env),
+    exclude: await excludeRules(c.env),
   });
   // 502: Connecteam, upstream of us, didn't take a message (issue #94).
   if (result.outcome === "failed") {
@@ -130,15 +132,12 @@ app.post("/webhook/eh-leave", handleLeaveWebhook);
 
 app.notFound((c) => c.json({ error: "not found" }, 404));
 
-function buildDeps(env: Env): SyncDeps {
+function buildDeps(env: Env): DeadLetterDeps & { store: SyncStore; ct: ConnecteamClient } {
   const store = new SyncStore(env.DB);
   return {
     ct: buildCt(env),
-    eh: new EhPayrollClient({ apiKey: env.EH_API_KEY, businessId: env.EH_BUSINESS_ID }),
     store,
-    fieldMap: loadFieldMap(env.FIELD_MAP_CLIENT),
     adminChannelId: env.ADMIN_CONNECTEAM_CHANNEL_ID,
-    baselineKey: env.BASELINE_KEY,
     ...(env.INTEGRATOR_ALERT_URL
       ? {
           onSystemAlert: async ({ ctUserId, reason }: { ctUserId: number; reason: string }) => {
@@ -238,6 +237,7 @@ async function maybeRunStatusDigest(
   env: Env,
   store: SyncStore,
   ct: ConnecteamClient,
+  fieldMap: FieldMap,
   sweepStatus: "ok" | "skipped" | "retry",
 ): Promise<void> {
   if (sweepStatus !== "ok") return;
@@ -245,10 +245,31 @@ async function maybeRunStatusDigest(
     store,
     ct,
     adminChannelId: env.ADMIN_CONNECTEAM_CHANNEL_ID,
-    exclude: excludeRules(env),
+    exclude: fieldMap.rules?.exclude ?? [],
     ...(env.STATUS_DIGEST_DAY !== undefined ? { digestDay: env.STATUS_DIGEST_DAY } : {}),
   });
   if (result !== "skipped") logEvent({ evt: "status_digest", result });
+}
+
+/** Runs a batch of Sync jobs, or keeps them all for later when the field map can't be had. */
+async function syncBatch(batch: MessageBatch<SyncJob>, env: Env): Promise<void> {
+  let fieldMap: FieldMap;
+  try {
+    fieldMap = await readFieldMap(env.DB, env.FIELD_MAP_CLIENT);
+  } catch (err) {
+    // A bad map needs a person, and the cron tells them. A database blip passes by itself.
+    const delay = err instanceof FieldMapError ? holdDelaySeconds : retryDelaySeconds;
+    for (const message of batch.messages) message.retry({ delaySeconds: delay(message.attempts) });
+    logEvent({ evt: "queue_held", messages: batch.messages.length, reason: err instanceof Error ? err.message : String(err) });
+    return;
+  }
+  const deps = {
+    ...buildDeps(env),
+    eh: new EhPayrollClient({ apiKey: env.EH_API_KEY, businessId: env.EH_BUSINESS_ID }),
+    fieldMap,
+    baselineKey: env.BASELINE_KEY,
+  };
+  await dispatchBatch(batch, deps, DLQ_NAME);
 }
 
 export default {
@@ -262,7 +283,8 @@ export default {
   async queue(batch, env): Promise<void> {
     // Leave balances have their own queues, and never reach onboarding code (ADR-0017).
     if (isLeaveQueue(batch.queue)) return handleLeaveBatch(batch as unknown as MessageBatch<LeaveJob>, env);
-    await dispatchBatch(batch, buildDeps(env), DLQ_NAME);
+    if (batch.queue === DLQ_NAME) await dispatchDeadLetters(batch, buildDeps(env));
+    else await syncBatch(batch, env);
     logEvent({ evt: "queue", queue: batch.queue, messages: batch.messages.length });
   },
 
@@ -270,6 +292,20 @@ export default {
   async scheduled(_controller, env): Promise<void> {
     const ct = buildCt(env);
     const store = new SyncStore(env.DB);
+
+    let fieldMap: FieldMap;
+    try {
+      fieldMap = await readFieldMap(env.DB, env.FIELD_MAP_CLIENT);
+    } catch (err) {
+      if (!(err instanceof FieldMapError)) throw err;
+      // No sweep: an approval it saw now would count as handled, and its job could run out of retries.
+      logEvent({ evt: "sync_stopped", reason: err.message });
+      await alertStopped({ store, ct, adminChannelId: env.ADMIN_CONNECTEAM_CHANNEL_ID }, err.message, Date.now());
+      await maybePushHealth(env, store);
+      await runLeaveCron(env); // Leave has its own settings, and carries on (ADR-0017).
+      return;
+    }
+    await clearStopped(store);
 
     const result = await runSweep({
       packId: Number(env.CT_ONBOARDING_PACK_ID),
@@ -292,7 +328,7 @@ export default {
 
     await maybeRunRecheck(env, store, ct, result.status);
     await maybePostSummaries(env, store, ct, result.status);
-    await maybeRunStatusDigest(env, store, ct, result.status);
+    await maybeRunStatusDigest(env, store, ct, fieldMap, result.status);
     await maybePushHealth(env, store);
     await runLeaveCron(env); // Last, and it never throws (ADR-0017).
   },

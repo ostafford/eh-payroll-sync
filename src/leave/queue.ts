@@ -6,10 +6,10 @@
 import { ConnecteamClient } from "../connecteam/client.js";
 import { SyncStore } from "../db/store.js";
 import { logEvent } from "../log.js";
-import { loadLeaveTypes } from "./config.js";
+import { LeaveTypesError, readLeaveMapping } from "./config.js";
 import { LeaveConnecteamClient, type ApprovedRequest } from "./connecteam.js";
 import { LeaveEhClient } from "./eh.js";
-import { DEAD_LETTER_ALERT, notInEhAlert } from "./messages.js";
+import { DEAD_LETTER_ALERT, LEAVE_TYPES_ALERT, notInEhAlert } from "./messages.js";
 import { PEOPLE_PER_JOB } from "./people.js";
 import { refreshGroup, type RefreshOutcome } from "./refresh.js";
 import { LEAVE_DLQ_NAME, LEAVE_QUEUE_NAME, leaveMode, type LeaveMode } from "./settings.js";
@@ -72,7 +72,7 @@ export async function handleLeaveBatch(batch: MessageBatch<LeaveJob>, env: Leave
 
 async function runJob(job: LeaveJob, env: LeaveEnv, mode: Exclude<LeaveMode, "off">, test: { paceMs?: number }): Promise<RefreshOutcome["status"]> {
   const store = new LeaveStore(env.DB);
-  const types = loadLeaveTypes();
+  const types = await readLeaveMapping(env.DB);
   const people = await store.getPeople(job.ctUserIds);
   if (people.length === 0) return "done";
 
@@ -134,13 +134,22 @@ async function handleDeadLetters(batch: MessageBatch<LeaveJob>, env: LeaveEnv): 
     logEvent({ evt: "leave_dead_letter", jobs: batch.messages.length });
     const store = new LeaveStore(env.DB);
     if (await store.claimAlert("dead_letter", DEAD_LETTER_ALERT_MS, Date.now())) {
-      await sendOrRelease(env, store, ["dead_letter"], async () => DEAD_LETTER_ALERT);
+      await sendOrRelease(env, store, ["dead_letter"], async () => ((await mappingIsBroken(env)) ? LEAVE_TYPES_ALERT : DEAD_LETTER_ALERT));
     }
   } catch (error) {
     // The next hourly run covers these people anyway, so a failed alert mustn't loop this queue.
     logEvent({ evt: "leave_dead_letter", reason: text(error) });
   } finally {
     for (const message of batch.messages) message.ack();
+  }
+}
+
+async function mappingIsBroken(env: LeaveEnv): Promise<boolean> {
+  try {
+    await readLeaveMapping(env.DB);
+    return false;
+  } catch (error) {
+    return error instanceof LeaveTypesError;
   }
 }
 
