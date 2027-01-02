@@ -26,9 +26,10 @@
  * the redaction-safe strings already written by auditDetail() (sync/decide.ts).
  */
 import type { SyncOutcomeLabel } from "../sync/gateway.js";
-import { heldAsUndecided, heldCandidateIds } from "../sync/precheck.js";
+import { NOT_INCLUDED_SQL } from "../sync/linking.js";
+import { heldAsUndecided, heldAsUnlinked, heldCandidateIds } from "../sync/precheck.js";
 
-/** `left_out`: left out of the sync by choice (`rules.exclude`) - nothing to act on. */
+/** `left_out`: left out of the sync by choice (`rules.exclude`, or one by one, #312) - nothing to act on. */
 export type RosterState = "ready" | "waiting_on_employee" | "waiting_on_admin" | "broken" | "left_out";
 
 /** One joined row, as returned by {@link ROSTER_QUERY_SQL}. */
@@ -46,6 +47,8 @@ export interface RosterRow {
   linkedAt?: number | null;
   /** Known to be archived in Connecteam (#263); absent for everyone else. */
   archived?: true;
+  /** The admin left this one person out (#312); absent for everyone else. */
+  notIncluded?: true;
 }
 
 export interface RosterEntry {
@@ -76,6 +79,8 @@ WITH ids AS (
   SELECT ct_user_id FROM employee_map
   UNION
   SELECT ct_user_id FROM sync_log WHERE outcome <> 'archived'
+  UNION
+  ${NOT_INCLUDED_SQL}
 ),
 latest AS (
   SELECT ct_user_id, outcome, detail FROM sync_log
@@ -89,12 +94,16 @@ SELECT
   latest.outcome AS latestOutcome,
   latest.detail AS latestDetail,
   employee_map.linked_at AS linkedAt,
-  EXISTS (SELECT 1 FROM archived_user WHERE archived_user.ct_user_id = ids.ct_user_id) AS archived
+  EXISTS (SELECT 1 FROM archived_user WHERE archived_user.ct_user_id = ids.ct_user_id) AS archived,
+  ids.ct_user_id IN (${NOT_INCLUDED_SQL}) AS notIncluded
 FROM ids
 LEFT JOIN employee_map ON employee_map.ct_user_id = ids.ct_user_id
 LEFT JOIN latest ON latest.ct_user_id = ids.ct_user_id
 ORDER BY ids.ct_user_id
 `;
+
+/** Why someone the admin left out one by one is {@link RosterState} `left_out`. */
+export const NOT_INCLUDED_REASON = "chosen one by one";
 
 const CORRECTION_PREFIX = "correction: ";
 const EXCLUDED_PREFIX = "excluded: ";
@@ -132,6 +141,8 @@ export function deriveRosterEntry(row: RosterRow): RosterEntry {
     ...(row.linkedAt != null ? { linked: true as const } : {}),
   };
 
+  // Before anything else: whatever was wrong, the admin doesn't want it synced.
+  if (row.notIncluded) return { ...base, state: "left_out", reasons: [NOT_INCLUDED_REASON] };
   if (row.latestOutcome === "dead_letter") {
     return { ...base, state: "broken", reasons: [DEAD_LETTER_REASON] };
   }
@@ -169,6 +180,9 @@ export function deriveRosterEntry(row: RosterRow): RosterEntry {
 /** A Held employee's reason (#143 item 1), naming the EH ids their check found. */
 export function heldReason(detail: string | null): string {
   const ids = heldCandidateIds(detail);
+  if (heldAsUnlinked(detail)) {
+    return `unlinked from EH employee ${ids[0]}: nothing syncs for them until they're linked again or marked a new hire, in the setup wizard's link stage`;
+  }
   const as = ids.length ? ` as ${ids.length === 1 ? ids[0] : `${ids.slice(0, -1).join(", ")} or ${ids.at(-1)}`}` : "";
   const undecided = heldAsUndecided(detail) ? "left undecided in the link stage, " : "";
   return `held on approval: ${undecided}may already be in EH${as}; resolve it in the setup wizard's link stage`;
@@ -211,11 +225,11 @@ export function leftOutLabel(reason: string, exclude: ReadonlyArray<{ customFiel
   return values.length ? `${m[2]}: ${values.join(", ")}` : m[2]!;
 }
 
-/** Linked and Held employees among the roster rows (#143 item 4): counts only. No archived person counts as Held, a Broken one included (#298). */
+/** Linked and Held employees among the roster rows (#143 item 4): counts only. No archived person counts as Held, a Broken one included (#298), nor anyone left out (#312). */
 export function countLinking(rows: readonly RosterRow[]): { linked: number; held: number } {
   return {
     linked: rows.filter((r) => r.linkedAt != null).length,
-    held: rows.filter((r) => isHeld(r) && !r.archived).length,
+    held: rows.filter((r) => isHeld(r) && !r.archived && !r.notIncluded).length,
   };
 }
 
@@ -231,5 +245,6 @@ export function parseRosterRows(results: readonly unknown[]): RosterRow[] {
     latestDetail: (r.latestDetail as string | null | undefined) ?? null,
     linkedAt: r.linkedAt === null || r.linkedAt === undefined ? null : Number(r.linkedAt),
     ...(r.archived ? { archived: true as const } : {}),
+    ...(r.notIncluded ? { notIncluded: true as const } : {}),
   }));
 }

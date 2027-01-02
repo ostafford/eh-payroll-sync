@@ -18,3 +18,5 @@ INSERT INTO archived_user VALUES (1006, 1), (1007, 1);
 INSERT INTO unlinked_user VALUES (1008, 'undecided', 1), (1009, 'dont_link', 1);
 INSERT INTO client_settings VALUES ('field_map', '{}', 1), ('leave_types', '{}', 1);
 INSERT INTO link_answer VALUES (1010, 'link', '510', '', '["bank"]', 1), (1011, 'new_hire', NULL, NULL, NULL, 1);
+INSERT INTO unlinked_from VALUES (1012, '512', 1), (1013, '512', 1);
+INSERT INTO not_included VALUES (1014, 1, NULL), (1015, 1, 2);

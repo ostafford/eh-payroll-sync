@@ -80,7 +80,7 @@ export async function restoreAddress(
  * can't count on the address being there: the job that set it died, or ended
  * without seeing EH hold one.
  */
-const markerKey = (ctUserId: number) => `address_write:${ctUserId}`;
+export const markerKey = (ctUserId: number) => `address_write:${ctUserId}`;
 
 /** How long a set marker may belong to a job still running, which is about to put the address back. */
 const ADDRESS_WRITE_LEASE_MS = 60_000;

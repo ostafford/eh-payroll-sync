@@ -1,5 +1,6 @@
 import { buildLeaveHealth, type LeaveHealth } from "./leave/health.js";
 import { readFieldMap } from "./mapping/loader.js";
+import { NOT_INCLUDED_SQL } from "./sync/linking.js";
 import {
   ROSTER_QUERY_SQL,
   countLinking,
@@ -52,13 +53,13 @@ export interface Health {
     waitingEmployee: number;
     waitingAdmin: number;
     broken: number;
-    /** Left out of the sync by choice (`rules.exclude`): nothing to act on, never counted as broken. */
+    /** Left out of the sync by choice (`rules.exclude`, or one by one): nothing to act on, never counted as broken. */
     leftOut: number;
     /** Linking (ADR-0009, ADR-0010, #143 item 4): counts only, never an alert. Linked employees. */
     linked: number;
     /** Held employees: approved, stopped by the Pre-create check or left undecided in the link stage (#264), waiting on the admin, less people known to be archived (#298). */
     held: number;
-    /** Links confirmed in the link stage and not made yet (the Link list), less people known to be archived (#263). */
+    /** Links confirmed in the link stage and not made yet (the Link list), less people known to be archived (#263) or left out (#312). */
     pendingLinks: number;
   } | null;
   /** Leave balances (ADR-0017). Only there when they aren't off, and never part of `ok`. */
@@ -112,7 +113,7 @@ async function readOps(env: HealthEnv): Promise<Health["ops"]> {
     const linking = countLinking(rows);
     // The same people as linkCounts' `pending` (sync/linking.ts).
     const [linkList] = (
-      await env.DB.prepare("SELECT COUNT(*) AS pending FROM pending_link WHERE ct_user_id NOT IN (SELECT ct_user_id FROM archived_user)").all()
+      await env.DB.prepare(`SELECT COUNT(*) AS pending FROM pending_link WHERE ct_user_id NOT IN (SELECT ct_user_id FROM archived_user UNION ${NOT_INCLUDED_SQL})`).all()
     ).results as Array<{ pending: number }>;
 
     return {

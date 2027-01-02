@@ -18,6 +18,7 @@
     "field-check": "tsx scripts/field-check.ts",
     "preflight": "tsx scripts/preflight.ts",
     "link": "tsx scripts/link.ts",
+    "person": "tsx scripts/person.ts",
     "eh-diff": "tsx scripts/eh-diff.ts",
     "super-check": "tsx scripts/super-check.ts",
     "leave:check": "tsx scripts/leave-check.ts",

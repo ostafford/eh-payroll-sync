@@ -59,6 +59,8 @@ below, with what a full re-run does to it.
 | 11 | Cron: **Bulk summary** to the alerts channel (ADR-0013), not part of a job Its people are picked first (stamped with this summary, in one statement), then it's claimed (kind + that stamp) and sent; released, with its people put back to waiting, on a failed send. Its people stop waiting only after it goes out | A tick that crashed partway left them stamped: the next tick clears them if the claim is held, or puts them back if not. Never counts anyone twice | At most once |
 | 12 | Cron: **trial finished** message to the alerts channel (ADR-0018), not part of a job | Claim (when the trial started, never expires) before sending; released on a failed send, so the next tick sends it | Not re-sent once sent | At most once |
 | 13 | Cron: **sync stopped** alert to the alerts channel, while the field map can't be used (ADR-0019), not part of a job | Claim (one for the whole sync, 24 h) before sending; released on a failed send, and once the map works again | Not re-sent within the day | At most once a day |
+| 14 | Cron: **part-filled details** notice to the alerts channel (ADR-0021), not part of a job | Claim (user + when the wait began, never expires) before sending; released on a failed send, so the next tick sends it. The wait is then marked as told | Not re-sent once sent | At most once per wait |
+| 15 | Cron: someone **included again** (ADR-0021) is queued, then their `not_included` row is deleted | The queue send comes first | A second job finds nothing left to send | Idempotent |
 
 Nothing a person or Employment Hero sees can be duplicated by a re-run. One
 thing can be lost: an address EH blanked, if the job dies before putting it

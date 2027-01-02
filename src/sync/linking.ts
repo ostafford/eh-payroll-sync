@@ -56,6 +56,13 @@ export function hasSyncedBefore(
 export const inEhThroughSync = (link: Pick<EmployeeLink, "ehEmployeeId" | "externalId"> | null): boolean =>
   link !== null && (link.ehEmployeeId !== null || link.externalId != null);
 
+/** `sync_meta` keys: this link wrote the Payroll ID to EH, and it replaced another External ID (#226). */
+export const linkPutKey = (ctUserId: number, ehEmployeeId: string): string => `link_put:${ctUserId}:${ehEmployeeId}`;
+export const linkReplacedKey = (ctUserId: number, ehEmployeeId: string): string => `link_replaced:${ctUserId}:${ehEmployeeId}`;
+
+/** The ids of everyone the admin left out of the sync (#312), less anyone included again. */
+export const NOT_INCLUDED_SQL = "SELECT ct_user_id FROM not_included WHERE ended_at IS NULL";
+
 type SyncRecord = Pick<EmployeeLink, "lastOutcome" | "ehEmployeeId" | "externalId" | "linkedAt">;
 
 /**
@@ -82,6 +89,8 @@ export interface LinkListPerson {
   approved: boolean;
   /** Known to be archived in Connecteam (#263). */
   archived: boolean;
+  /** The admin left them out of the sync (#312): never queued, tried or counted. */
+  notIncluded?: true;
   inTrial: boolean;
   /** A trial person's latest audit outcome since the trial started. */
   trialOutcome: SyncOutcomeLabel | null;
@@ -127,6 +136,7 @@ SELECT
     WHERE onboarding_state.ct_user_id = ids.ct_user_id AND onboarding_state.status = 'completed'
   ) AS approved,
   EXISTS (SELECT 1 FROM archived_user WHERE archived_user.ct_user_id = ids.ct_user_id) AS archived,
+  ids.ct_user_id IN (${NOT_INCLUDED_SQL}) AS notIncluded,
   link_trial.ct_user_id IS NOT NULL AS inTrial,
   (
     SELECT outcome FROM sync_log
@@ -165,6 +175,7 @@ export function parseLinkList(results: readonly unknown[]): LinkList {
           : null,
         approved: Boolean(r.approved),
         archived: Boolean(r.archived),
+        ...(r.notIncluded ? { notIncluded: true as const } : {}),
         inTrial: Boolean(r.inTrial),
         trialOutcome: (r.trialOutcome as SyncOutcomeLabel | null) ?? null,
       })),
@@ -181,7 +192,7 @@ export type LinkJob = Pick<SyncJob, "ctUserId" | "reason">;
  */
 export function linksToQueue(list: LinkList): LinkJob[] {
   return list.people.flatMap((p): LinkJob[] => {
-    if (!p.pending || p.pending.queued) return [];
+    if (!p.pending || p.pending.queued || p.notIncluded) return [];
     if (isConfirmedPair(p.pending, p.record)) return mayLink(list.state, p.inTrial) ? [{ ctUserId: p.ctUserId, reason: "link" }] : [];
     return p.pending.ehEmployeeId === null && p.approved && p.record === null ? [{ ctUserId: p.ctUserId, reason: "approval" }] : [];
   });
@@ -189,10 +200,10 @@ export function linksToQueue(list: LinkList): LinkJob[] {
 
 /** The confirmed pairs whose turn hasn't come. */
 export function pairsWaitingTheirTurn(list: LinkList): number[] {
-  return list.people.filter((p) => isConfirmedPair(p.pending, p.record) && !mayLink(list.state, p.inTrial)).map((p) => p.ctUserId);
+  return list.people.filter((p) => !p.notIncluded && isConfirmedPair(p.pending, p.record) && !mayLink(list.state, p.inTrial)).map((p) => p.ctUserId);
 }
 
-/** The Link list's counts, for the weekly digest. People known to be archived aren't in any of them (#263). */
+/** The Link list's counts, for the weekly digest. People known to be archived (#263) or left out by the admin (#312) aren't in any of them. */
 export interface LinkListCounts {
   /** Every `pending_link` row. `/health` counts the same. */
   pending: number;
@@ -205,7 +216,7 @@ export interface LinkListCounts {
 }
 
 export function linkCounts(list: LinkList): LinkListCounts {
-  const people = list.people.filter((p) => !p.archived);
+  const people = list.people.filter((p) => !p.archived && !p.notIncluded);
   const onList = people.filter((p) => p.pending !== null);
   const waiting = pairsWaitingTheirTurn({ ...list, people }).length;
   return {
@@ -227,12 +238,13 @@ export interface TrialProgress {
 /** A trial person's latest outcome that means their link was tried and not made. */
 const COULD_NOT_LINK: readonly SyncOutcomeLabel[] = ["collision", "dead_letter", "excluded"];
 
-/** How far the trial has got. Someone taken off the Link list, or marked a new hire, before linking isn't counted. */
+/** How far the trial has got. Someone taken off the Link list, left out, or marked a new hire, before linking isn't counted. */
 export function trialProgress(list: LinkList): TrialProgress {
   const progress: TrialProgress = { linked: 0, blocked: 0, waiting: 0 };
   for (const p of list.people) {
     if (!p.inTrial) continue;
     if (p.record?.linkedAt != null) progress.linked++;
+    else if (p.notIncluded) continue;
     else if (!p.pending || p.pending.ehEmployeeId === null) continue;
     else if (p.trialOutcome !== null && COULD_NOT_LINK.includes(p.trialOutcome)) progress.blocked++;
     else progress.waiting++;

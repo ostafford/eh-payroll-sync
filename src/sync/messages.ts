@@ -398,6 +398,11 @@ export function copyPayrollIdHint(fieldName: string): string {
   return `Copy their EH Payroll ID into **${fieldName}** in Connecteam.`;
 }
 
+/** An Existing-match notice's line for a new hire the sync still finds on the EH employee they were unlinked from (#312). */
+export function stillHasPayrollIdHint(ehEmployeeId: string): string {
+  return `They were unlinked from EH employee ${ehEmployeeId}, but it still has their External ID. Clear it there, or if it's copied from a Connecteam field, correct it in Connecteam.`;
+}
+
 /**
  * Existing-match notice -> the admin channel, when the Pre-create check holds
  * someone (ADR-0010, #143 item 8): each possible EH match with the keys that
@@ -699,6 +704,16 @@ export function smsfAddedMessage(ref: PersonRef): string {
     sections(
       `${personLabel(ref)} added or changed a self-managed super fund in Connecteam, which the sync doesn't send:`,
       bulletList([FOLLOW_UP.smsfSuper]),
+    ),
+  );
+}
+
+/** Manual-follow-up notice -> the admin channel, when a Linked employee's bank account or address has stayed part-filled for a day (#312). */
+export function partFilledMessage(ref: PersonRef): string {
+  return clamp(
+    sections(
+      `${personLabel(ref)} started changing their bank account or address in Connecteam over a day ago, and it still isn't filled in, so it hasn't been sent. Employment Hero still has the old details.`,
+      "Ask them to finish it in Connecteam, and it's sent by itself. If it needs to be right before the next pay run, update it by hand in Employment Hero.",
     ),
   );
 }

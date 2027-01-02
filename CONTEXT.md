@@ -29,7 +29,7 @@ One of the outbound message types. Sent to the **employee** who entered bad data
 _Avoid_: notification, alert
 
 **Manual-follow-up notice**:
-Second message type. Posted to the admin **channel**. For data that synced fine but needs a payroll admin to finish something in EH by hand: non-resident / working-holiday-maker tax scale, SMSF super, `INTERNATIONAL` address. The sync still completes with a safe default. Three kinds are informational only, all about a Linked employee: they cleared a field in Connecteam, which the sync never clears in EH; their super wasn't sent because EH already holds a different fund and the sync can't tell which is newer; or they added or changed a self-managed super fund, which the sync never sends. None makes the sync a Manual follow-up, and each leaves the outcome as it was (ADR-0009).
+Second message type. Posted to the admin **channel**. For data that synced fine but needs a payroll admin to finish something in EH by hand: non-resident / working-holiday-maker tax scale, SMSF super, `INTERNATIONAL` address. The sync still completes with a safe default. Four kinds are informational only, all about a Linked employee: their bank account or address has stayed part-filled for a day, so it hasn't been sent; they cleared a field in Connecteam, which the sync never clears in EH; their super wasn't sent because EH already holds a different fund and the sync can't tell which is newer; or they added or changed a self-managed super fund, which the sync never sends. None makes the sync a Manual follow-up, and each leaves the outcome as it was (ADR-0009).
 
 **System alert**:
 Third message type. Posted to the admin **channel**. For failures the employee cannot fix — EH outage, auth failure, bugs — raised when a queue message dead-letters. One can also come from a sync that goes on, and is about a single Linked employee: EH may have blanked their address during a sync without the old one being put back, so the admin checks it and enters it by hand (ADR-0009).
@@ -86,19 +86,27 @@ The first links made on a deployment: up to 5 confirmed pairs, so the admin can 
 _Avoid_: canary, pilot, first batch
 
 **Linked employee**:
-A Pre-existing employee whose link has been made. From then on, EH is the source of truth for them: only what they change in Connecteam afterwards is synced, and only the parts that differ from their Baseline. Their edits sync whether or not their onboarding pack is approved. They never go back to a full sync (see ADR-0009).
+A Pre-existing employee whose link has been made. From then on, EH is the source of truth for them: only what they change in Connecteam afterwards is synced, and only the parts that differ from their Baseline. Their edits sync whether or not their onboarding pack is approved. They never go back to a full sync unless the admin unlinks them (see ADR-0009, Unlinked).
 _Avoid_: migrated employee, legacy employee
 
 **Baseline**:
-What a Pre-existing employee's Connecteam data looked like when EH was last known to be right for it. It's first taken when the admin confirms their pair in the link stage, minus any detail the admin chose to take from Connecteam, and it moves on each sync EH accepts. It's kept as fingerprints, never values, and is used only to tell what has changed since. Every change after it reaches EH once the link is made, including changes made while the link waited its turn or was blocked. An incomplete bank account or address waits until it's filled in, and then goes whole.
+What a Pre-existing employee's Connecteam data looked like when EH was last known to be right for it. It's first taken when the admin confirms their pair in the link stage, minus any detail the admin chose to take from Connecteam, and it moves on each sync EH accepts. It's kept as fingerprints, never values, and is used only to tell what has changed since. Every change after it reaches EH once the link is made, including changes made while the link waited its turn or was blocked. An incomplete bank account or address waits until it's filled in, and then goes whole; the admin is told once it has waited a day.
 _Avoid_: snapshot, last-known profile
+
+**Unlinked**:
+Someone whose link the admin took off because it was wrong. They're a Held employee: nothing syncs for them until the admin links them again or marks them a new hire. Their EH record stays as it is, apart from the Payroll ID the admin clears there (see ADR-0021).
+_Avoid_: undecided (never answered in the link stage), disconnected
+
+**Left out**:
+Not synced, by choice: never created, updated or messaged, and never counted as waiting. Either one person the admin chose (**not included**), until they're **included** again, or everyone with a given Connecteam answer, such as an Employee Status (see ADR-0021).
+_Avoid_: excluded, ignored, archived
 
 **Pre-create check**:
 Before the sync creates anyone in EH, it looks for an EH employee who is already the same person: by email, by TFN, or by name and date of birth. If it finds one, nothing is created (see ADR-0010).
 _Avoid_: duplicate check, dedupe
 
 **Held employee**:
-An approved Connecteam user the sync won't create yet: the Pre-create check found them in EH, or the admin left them undecided in the link stage. Nothing is written to EH for them until the admin either links them to an EH employee or confirms them as a new hire, in the link list, or fills in the Payroll ID EH already holds for them in Connecteam.
+An approved Connecteam user the sync won't create yet: the Pre-create check found them in EH, or the admin left them undecided in the link stage or unlinked them. Nothing is written to EH for them until the admin either links them to an EH employee or confirms them as a new hire, in the link list, or fills in the Payroll ID EH already holds for them in Connecteam.
 _Avoid_: blocked employee, collision
 
 **Existing-match notice**:

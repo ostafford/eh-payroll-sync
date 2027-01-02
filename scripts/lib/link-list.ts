@@ -73,6 +73,8 @@ export interface LinkListInput {
   undecided?: ReadonlySet<number>;
   /** People an earlier save marked "don't link" while flagged (#264). */
   dontLink?: ReadonlySet<number>;
+  /** People the admin left out of the sync one by one (#312): not on the list, so not asked about. */
+  notIncluded?: ReadonlySet<number>;
   /** The list was finished once with everyone asked about (#311): someone not found who isn't marked since joined later. */
   listDone?: boolean;
 }
@@ -368,7 +370,7 @@ export function buildLinkList(input: LinkListInput): LinkList {
 
   const synced = new Set(input.employeeMap.filter((m) => m.ehEmployeeId).map((m) => m.ctUserId));
   const rows = input.ctUsers
-    .filter((u) => !synced.has(u.ctUserId))
+    .filter((u) => !synced.has(u.ctUserId) && !input.notIncluded?.has(u.ctUserId))
     .map((u): LinkRow => {
       const row = classify(ix, u);
       const agrees = u.ehEmployeeIdHint !== undefined && row.suggestion !== null && row.suggestion === u.ehEmployeeIdHint.trim();

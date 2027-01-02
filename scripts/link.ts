@@ -75,7 +75,7 @@ import { ConnecteamClient } from "../src/connecteam/client.js";
 import { EhPayrollClient } from "../src/eh/client.js";
 import { loadFieldMap } from "../src/mapping/loader.js";
 import { baselineKeyId } from "../src/sync/baseline.js";
-import { LINK_LIST_SQL, parseLinkList } from "../src/sync/linking.js";
+import { LINK_LIST_SQL, NOT_INCLUDED_SQL, parseLinkList } from "../src/sync/linking.js";
 import { readSuperFunds, type EhSuperFundsRead } from "./lib/link-details.js";
 import type { UnlinkedDecision } from "./lib/link-changes.js";
 import type { LinkStageData, LinkStageMapRow } from "./lib/link-input.js";
@@ -114,6 +114,8 @@ function need(name: string): string {
 // --- D1, through the built config ------------------------------------------
 
 const MAP_SQL = "SELECT ct_user_id AS ctUserId, eh_employee_id AS ehEmployeeId, last_outcome AS lastOutcome, external_id AS externalId FROM employee_map";
+/** Everyone in EH through the sync. */
+const SYNCED_SQL = "SELECT ct_user_id AS ctUserId FROM employee_map WHERE eh_employee_id IS NOT NULL";
 /** A stored Baseline's key id only: a pair counts as having one only under this BASELINE_KEY (#230). */
 const PENDING_SQL =
   "SELECT ct_user_id AS ctUserId, eh_employee_id AS ehEmployeeId, confirmed_at AS confirmedAt, external_id_to_replace AS externalIdToReplace, " +
@@ -132,7 +134,7 @@ function onUpdatedDatabase<T>(read: () => T): T {
   try {
     return read();
   } catch (err) {
-    if (!/no such table: (link_trial|archived_user|unlinked_user|link_answer)/.test(String(err))) throw err;
+    if (!/no such table: (link_trial|archived_user|unlinked_user|link_answer|not_included|unlinked_from)/.test(String(err))) throw err;
     throw new Error("The database is from before this version. Update the deployment first (./scripts/update.sh), then run the link stage again.");
   }
 }
@@ -227,6 +229,7 @@ async function loadLive(): Promise<LinkStageData> {
     employeeMap: (d1(MAP_SQL) as LinkStageMapRow[]).map((m) => ({ ...m, ehEmployeeId: m.ehEmployeeId === null ? null : String(m.ehEmployeeId) })),
     pendingLinks: await pendingLinks(),
     ...unlinkedUsers(),
+    notIncluded: onUpdatedDatabase(() => d1(NOT_INCLUDED_SQL) as { ct_user_id: number }[]).map((r) => r.ct_user_id),
     ...readAnswers(),
     heldDetails: d1(HELD_SQL) as LinkStageData["heldDetails"],
   }));
@@ -284,6 +287,7 @@ async function main(): Promise<void> {
     },
     execute: async (sql) => d1Script(sql),
     executeInBackground: d1ScriptInBackground,
+    readSynced: async () => (d1(SYNCED_SQL) as { ctUserId: number }[]).map((r) => r.ctUserId),
     readLinking: async () => onUpdatedDatabase(() => parseLinkList(d1(LINK_LIST_SQL))),
     confirm,
     print: (line) => console.log(line),
