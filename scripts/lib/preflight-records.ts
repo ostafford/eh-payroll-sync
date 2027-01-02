@@ -21,7 +21,7 @@ const MAP_SQL =
 const PENDING_SQL =
   "SELECT ct_user_id AS ctUserId, eh_employee_id AS ehEmployeeId, external_id_to_replace AS externalIdToReplace FROM pending_link";
 
-const UNDECIDED_SQL = "SELECT ct_user_id AS ctUserId FROM undecided_link";
+const UNDECIDED_SQL = "SELECT ct_user_id AS ctUserId FROM unlinked_user WHERE decision = 'undecided'";
 
 /** The records, or null when `.dev.vars` names no database yet. */
 export function readSyncRecords(devVars: Record<string, string>, io: RecordsIo): PreflightRecords | null {

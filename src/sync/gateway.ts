@@ -19,7 +19,7 @@ export type SyncOutcomeLabel =
   | "collision"
   /** Left out of the sync by choice (`rules.exclude`): no EH write, no message. */
   | "excluded"
-  /** A Held employee: the Pre-create check found them already in EH, so nothing was written (ADR-0010). */
+  /** A Held employee: the Pre-create check found them already in EH, or the link stage left them undecided (#264), so nothing was written (ADR-0010). */
   | "existing_match";
 
 /**

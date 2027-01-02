@@ -7,7 +7,7 @@ const io = (over: Partial<RecordsIo> = {}): RecordsIo => ({
   query: vi.fn((sql: string) =>
     sql.includes("employee_map")
       ? [{ ctUserId: 1, ehEmployeeId: 40, lastOutcome: "ok", linkedAt: null, externalId: null }]
-      : sql.includes("undecided_link")
+      : sql.includes("unlinked_user")
       ? [{ ctUserId: 3 }]
       : [{ ctUserId: 2, ehEmployeeId: null }],
   ),

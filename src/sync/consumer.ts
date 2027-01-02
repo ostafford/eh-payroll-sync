@@ -153,7 +153,7 @@ export type SyncJobStatus =
   | "retry"
   | "collision"
   | "excluded"
-  /** A Held employee: the Pre-create check found them already in EH (ADR-0010). */
+  /** A Held employee: the Pre-create check found them already in EH, or the link stage left them undecided (ADR-0010). */
   | "held";
 
 export interface SyncJobOutcome {
@@ -446,7 +446,9 @@ async function attemptSync(job: SyncJob, deps: SyncDeps): Promise<SyncJobOutcome
     // Someone flagged in the link stage and left undecided is held whatever the
     // check finds (#264), until they're decided on or in EH through the sync.
     const confirmedNewHire = current === null && pending?.ehEmployeeId === null;
-    const undecided = markedUndecided && pending === null && !inEhThroughSync(link);
+    // Read again, for one marked since this job started.
+    const undecided =
+      current === null && pending === null && !inEhThroughSync(link) && (markedUndecided || (await deps.store.isUndecided(ctUserId)));
     if (current === null && !confirmedNewHire) {
       const check = await runPreCreateCheck(deps.eh, mapped.payload);
       if (check.outcome !== "ok") return ehRetry(check);

@@ -373,6 +373,18 @@ describe("runSyncJob - Pre-create check (ADR-0010, #149)", () => {
       expect(eh.upserts).toHaveLength(0);
     });
 
+    it("is held when the admin takes their link off and leaves them undecided while the job is already running", async () => {
+      const store = fakeGateway();
+      const readPending = store.getPendingLink.bind(store);
+      store.getPendingLink = async (id) => {
+        store.undecided.add(id); // marked, and their link taken off, just before this job read the Link list
+        return readPending(id);
+      };
+      const eh = fakeEh({ get: NONE, id: 555, created: true });
+      expect(await runSyncJob(job(), deps({ store, eh }))).toMatchObject({ status: "held" });
+      expect(eh.upserts).toHaveLength(0);
+    });
+
     it("is still held after a follow-up that wrote nothing to EH (a wrong pay-run setting, since fixed)", async () => {
       const store = leftUndecided({ ctUserId: 17760356, lastOutcome: "follow_up", lastSyncedTs: 1 });
       const eh = fakeEh({ get: NONE, id: 555, created: true });

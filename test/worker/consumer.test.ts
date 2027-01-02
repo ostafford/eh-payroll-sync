@@ -13,7 +13,7 @@ import { deriveRosterEntry } from "../../src/status/roster.js";
 import { runSyncJob, dispatchBatch, retryDelaySeconds, type SyncDeps } from "../../src/sync/consumer.js";
 import { runBulkSummaries, BULK_SUMMARY_QUIET_MS } from "../../src/sync/rollup.js";
 import type { SyncJob } from "../../src/sync/job.js";
-import { clearUndecidedSql, leaveUndecidedSql, pendingLinkSql } from "../../scripts/lib/link-changes.js";
+import { clearUnlinkedSql, saveUnlinkedSql, pendingLinkSql } from "../../scripts/lib/link-changes.js";
 import { syntheticUser } from "../fixtures/connecteam-user.js";
 
 const fieldMap = loadFieldMap("_example");
@@ -117,7 +117,7 @@ beforeEach(async () => {
     env.DB.prepare("DELETE FROM sync_log"),
     env.DB.prepare("DELETE FROM sync_meta"),
     env.DB.prepare("DELETE FROM notice_rollup"),
-    env.DB.prepare("DELETE FROM undecided_link"),
+    env.DB.prepare("DELETE FROM unlinked_user"),
     env.DB.prepare("DELETE FROM pending_link"),
   ]);
 });
@@ -168,7 +168,7 @@ describe("queue consumer (in workerd, real D1)", () => {
 
   it("holds someone left undecided in the link stage though the check finds nobody, then creates them once marked a new hire (#264)", async () => {
     const me = syntheticUser.userId;
-    await env.DB.prepare(leaveUndecidedSql([me], 1)!).run();
+    await env.DB.prepare(saveUnlinkedSql("undecided", [me], 1)!).run();
     const w = world();
     expect((await runSyncJob(job(), w.deps)).status).toBe("held");
     expect(w.record).toBeNull();
@@ -180,7 +180,7 @@ describe("queue consumer (in workerd, real D1)", () => {
     expect(await store.listHeldLinks()).toEqual([me]);
 
     await env.DB.prepare(pendingLinkSql({ upsert: [{ ctUserId: me, ehEmployeeId: null }], remove: [], replaceChoiceOnly: [] }, 2)!).run();
-    await env.DB.prepare(clearUndecidedSql([me])!).run();
+    await env.DB.prepare(clearUnlinkedSql([me])!).run();
     expect((await runSyncJob(job({ eventTimestamp: 2000 }), w.deps)).status).toBe("synced");
     expect(w.record).toMatchObject({ externalId: String(me) });
   });

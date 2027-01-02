@@ -692,6 +692,9 @@ describe("people left undecided, and people who will be created (#264)", () => {
   const again = (over: Partial<LinkRow> = {}) =>
     createLinkScreen({ ...list, rows: [row({ ctUserId: 101, kind: "choice", undecided: true, newHireChoice: true, candidates: [{ ehEmployeeId: "40377", reasons: ["nameDiffers"] }], ...over })] }, people);
 
+  const dontLinked = (over: Pick<LinkRow, "kind"> & Partial<LinkRow>) =>
+    createLinkScreen({ ...list, rows: [row({ ctUserId: 101, candidates: [{ ehEmployeeId: "40377", reasons: ["nameDiffers"] }], dontLink: true, ...over })] }, people);
+
   it("counts as undecided everyone flagged and not decided on, never a pair or a plain new hire", () => {
     expect(screen().undecided()).toEqual([101, 102, 106]);
     // Linked, and "don't link": both are decisions.
@@ -752,6 +755,37 @@ describe("people left undecided, and people who will be created (#264)", () => {
     expect(named).toMatch(/5 +Theo Fraser/);
     expect(named).toMatch(/6 +Ava Singh/);
     expect(named).not.toMatch(/Jack|Mia|Omar|Ruby|Ivy/);
+  });
+
+  it("names apart those marked \"don't link\" who have a possible match: approval creates them unless the check finds them", () => {
+    const s = press(screen(), "x");
+    expect(s.dontLink()).toEqual([101]);
+    const f = frame(press(s, "c"), { ...plain, rows: 60 });
+    const named = f.slice(f.indexOf("Marked don't link"), f.indexOf("y save"));
+    expect(named).toMatch(/Marked don't link, so also created unless the check on approval finds them in EH \(1\):/);
+    expect(named).toMatch(/2 +Mia Chen/);
+    expect(frame(press(screen(), "c"), { ...plain, rows: 60 })).not.toContain("Marked don't link");
+  });
+
+  it("keeps an earlier \"don't link\" as decided, and lets the admin undo it", () => {
+    const s = dontLinked({ kind: "choice" });
+    expect(frame(s)).toMatch(/Reviewed 1 of 1 .* 1 won't link/);
+    expect([s.undecided(), s.dontLink()]).toEqual([[], [101]]);
+    press(s, "u");
+    expect([s.undecided(), s.dontLink()]).toEqual([[101], []]);
+  });
+
+  it("says why, once an earlier \"don't link\" on an exact match is undone", () => {
+    const s = press(dontLinked({ kind: "choice", candidates: [{ ehEmployeeId: "40377", reasons: [] }] }), "u");
+    expect(frame(s)).toMatch(/Mia Chen .*matched by email$/m);
+  });
+
+  it("shows someone the check then Held though marked \"don't link\" as needing a decision, without forgetting the choice", () => {
+    const s = dontLinked({ kind: "held", newHireChoice: true });
+    expect(frame(s)).toMatch(/Reviewed 0 of 1 /);
+    expect(frame(s)).toMatch(/held on approval: matches EH 40377/);
+    expect([s.undecided(), s.dontLink()]).toEqual([[], [101]]);
+    expect(frame(press(s, "c"))).not.toContain("Everything reviewed");
   });
 
   it("leaves out someone the field map leaves out of the sync: they're never created", () => {

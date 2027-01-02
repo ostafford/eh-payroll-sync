@@ -451,8 +451,11 @@ describe("stepTimes (#224)", () => {
 
 describe("people left undecided (#264)", () => {
   const AT = 1762790400000;
-  const MARK_MIA = `INSERT OR IGNORE INTO undecided_link (ct_user_id, left_at) SELECT value, ${AT} FROM json_each('[101]');`;
-  const CLEAR_MIA = "DELETE FROM undecided_link WHERE ct_user_id IN (SELECT value FROM json_each('[101]'));";
+  const row = (decision: string, id: number) =>
+    `INSERT INTO unlinked_user (ct_user_id, decision, saved_at) SELECT value, '${decision}', ${AT} FROM json_each('[${id}]') WHERE true ` +
+    "ON CONFLICT(ct_user_id) DO UPDATE SET decision = excluded.decision, saved_at = excluded.saved_at;";
+  const MARK_MIA = row("undecided", 101);
+  const CLEAR_MIA = "DELETE FROM unlinked_user WHERE ct_user_id IN (SELECT value FROM json_each('[101]'));";
   const sqlOf = (s: ReturnType<typeof stage>) => s.execute.mock.calls.map(([sql]) => sql).join("\n");
 
   it("records them by id, and says they're held rather than created", async () => {
@@ -471,10 +474,10 @@ describe("people left undecided (#264)", () => {
     await s.run();
     const lines = sqlOf(s).split("\n");
     const at = (part: string) => lines.findIndex((l) => l.includes(part));
-    expect(at("INSERT OR IGNORE INTO undecided_link")).toBeGreaterThanOrEqual(0);
-    expect(at("INSERT OR IGNORE INTO undecided_link")).toBeLessThan(at("DELETE FROM pending_link"));
-    expect(at("INSERT INTO pending_link")).toBeLessThan(at("DELETE FROM undecided_link"));
-    expect(lines[at("DELETE FROM undecided_link")]).toContain("[102]");
+    expect(at("INSERT INTO unlinked_user")).toBeGreaterThanOrEqual(0);
+    expect(at("INSERT INTO unlinked_user")).toBeLessThan(at("DELETE FROM pending_link"));
+    expect(at("INSERT INTO pending_link")).toBeLessThan(at("DELETE FROM unlinked_user"));
+    expect(lines[at("DELETE FROM unlinked_user")]).toContain("[102]");
   });
 
   it("doesn't say someone taken off the list syncs as a new hire when they're held instead", async () => {
@@ -486,19 +489,52 @@ describe("people left undecided (#264)", () => {
   it.each([
     ["linking them", ["1"]],
     ["marking them a new hire", ["2"]],
-    ["saying not to link them", ["x"]],
   ])("%s on a later run clears the mark", async (_what, keys) => {
     const s = stage(keys, { load: async () => data({ undecided: [101] }) });
     await s.run();
     expect(sqlOf(s).split("\n")).toContain(CLEAR_MIA);
-    expect(sqlOf(s)).not.toContain("INSERT OR IGNORE INTO undecided_link");
+    expect(sqlOf(s)).not.toContain("INSERT INTO unlinked_user");
     expect(s.out.join("\n")).not.toContain("left undecided");
+  });
+
+  it("remembers \"don't link\", so a later save with nothing touched doesn't hold them", async () => {
+    const first = stage(["x"]);
+    await first.run();
+    expect(sqlOf(first).split("\n").at(-1)).toBe(row("dont_link", 101));
+    expect(first.out.join("\n")).not.toContain("left undecided");
+
+    const again = stage([], { load: async () => data({ dontLink: [101] }) });
+    await again.run();
+    expect(sqlOf(again)).not.toContain("unlinked_user");
+    expect(again.out.join("\n")).not.toContain("left undecided");
+  });
+
+  it("holds someone approved while their pair waited, by having the sweep see that approval again", async () => {
+    const s = stage([], { load: async () => data({ pendingLinks: [{ ctUserId: 101, ehEmployeeId: "99" }] }) });
+    await s.run();
+    const lines = sqlOf(s).split("\n");
+    const sweep = lines.indexOf("DELETE FROM onboarding_state WHERE status = 'completed' AND ct_user_id IN (101);");
+    expect(sweep).toBeGreaterThan(lines.indexOf(MARK_MIA));
+    expect(sweep).toBeGreaterThan(lines.findIndex((l) => l.startsWith("DELETE FROM pending_link")));
+  });
+
+  it.each([
+    // The daily recheck runs a Held person, and the sweep one never tried: a second job could create them twice.
+    ["Held", "existing_match", false],
+    ["never tried", null, false],
+    ["stopped by an earlier Correction", "correction", true],
+  ])("marking an undecided person a new hire, when %s, has the sweep see their approval again only if nothing else would", async (_what, lastOutcome, again) => {
+    const employeeMap = lastOutcome ? [{ ctUserId: 101, ehEmployeeId: null, lastOutcome, externalId: null }] : [];
+    const s = stage(["2"], { load: async () => data({ undecided: [101], employeeMap }) });
+    await s.run();
+    expect(sqlOf(s)).toContain("(101, NULL, ");
+    expect(sqlOf(s).includes("DELETE FROM onboarding_state")).toBe(again);
   });
 
   it("leaves an earlier mark alone while they're still undecided, or aren't on the screen (archived)", async () => {
     const s = stage([], { load: async () => data({ undecided: [101, 900] }) });
     await s.run();
-    expect(sqlOf(s)).not.toContain("undecided_link");
+    expect(sqlOf(s)).not.toContain("unlinked_user");
     expect(s.out.join("\n")).toContain("1 person was left undecided");
   });
 

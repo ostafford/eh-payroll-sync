@@ -173,7 +173,7 @@ field check refuses a field holding EH Employee IDs, before anything is set.
 
 - [ ] Keep the deployment and the new `BASELINE_KEY` (back up `.dev.vars`).
 - [ ] Delete every fixture in EH (including F4's new record and F2's spare) and in Connecteam.
-- [ ] Delete their `employee_map`, `pending_link` and `sync_log` rows in D1
+- [ ] Delete their `employee_map`, `pending_link`, `unlinked_user` and `sync_log` rows in D1
       (`npx wrangler d1 execute eh-payroll-sync --remote --config wrangler.deploy.json --command "DELETE FROM … WHERE ct_user_id IN (…)"`).
 - [ ] Delete `eh-snapshot.json`: it holds the fixtures' full EH records.
 - [ ] Log the run below.

@@ -45,10 +45,15 @@ export const pendingLink = sqliteTable("pending_link", {
   externalIdToReplace: text("external_id_to_replace"),
 });
 
-/** People flagged in the link stage and saved without a decision (#264): held on approval, never created. */
-export const undecidedLink = sqliteTable("undecided_link", {
+/**
+ * People flagged in the link stage and saved with no link (#264): `undecided`
+ * ones are held on approval, never created. `dont_link` only tells the next
+ * link stage the admin had decided.
+ */
+export const unlinkedUser = sqliteTable("unlinked_user", {
   ctUserId: integer("ct_user_id").primaryKey(),
-  leftAt: integer("left_at").notNull(),
+  decision: text("decision", { enum: ["undecided", "dont_link"] }).notNull(),
+  savedAt: integer("saved_at").notNull(),
 });
 
 /** The trial pairs: the up-to-5 that may link before the admin releases the rest (#258, ADR-0018). */

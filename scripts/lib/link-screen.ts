@@ -248,7 +248,10 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
   const { rows } = list;
   const matchLine = (p: Palette, w: number): string[] => (options.payrollIdFrom === undefined ? [] : [matchingOn(options.payrollIdFrom, p, w)]);
   /** What the admin chose, by row index; a row not here keeps its proposal. */
-  const chosen = new Map<number, LinkDecision>();
+  const chosen = new Map<number, LinkDecision>(
+    // "Don't link" from an earlier save still stands (#264), until `u`. Not once the check has Held them: that's new.
+    rows.flatMap((r, i) => (r.dontLink && (r.kind === "choice" || r.kind === "taken") ? [[i, { ctUserId: r.ctUserId, onList: false }] as const] : [])),
+  );
   /** Rows whose link the admin moved to another row, with what `u` on that row puts back. */
   const movedTo = new Map<number, { to: number; ehEmployeeId: string; was: LinkDecision | undefined; wasInReview: boolean }>();
   /** An EH employee linked to another row, waiting on a second Enter to move here. */
@@ -369,16 +372,22 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
    * Flagged, and nothing decided: no link, no new hire and no "don't link"
    * (#264). The sync holds them on approval instead of creating them.
    */
-  const isUndecided = (i: number) => review.has(i) && !chosen.has(i) && !decision(i).onList;
-  /** Marked a new hire, or nobody in EH matches and nothing was decided. Not someone the field map leaves out. */
+  const isUndecided = (i: number) => review.has(i) && !chosen.has(i) && !decision(i).onList && !heldAfterDontLink(i);
+  /** Marked "don't link" on an earlier save, then Held by the check, and not touched since. */
+  const heldAfterDontLink = (i: number) => rows[i]!.kind === "held" && rows[i]!.dontLink === true && !chosen.has(i);
+  /** "Don't link" on someone who may be in EH: approval creates them unless the check finds them. Kept for the next run (#264). */
+  const isDontLink = (i: number) =>
+    heldAfterDontLink(i) || (chosen.get(i)?.onList === false && rows[i]!.kind !== "newHire" && rows[i]!.kind !== "alreadySynced");
+  /** The field map leaves them out of the sync, so they're never created. */
+  const isLeftOut = (i: number) => options.leftOut?.has(rows[i]!.ctUserId) === true;
+  /** Marked a new hire, or nobody in EH matches and nothing was decided. */
   const isNewHire = (i: number) => {
     const d = decision(i);
-    if (options.leftOut?.has(rows[i]!.ctUserId)) return false;
+    if (isLeftOut(i)) return false;
     return d.onList ? d.ehEmployeeId === null : rows[i]!.kind === "newHire" && !chosen.has(i) && !isUndecided(i);
   };
   /** A new hire, or someone with no EH match marked "don't link": approval creates either. */
-  const willBeCreated = (i: number) =>
-    isNewHire(i) || (rows[i]!.kind === "newHire" && chosen.get(i)?.onList === false && !options.leftOut?.has(rows[i]!.ctUserId));
+  const willBeCreated = (i: number) => isNewHire(i) || (!isLeftOut(i) && rows[i]!.kind === "newHire" && chosen.get(i)?.onList === false);
 
   /** A row whose pair can be edited: it's linked to an EH employee it can be linked to. */
   const canEdit = (i: number) => linkedEh(i) !== null && !savedButUnlinkable(rows[i]!);
@@ -603,8 +612,8 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
         const what = several ? `${r.candidates.length} EH employees` : r.candidates[0] ? `EH ${r.candidates[0].ehEmployeeId}` : "EH";
         return [p.mark.warn, ehCol, p.change(`held on approval: matches ${what}`)];
       }
-      const why = several ? "pick one" : [...new Set(problem)].map((x) => REASON[x]).join(", ");
-      return [p.mark.warn, ehCol, p.change(r.undecided ? ["left undecided", why].filter(Boolean).join(": ") : why)];
+      const why = several ? "pick one" : [...new Set(problem)].map((x) => REASON[x]).join(", ") || "matched by email";
+      return [p.mark.warn, ehCol, p.change(r.undecided ? `left undecided: ${why}` : why)];
     };
     const packCell = (pk: PackStatus) =>
       pad(pk === "readyForReview" ? p.change(PACK_LABEL[pk]) : pk === "approvedNotSynced" ? p.bad(PACK_LABEL[pk]) : p.dim(PACK_LABEL[pk]), PACK_W);
@@ -766,25 +775,33 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
     for (const i of choosing) for (const d of sentFromConnecteam(i)) sent.set(d.label, (sent.get(d.label) ?? 0) + 1);
     const kept = choosing.reduce((n, i) => n + detailsOf(i).length - sentFromConnecteam(i).length, 0);
     // Not reviewed: a saved link that's still possible stays as it was; anyone else is undecided, so held (#264).
-    const keptAsSaved = [...review].filter((i) => !isReviewed(i) && ds[i]!.onList).length;
+    const unreviewed = [...review].filter((i) => !isReviewed(i));
+    const keptAsSaved = unreviewed.filter((i) => ds[i]!.onList).length;
     const left = all.filter(isUndecided).length;
 
     // Wrapped to the terminal, never cut: these names are what the admin checks.
     const textW = Math.max(20, size.columns - 6);
-    const created = all.filter(willBeCreated);
     const numW = String(rows.length).length;
     const nameOf = (i: number) => {
       const u = people.ct.get(rows[i]!.ctUserId);
       return (u && fullName(u.firstName, u.lastName)) || `Connecteam ${rows[i]!.ctUserId}`;
     };
-    const createdLines = created.length
-      ? [
-          "",
-          ...wrap(`Will be created as new in Employment Hero when approved (${created.length}):`, textW, " ", "").map(p.bold),
-          ...wrap("Already in EH? Go back, press Tab to find them, then / to link them.", textW, " ", "").map(p.dim),
-          ...created.flatMap((i) => wrap(`${String(i + 1).padStart(numW + 2)}  ${nameOf(i)}`, textW, " ", " ".repeat(numW + 4)).map(p.ct)),
-        ]
-      : [];
+    /** A heading and everyone under it, or nothing for nobody. */
+    const named = (heading: string, who: readonly number[]) =>
+      who.length
+        ? [
+            "",
+            ...wrap(`${heading} (${who.length}):`, textW, " ", "").map(p.bold),
+            ...who.flatMap((i) => wrap(`${String(i + 1).padStart(numW + 2)}  ${nameOf(i)}`, textW, " ", " ".repeat(numW + 4)).map(p.ct)),
+          ]
+        : [];
+    const createdLines = [
+      ...named("Will be created as new in Employment Hero when approved", all.filter(willBeCreated)),
+      ...named("Marked don't link, so also created unless the check on approval finds them in EH", all.filter((i) => isDontLink(i) && !isLeftOut(i))),
+    ];
+    if (createdLines.length) {
+      createdLines.push("", ...wrap("Already in EH? Go back, press Tab to find them, then / to link them.", textW, " ", "").map(p.dim));
+    }
 
     const label = (s: string) => p.dim(pad(s, 30));
     const count = (n: number, colour: (s: string) => string) => (n ? colour(String(n)) : "0");
@@ -802,7 +819,7 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
       "",
       ...(keptAsSaved ? [`${label("Not reviewed, kept as saved")}${p.change(String(keptAsSaved))}`] : []),
       ...(left ? [`${label("Not reviewed, left unlinked")}${p.change(String(left))}  ${p.dim("(held on approval, not created)")}`] : []),
-      ...(keptAsSaved || left ? [] : [p.ok("Everything reviewed")]),
+      ...(unreviewed.length || left ? [] : [p.ok("Everything reviewed")]),
       ...createdLines,
     ];
     const [save, back] = [`${p.bold("y")} ${p.dim("save")}`, `${p.bold("Esc / Backspace / n")} ${p.dim("back")}`];
@@ -1022,6 +1039,8 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
     decisions: (): LinkDecision[] => rows.map((_, i) => decision(i)),
     /** The Connecteam user ids of everyone flagged and left undecided (#264). */
     undecided: (): number[] => rows.flatMap((r, i) => (isUndecided(i) ? [r.ctUserId] : [])),
+    /** The ids of everyone with a possible match marked "don't link", on this run or an earlier one (#264). */
+    dontLink: (): number[] => rows.flatMap((r, i) => (isDontLink(i) ? [r.ctUserId] : [])),
   };
 }
 

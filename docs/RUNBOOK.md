@@ -711,7 +711,7 @@ Each entry is one of:
 |---|---|
 | `ready` | Employment Hero reports the record `Complete` |
 | `waiting_on_employee` | an open Correction cycle — `reasons` names the field(s), `cycleCount` counts attempts |
-| `waiting_on_admin` | synced with safe defaults, but EH still needs a payroll admin to finish something by hand; or a **Held employee** — `reasons` reads "held on approval: may already be in EH as N; resolve it in the setup wizard's link stage" |
+| `waiting_on_admin` | synced with safe defaults, but EH still needs a payroll admin to finish something by hand; or a **Held employee** — `reasons` reads "held on approval: may already be in EH as N; resolve it in the setup wizard's link stage", with "left undecided in the link stage" too when that's why |
 | `broken` | a job for this person dead-lettered — `reasons` says it isn't the employee's data, points to the System alert, and says to retry by editing their profile in Connecteam; or an identity collision — `reasons` carries the collision detail |
 
 A **Held employee** who is then archived in Connecteam isn't `waiting_on_admin`:
@@ -1467,12 +1467,13 @@ approved as normal throughout.
    screen-share. The header names the match in use, such as "Matching on:
    Connecteam User ID → EH External ID": check it's the one you expect before
    linking anyone. It reads the field map on this computer, not the live one,
-   and anyone already synced or linked keeps the Payroll ID stored then. Employees who already synced aren't listed. Two rows need no
-   choice:
+   and anyone already synced or linked keeps the Payroll ID stored then. Employees who already synced aren't listed. Two rows have
+   nobody to link:
    - **already matched by Payroll ID**: the EH employee already carries this
      person's Payroll ID. Nothing to link; nothing about them changes.
    - **Can't link: already linked to someone else**: the EH match is already
      linked to a different Connecteam user. Fix it by hand with the admin.
+     Left as it is, they count as undecided, so they're held on approval.
 
    **Enter** or **`e`** on a linked pair opens its **Edit** pop-up: its EH
    External ID, and each detail that differs between Connecteam and EH, by
@@ -1505,7 +1506,9 @@ approved as normal throughout.
    how long each load step took.
 
    Before you save, the pop-up names everyone who **will be created as new** in
-   EH, with their row number (↑↓ and PgUp / PgDn scroll a long list). Read it
+   EH, with their row number (↑↓ and PgUp / PgDn scroll a long list), and
+   under them anyone marked "don't link", who is created too unless the check
+   on approval finds them. Read it
    with the admin: if someone on it is already in EH, go back, press Tab to
    show everyone, and use `/` on their row to find and link them. Someone whose
    EH record shares nothing the sync can match is only caught here.
@@ -1575,7 +1578,7 @@ someone on purpose, change it in EH and in D1 `employee_map.external_id` by hand
   release it falls to the number of new hires on the list still waiting for
   approval, plus any blocked links. `ops.linked` rises by the number linked, `ops.held` stays `0` (unless someone left undecided is approved, #264) and `ops.queueBacklog` drains.
 - **`GET /status`:** nobody `broken`, and nobody `waiting_on_admin` with
-  "held on approval".
+  "held on approval" except someone you left undecided.
 - **Stop rule:** if any EH record changes beyond its Payroll ID (the diff
   exits `2`, or the admin spots it in EH), use the **Emergency stop** straight
   away, then work out why before resuming.
@@ -1754,7 +1757,7 @@ member number, leave hours — is ever written to D1 or to a log:
 | `onboarding_state` | assignment id, userId, status, `isWaitingApproval`, seen-at |
 | `sync_log` | userId, time, outcome, and a `detail` string of field **NAMES** + status only |
 | `sync_meta` | counters and timestamps ("last sweep ok", when linking was started and released) |
-| `undecided_link` | userIds left undecided in the link stage, and when |
+| `unlinked_user` | userIds the link stage flagged and left unlinked, whether undecided or "don't link", and when |
 | `link_trial` | userIds in the linking trial, and where the audit log was when it started |
 | `archived_user` | userIds the sync found archived in Connecteam, and when |
 | `notice_rollup` | userId, notice kind, time, whether a Bulk summary is still to count them, and which summary picked them |

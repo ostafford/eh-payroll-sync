@@ -133,20 +133,26 @@ export function pendingLinkSql(changes: LinkChanges, confirmedAt: number): strin
   return statements.length ? statements.join("\n") : null;
 }
 
+/** What the admin left someone flagged and not linked as (#264), in `unlinked_user`. */
+export type UnlinkedDecision = "undecided" | "dont_link";
+
 /**
- * The SQL that marks these people as left undecided (#264), or null for none:
- * the sync holds them on approval. Someone already marked keeps their first
- * time. The ids go as one JSON value, so a long list stays a short statement.
+ * The SQL that records these people as `decision` (#264), or null for none.
+ * The sync holds the undecided on approval. The ids go as one JSON value, so
+ * a long list stays a short statement.
  */
-export function leaveUndecidedSql(ctUserIds: readonly number[], at: number): string | null {
+export function saveUnlinkedSql(decision: UnlinkedDecision, ctUserIds: readonly number[], at: number): string | null {
   if (!ctUserIds.length) return null;
-  return `INSERT OR IGNORE INTO undecided_link (ct_user_id, left_at) SELECT value, ${at} FROM json_each('[${ctUserIds.join(",")}]');`;
+  return (
+    `INSERT INTO unlinked_user (ct_user_id, decision, saved_at) SELECT value, '${decision}', ${at} FROM json_each('[${ctUserIds.join(",")}]') WHERE true ` +
+    "ON CONFLICT(ct_user_id) DO UPDATE SET decision = excluded.decision, saved_at = excluded.saved_at;"
+  );
 }
 
-/** The SQL that takes the undecided mark off these people, now decided on (#264), or null for none. */
-export function clearUndecidedSql(ctUserIds: readonly number[]): string | null {
+/** The SQL that forgets these people were ever unlinked, now linked or a new hire (#264), or null for none. */
+export function clearUnlinkedSql(ctUserIds: readonly number[]): string | null {
   if (!ctUserIds.length) return null;
-  return `DELETE FROM undecided_link WHERE ct_user_id IN (SELECT value FROM json_each('[${ctUserIds.join(",")}]'));`;
+  return `DELETE FROM unlinked_user WHERE ct_user_id IN (SELECT value FROM json_each('[${ctUserIds.join(",")}]'));`;
 }
 
 /**
@@ -168,8 +174,9 @@ export function requeueLinksSql(ctUserIds: readonly number[]): string | null {
  * hire. An approval or an edit that came while they waited their turn did
  * nothing, and nothing else would bring it back. With their approved
  * assignment forgotten, the next sweep finds it as just approved. Someone not
- * approved yet is untouched. Never for one only taken off the list: nobody
- * has said they aren't in EH, and a sync could create them a second time.
+ * approved yet is untouched. Also for a pair now left undecided (#264), whom
+ * that approval then holds. Never for one only taken off the list: nobody has
+ * said they aren't in EH, and a sync could create them a second time.
  */
 export function sweepAgainSql(ctUserIds: readonly number[]): string | null {
   if (!ctUserIds.length) return null;

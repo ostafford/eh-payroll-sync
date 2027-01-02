@@ -13,7 +13,7 @@ import { baselineAtConfirm, heldUnits } from "../../src/sync/baseline.js";
 import type { LinkList } from "../../src/sync/linking.js";
 import type { EhEmployeePayload } from "../../src/eh/types.js";
 import { compareKeys, type MatchKey } from "../../src/sync/precheck.js";
-import { clearLinkBlockedSql, clearUndecidedSql, leaveUndecidedSql, linkChanges, pendingLinkSql, requeueLinksSql, sweepAgainSql, type LinkChanges, type LinkDecision, type LinkUpsert } from "./link-changes.js";
+import { clearLinkBlockedSql, clearUnlinkedSql, linkChanges, pendingLinkSql, requeueLinksSql, saveUnlinkedSql, sweepAgainSql, type LinkChanges, type LinkDecision, type LinkUpsert } from "./link-changes.js";
 import { differingDetails, withSuperFunds, type DifferingDetail } from "./link-details.js";
 import { linkListInput, type LinkStageData } from "./link-input.js";
 import { buildLinkList, type LinkListInput, type LinkPendingRow } from "./link-list.js";
@@ -236,15 +236,20 @@ export async function runLinkStage(deps: LinkStageDeps): Promise<LinkStageOutcom
   const pairUserIds = decisions.flatMap((d) => (d.onList && d.ehEmployeeId !== null ? [d.ctUserId] : []));
   const release = pairUserIds.length ? `${clearLinkBlockedSql(pairUserIds, at)}\n${requeueLinksSql(pairUserIds)}` : null;
   const released = `let Can't-link alerts for ${pairUserIds.length} pair${pairUserIds.length === 1 ? "" : "s"} post again and the sweep retry them`;
-  // Who the sync must hold (#264). Marked before the Link list changes and
-  // unmarked after, so a script cut off partway leaves nobody flagged free to
-  // be created. Someone not on the screen (archived) keeps the mark they have.
-  const marked = new Set(data.undecided);
+  // Who the sync must hold (#264). Marked before the Link list changes, and a
+  // mark taken off or replaced only after, so a script cut off partway leaves
+  // nobody flagged free to be created. Someone not on the screen (archived)
+  // keeps what they have.
+  const wasUndecided = new Set(data.undecided);
+  const wasDontLink = new Set(data.dontLink);
   const still = new Set(undecided);
-  const mark = leaveUndecidedSql(undecided.filter((id) => !marked.has(id)), at);
-  const unmark = clearUndecidedSql(list.rows.flatMap((r) => (marked.has(r.ctUserId) && !still.has(r.ctUserId) ? [r.ctUserId] : [])));
-  const marking = mark || unmark ? ["record who is left undecided"] : [];
-  const script = (...statements: (string | null)[]) => [mark, ...statements, unmark].filter((s) => s !== null).join("\n");
+  const dontLink = new Set(screen.dontLink());
+  const mark = saveUnlinkedSql("undecided", undecided.filter((id) => !wasUndecided.has(id)), at);
+  const keepDontLink = saveUnlinkedSql("dont_link", [...dontLink].filter((id) => !wasDontLink.has(id)), at);
+  const settled = list.rows.map((r) => r.ctUserId).filter((id) => (wasUndecided.has(id) || wasDontLink.has(id)) && !still.has(id) && !dontLink.has(id));
+  const unmark = clearUnlinkedSql(settled);
+  const marking = mark || keepDontLink || unmark ? ["record who is undecided or not to be linked"] : [];
+  const script = (...statements: (string | null)[]) => [mark, ...statements, unmark, keepDontLink].filter((s) => s !== null).join("\n");
   const sayUndecided = () => {
     if (!undecided.length) return;
     const one = undecided.length === 1;
@@ -271,7 +276,15 @@ export async function runLinkStage(deps: LinkStageDeps): Promise<LinkStageOutcom
   ];
   const what = parts.join(", ");
   const wasPair = new Set(input.pendingLinks.flatMap((p) => (p.ehEmployeeId !== null ? [p.ctUserId] : [])));
-  const again = sweepAgainSql(changes.upsert.flatMap((u) => (u.ehEmployeeId === null && wasPair.has(u.ctUserId) ? [u.ctUserId] : [])));
+  // An undecided person tried before and not Held, now a new hire, has nothing
+  // else to run them. The daily recheck runs a Held one, and the sweep one never
+  // tried: a second job beside either could create them twice.
+  const triedNotHeld = new Set(data.employeeMap.flatMap((m) => (m.lastOutcome !== "existing_match" ? [m.ctUserId] : [])));
+  const nowNewHire = changes.upsert.flatMap((u) => (u.ehEmployeeId === null ? [u.ctUserId] : []));
+  const again = sweepAgainSql([
+    ...nowNewHire.filter((id) => wasPair.has(id) || (wasUndecided.has(id) && triedNotHeld.has(id))),
+    ...changes.remove.filter((id) => wasPair.has(id) && still.has(id)),
+  ]);
   const would = [`save ${what}`, ...marking, ...(release ? [released] : [])].join(", and ");
   if ((await writeOrRehearse(deps, script(sql, again, release), would)) === "rehearsed") {
     sayUndecided();

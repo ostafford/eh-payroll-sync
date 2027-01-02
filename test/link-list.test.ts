@@ -253,6 +253,11 @@ describe("buildLinkList", () => {
     });
   });
 
+  it("doesn't propose a match again for someone marked \"don't link\" on an earlier save (#264)", () => {
+    const { rows } = buildLinkList(input({ ctUsers: [ct()], ehEmployees: [eh({ id: "40213" })], dontLink: new Set([100]) }));
+    expect(rows).toEqual([expect.objectContaining({ kind: "choice", suggestion: null, dontLink: true })]);
+  });
+
   it("keeps a Held employee's candidate that is no longer in EH, marked gone", () => {
     const { rows } = buildLinkList(
       input({

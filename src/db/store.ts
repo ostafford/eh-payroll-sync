@@ -5,7 +5,7 @@
  */
 import { drizzle, type DrizzleD1Database } from "drizzle-orm/d1";
 import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, sql } from "drizzle-orm";
-import { archivedUser, employeeMap, linkTrial, noticeRollup, onboardingState, pendingLink, syncLog, syncMeta, undecidedLink } from "./schema.js";
+import { archivedUser, employeeMap, linkTrial, noticeRollup, onboardingState, pendingLink, syncLog, syncMeta, unlinkedUser } from "./schema.js";
 import type {
   ArchivedGateway,
   Baseline,
@@ -280,9 +280,9 @@ export class SyncStore implements SyncGateway, LinkGateway, RollupGateway, Archi
 
   async isUndecided(ctUserId: number): Promise<boolean> {
     const [row] = await this.#db
-      .select({ ctUserId: undecidedLink.ctUserId })
-      .from(undecidedLink)
-      .where(eq(undecidedLink.ctUserId, ctUserId))
+      .select({ ctUserId: unlinkedUser.ctUserId })
+      .from(unlinkedUser)
+      .where(and(eq(unlinkedUser.ctUserId, ctUserId), eq(unlinkedUser.decision, "undecided")))
       .limit(1);
     return row !== undefined;
   }
