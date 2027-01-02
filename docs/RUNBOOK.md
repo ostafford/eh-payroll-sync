@@ -1446,7 +1446,8 @@ normal throughout.
    pre-go-live check first, then the Link list, with the admin on a
    screen-share. The header names the match in use, such as "Matching on:
    Connecteam User ID → EH External ID": check it's the one you expect before
-   linking anyone. Employees who already synced aren't listed. Two rows need no
+   linking anyone. It reads the field map on this computer, not the live one,
+   and anyone already synced or linked keeps the Payroll ID stored then. Employees who already synced aren't listed. Two rows need no
    choice:
    - **already matched by Payroll ID**: the EH employee already carries this
      person's Payroll ID. Nothing to link; nothing about them changes.

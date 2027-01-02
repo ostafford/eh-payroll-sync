@@ -225,16 +225,18 @@ function overlay(screen: readonly string[], tall: readonly string[], size: LinkS
   return out.slice(0, size.rows);
 }
 
-/** The header's line naming what matches people between the two systems (#259). */
-function matchingOn(from: PayrollIdSource, p: Palette): string {
-  const userId = from === "userId";
-  const key = userId ? "Connecteam User ID" : from.name ? `"${from.name}"` : `Connecteam field ${from.customFieldId}`;
-  return `${p.bold("Matching on:")} ${p.ct(key)} → ${p.eh("EH External ID")}${userId ? "" : p.dim(" (Connecteam User ID where blank)")}`;
+/** The header's line naming what matches people (#259), `w` wide: a long field name is cut, never what follows it. */
+function matchingOn(from: PayrollIdSource, p: Palette, w: number): string {
+  const line = (key: string) => `${p.bold("Matching on:")} ${p.ct(key)} → ${p.eh("EH External ID")}`;
+  if (from === "userId") return line("Connecteam User ID");
+  const named = line(from.name ? `"${cut(from.name, Math.max(1, w - visibleWidth(line('""'))))}"` : `Connecteam field ${from.customFieldId}`);
+  const ifBlank = p.dim(" (User ID if blank)");
+  return visibleWidth(named + ifBlank) <= w ? named + ifBlank : named;
 }
 
 export function createLinkScreen(list: LinkList, people: LinkScreenPeople, options: LinkScreenOptions = {}) {
   const { rows } = list;
-  const matchLine = (p: Palette): string[] => (options.payrollIdFrom === undefined ? [] : [matchingOn(options.payrollIdFrom, p)]);
+  const matchLine = (p: Palette, w: number): string[] => (options.payrollIdFrom === undefined ? [] : [matchingOn(options.payrollIdFrom, p, w)]);
   /** What the admin chose, by row index; a row not here keeps its proposal. */
   const chosen = new Map<number, LinkDecision>();
   /** Rows whose link the admin moved to another row, with what `u` on that row puts back. */
@@ -809,7 +811,7 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
     table(size: Omit<LinkScreenSize, "rows">): string[] {
       const all = rows.map((_, i) => i);
       const { p, headings, line } = columns({ ...size, rows: 0 }, all);
-      return [...matchLine(p), ...headings, ...all.map((i) => line(i, false))];
+      return [...matchLine(p, size.columns), ...headings, ...all.map((i) => line(i, false))];
     },
     /** The whole frame, one string per terminal line. */
     render(size: LinkScreenSize): string[] {
@@ -951,7 +953,7 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
         : `${p.bold(p.ct(`[To review (${review.size})]`))}  ${p.dim(`Everyone (${rows.length})`)}`;
       const head = [
         `${p.bold("Link Pre-existing employees")}   ${tabs}`,
-        ...matchLine(p),
+        ...matchLine(p, W),
         `${p.bold(`Reviewed ${done} of ${review.size}`)} ${bar}   ${p.ok(`${toLink} to link`)} · ${p.change(`${wont} won't link`)} · ${newHires} new hire${newHires === 1 ? "" : "s"}`,
         p.dim("─".repeat(Math.max(1, W - 1))),
         ...headings,

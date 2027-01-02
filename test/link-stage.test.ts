@@ -107,9 +107,9 @@ describe("runLinkStage", () => {
     { from: "userId" as const, says: "Matching on: Connecteam User ID → EH External ID" },
     {
       from: { customFieldId: 77, name: "Old payroll number" },
-      says: 'Matching on: "Old payroll number" → EH External ID (Connecteam User ID where blank)',
+      says: 'Matching on: "Old payroll number" → EH External ID (User ID if blank)',
     },
-    { from: { customFieldId: 77 }, says: "Matching on: Connecteam field 77 → EH External ID (Connecteam User ID where blank)" },
+    { from: { customFieldId: 77 }, says: "Matching on: Connecteam field 77 → EH External ID (User ID if blank)" },
   ])("names the match in use in the header, on screen and in the printed list: $says (#259)", async ({ from, says }) => {
     let screenLines: string[] = [];
     let table: string[] = [];

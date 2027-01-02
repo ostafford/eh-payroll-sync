@@ -317,6 +317,14 @@ describe("link screen", () => {
       expect(lines.some((l) => /^\S* +7 /.test(l))).toBe(true);
     });
 
+    it.each([
+      [60, 'Matching on: "Employee number from the pr…" → EH External ID'],
+      [80, 'Matching on: "Employee number from the previous payroll syste…" → EH External ID'],
+    ])("shortens a long field name in the header, never what it's matched to, at %i columns (#259)", (columns, says) => {
+      const s = createLinkScreen(list, people, { payrollIdFrom: { customFieldId: 77, name: "Employee number from the previous payroll system (legacy)" } });
+      expect(s.render({ columns, rows: 24, color: false })[1]).toBe(says);
+    });
+
     it("asks 'Save these links?' on c, counting what's left unreviewed", () => {
       const out = frame(press(screen(), "<return>", "c"));
       expect(out).toContain("Save these links?");
