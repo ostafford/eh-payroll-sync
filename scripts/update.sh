@@ -41,6 +41,12 @@ fi
 echo "▸ applying new D1 migrations (remote)"
 npx --yes wrangler d1 migrations apply eh-payroll-sync --remote --config wrangler.deploy.json
 
+# After the migrations, which make the table, and before the new Worker, which reads it (ADR-0019).
+echo "▸ saving the field map and other settings in the sync's database, if they aren't there yet"
+settings_out=$(npm run --silent save-settings -- --if-missing) \
+  || { printf '%s\n' "$settings_out"; echo "the settings couldn't be saved, so nothing was deployed: see the error above" >&2; exit 1; }
+[[ -z "$settings_out" ]] || printf '%s\n' "$settings_out"
+
 echo "▸ deploying"
 deploy_out=$(npx --yes wrangler deploy --config wrangler.deploy.json 2>&1) \
   || { printf '%s\n' "$deploy_out" >&2; echo "the deploy failed: see the error above" >&2; exit 1; }
@@ -71,4 +77,7 @@ else
   echo "  (couldn't read the sync's address from the deploy output: check it by hand by opening /health on the address the sync uses, such as your own domain)" >&2
 fi
 
+if grep -q '^!' <<< "$settings_out"; then
+  echo "! The settings on this computer aren't the ones the sync uses: see \"saving the field map\" above"
+fi
 echo "✓ update complete (version: $version)"

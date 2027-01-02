@@ -1,5 +1,5 @@
 /**
- * `npm run deploy:config [-- --check-live] [-- --allow-database-change] [-- --allow-missing-secrets] [-- --put-baseline-key]`
+ * `npm run deploy:config [-- --check-live] [-- --allow-database-change] [-- --allow-missing-secrets] [-- --allow-unready-settings] [-- --put-baseline-key]`
  *
  * Writes `wrangler.deploy.json` - the config every deploy and remote D1 command
  * uses - from the `wrangler.jsonc` template plus this deployment's values in
@@ -20,6 +20,8 @@
  *    (REQUIRED_SECRETS, plus EH_WEBHOOK_SECRET when leave isn't off; names only). The built config is kept, so the secret
  *    can be put with it. --allow-missing-secrets skips this, for the setup
  *    wizard, which puts every secret itself just before it deploys.
+ * --allow-unready-settings skips the field map and leave types checks, for
+ * `npm run save-settings`, which only reaches the database with this config.
  * With --put-baseline-key (update.sh): a live Worker missing only BASELINE_KEY
  * gets one, the one in `.dev.vars` or a new one kept there, instead of
  * refusing: a deployment from before linking has none (#172). One the Worker
@@ -50,6 +52,7 @@ import { checkDeployableFieldMap } from "./lib/validate-field-map.js";
 const checkLive = process.argv.includes("--check-live");
 const allowDatabaseChange = process.argv.includes("--allow-database-change");
 const allowMissingSecrets = process.argv.includes("--allow-missing-secrets");
+const allowUnreadySettings = process.argv.includes("--allow-unready-settings");
 const putBaselineKey = process.argv.includes("--put-baseline-key");
 
 function stop(...lines: string[]): never {
@@ -130,13 +133,13 @@ try {
   fieldMapText = undefined;
 }
 const fieldMap = checkDeployableFieldMap(fieldMapText);
-if (!fieldMap.ok) stop(`✗ ${FIELD_MAP_PATH} can't be deployed:`, ...fieldMap.problems.map((p) => `    ${p}`));
+if (!fieldMap.ok && !allowUnreadySettings) stop(`✗ ${FIELD_MAP_PATH} can't be deployed:`, ...fieldMap.problems.map((p) => `    ${p}`));
 
 // The Worker bundles this file even with leave off, so it has to be there and be JSON, or the deploy fails later,
 // after the migrations. What it says only matters when leave isn't off: until then it's a placeholder.
 const leaveTypesText = readIfThere(LEAVE_TYPES_FILE);
 const { problems: leaveTypesProblems } = checkLeaveTypesFile(leaveTypesText);
-if (leaveTypesProblems.length > 0 && (rendered.vars.LEAVE_SYNC || !isJson(leaveTypesText))) {
+if (!allowUnreadySettings && leaveTypesProblems.length > 0 && (rendered.vars.LEAVE_SYNC || !isJson(leaveTypesText))) {
   stop("✗ The Leave type mapping can't be deployed:", ...leaveTypesProblems.map((p) => `    ${p}`));
 }
 

@@ -71,8 +71,10 @@ npm run deploy:config && npx wrangler deploy --dry-run --config wrangler.deploy.
   "Leave balances" in the runbook.
 - `src/mapping/` — pure Connecteam → Employment Hero field mapping (no network).
 - `src/db/schema.ts` + `migrations/` — D1: identifiers, sync state, audit log. **No PII.**
-- `clients/<slug>/field-map.json` — the per-client mapping artifact. Bundled into
-  the Worker via `src/mapping/registry.ts` (one import line per client) and loaded
+- `clients/<slug>/field-map.json` — the per-client mapping artifact.
+  `npm run save-settings` saves it in D1, where the Worker reads it from
+  (ADR-0019). Until then the Worker uses the copy bundled into
+  it via `src/mapping/registry.ts` (one import line per client) and loaded
   by `src/mapping/loader.ts` for the `FIELD_MAP_CLIENT` this deployment serves; a
   missing or invalid map fails `/health` with the reason. `clients/_example/` is a
   worked example.

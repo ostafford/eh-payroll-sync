@@ -104,6 +104,13 @@ export const syncMeta = sqliteTable("sync_meta", {
   updatedAt: integer("updated_at").notNull(),
 });
 
+/** This client's own settings as JSON, by `SettingKey` (#305, ADR-0019). Read and written in src/settings/saved.ts and scripts/lib/saved-settings.ts. */
+export const clientSettings = sqliteTable("client_settings", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+  savedAt: integer("saved_at").notNull(),
+});
+
 /**
  * Who got an Existing-match, Link or Admin success notice recently, and who waits for a
  * Bulk summary instead (#193, #199, ADR-0013). One row per person per kind. Identifiers and times only.

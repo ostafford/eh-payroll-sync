@@ -224,9 +224,9 @@ describe("every deploy path uses the built config, never the template", () => {
     expect(ignored).toContain(DEPLOY_CONFIG_PATH);
   });
 
-  it("npm run deploy checks against the live Worker, then deploys the built config", () => {
+  it("npm run deploy checks against the live Worker, saves settings never saved (#305), then deploys the built config", () => {
     const scripts = JSON.parse(read("package.json")).scripts;
-    expect(scripts.deploy).toBe(`tsx scripts/deploy-config.ts --check-live && wrangler deploy ${CFG}`);
+    expect(scripts.deploy).toBe(`tsx scripts/deploy-config.ts --check-live && tsx scripts/save-settings.ts --if-missing && wrangler deploy ${CFG}`);
   });
 
   it("update.sh checks before it touches the database, and uses the built config", () => {

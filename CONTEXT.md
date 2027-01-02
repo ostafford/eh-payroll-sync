@@ -1,6 +1,6 @@
 # eh-payroll-sync
 
-A reusable integration **template** that syncs employee-entered details (personal, contact, and payroll-sensitive: TFN, bank, super) from Connecteam into Employment Hero Payroll, so staff enter their details once (in Connecteam) rather than twice. Deployed once per client — each client gets an isolated Cloudflare Worker, D1, domain, and credential set; all client-specific values (IDs, field map) are external config, never code.
+A reusable integration **template** that syncs employee-entered details (personal, contact, and payroll-sensitive: TFN, bank, super) from Connecteam into Employment Hero Payroll, so staff enter their details once (in Connecteam) rather than twice. Deployed once per client — each client gets an isolated Cloudflare Worker, D1, domain, and credential set; all client-specific values (IDs, field map) are external config, never code (see Saved settings).
 
 ## Language
 
@@ -135,6 +135,10 @@ _Avoid_: missing leave alert
 **Leave balances alert**:
 Admin-channel message, once a day at most, when Balance refreshes used up their retries. Separate from the System alert, which is about the Sync.
 _Avoid_: System alert
+
+**Saved settings**:
+This client's own settings as kept in the sync's database: the field map, the Leave type mapping, and a copy of the field check's choices. The sync runs on these, not on the files in `clients/self/`, which `npm run save-settings` saves. Until one is first saved, the sync uses the copy built into it (ADR-0019). Never anything about a person.
+_Avoid_: config (that also means the deploy's own values), database settings
 
 **Leave type mapping**:
 The per-client list pairing one Connecteam time-off policy type with one EH leave category, both in hours. A leave type not on it is never touched.
