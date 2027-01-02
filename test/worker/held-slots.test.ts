@@ -194,6 +194,22 @@ describe("someone archived in Connecteam (#263)", () => {
     expect(await store.listArchived()).toEqual([]);
   });
 
+  it("unarchived, then an edit: the sweep doesn't queue a second job beside the one that's running", async () => {
+    // A confirmed new hire skips the Pre-create check, so two jobs at once could create them twice.
+    await store.savePendingLink({ ctUserId: 1, ehEmployeeId: null, confirmedAt: 1 });
+    await store.writeOnboardingState([{ id: 1001, userId: 1, status: "completed", isWaitingApproval: false }], 1);
+    await store.markLinksQueued([1]);
+    const w = world([1]);
+    w.archived.add(1);
+    await runSyncJob({ reason: "approval", ctUserId: 1, eventTimestamp: 5 }, w.deps);
+
+    w.archived.clear();
+    w.ehDown = true; // The job is still going: it will be retried.
+    expect(await runSyncJob({ reason: "profile_update", ctUserId: 1, eventTimestamp: 6 }, w.deps)).toMatchObject({ status: "retry" });
+    expect(await store.listArchived()).toEqual([]);
+    expect(await store.listUnsyncedLinks()).toEqual([]);
+  });
+
   it("stays archived when Connecteam's user list can't be read", async () => {
     await hold([1]);
     const w = world([1]);
@@ -223,7 +239,7 @@ describe("someone archived in Connecteam (#263)", () => {
   it("clears more people at once than D1 takes parameters", async () => {
     const ids = range(1, 150);
     for (const id of ids) await store.markArchived(id, 1);
-    await store.clearArchived(ids);
+    await store.requeueUnarchived(ids);
     expect(await store.listArchived()).toEqual([]);
   });
 });

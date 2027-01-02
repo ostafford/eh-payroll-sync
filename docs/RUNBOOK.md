@@ -930,8 +930,9 @@ upgrade note is folded into the steps below.
      (SELECT COUNT(*) FROM employee_map WHERE external_id IS NOT NULL AND external_id <> CAST(ct_user_id AS TEXT)) AS other_external_id"
    ```
 
-   `waiting` is the Link list (the same number as `ops.pendingLinks`, which also
-   leaves out anyone found archived in Connecteam), and
+   `waiting` is the Link list (the same number as `ops.pendingLinks`, except
+   that `/health` leaves out anyone found archived in Connecteam, so it can be
+   lower here and in step 8), and
    `new_hires_not_approved` (people marked "New hire, not this person" who
    still wait for approval) is what it should drop to in step 8. Confirmed
    pairs don't wait for approval (ADR-0018). People counted in

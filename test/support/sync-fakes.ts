@@ -132,8 +132,8 @@ export function fakeGateway(
       if (!archived.has(id)) log.push({ ctUserId: id, at, outcome: "archived", detail: "archived or deleted in Connecteam" });
       archived.add(id);
     },
-    async clearArchived(ids: readonly number[]) {
-      for (const id of ids) archived.delete(id);
+    async clearArchived(id: number) {
+      archived.delete(id);
     },
     async moveHeldToBack() {},
     async mayLinkNow(id: number) {

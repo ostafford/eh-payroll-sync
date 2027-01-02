@@ -231,7 +231,7 @@ async function attemptSync(job: SyncJob, deps: SyncDeps): Promise<SyncJobOutcome
     await deps.store.markArchived(ctUserId, now());
     return { status: "skipped", reason: "connecteam user no longer exists" };
   }
-  await deps.store.clearArchived([ctUserId]);
+  await deps.store.clearArchived(ctUserId);
   const user = userRes.data;
   const person: PersonRef = { ctUserId, firstName: user.firstName, lastName: user.lastName };
 

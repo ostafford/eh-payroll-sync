@@ -140,7 +140,11 @@ export class SyncStore implements SyncGateway, LinkGateway, RollupGateway, Archi
     ]);
   }
 
-  async clearArchived(ctUserIds: readonly number[]): Promise<void> {
+  async clearArchived(ctUserId: number): Promise<void> {
+    await this.#db.delete(archivedUser).where(eq(archivedUser.ctUserId, ctUserId));
+  }
+
+  async requeueUnarchived(ctUserIds: readonly number[]): Promise<void> {
     // As one JSON parameter: D1 takes at most 100 bound ones.
     const ids = JSON.stringify(ctUserIds);
     const archived = "SELECT ct_user_id FROM archived_user WHERE ct_user_id IN (SELECT value FROM json_each(?1))";

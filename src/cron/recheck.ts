@@ -91,7 +91,7 @@ export async function runRecheck(deps: RecheckDeps): Promise<RecheckResult> {
   const now = deps.now ?? Date.now;
   const max = deps.maxPerRun ?? DEFAULT_MAX_RECHECK;
 
-  await clearUnarchived(deps);
+  await requeueUnarchived(deps);
   const held = (await deps.store.listHeldLinks()).slice(0, deps.maxHeldPerRun ?? DEFAULT_MAX_HELD);
   if (held.length > 0) {
     const at = now();
@@ -165,8 +165,8 @@ export async function runRecheck(deps: RecheckDeps): Promise<RecheckResult> {
   return { status: "ok", checked: links.length, resolved, stillIncomplete, skipped, requeued: held.length };
 }
 
-/** Forget the archived people Connecteam lists as active again (#263). A failed lookup leaves them for the next run. */
-async function clearUnarchived(deps: Pick<RecheckDeps, "ct" | "store">): Promise<void> {
+/** Let the archived people Connecteam lists as active again sync (#263). A failed lookup leaves them for the next run. */
+async function requeueUnarchived(deps: Pick<RecheckDeps, "ct" | "store">): Promise<void> {
   const archived = await deps.store.listArchived();
   if (archived.length === 0) return;
   const active = await deps.ct.listUsers();
@@ -177,7 +177,7 @@ async function clearUnarchived(deps: Pick<RecheckDeps, "ct" | "store">): Promise
   const ids = new Set(active.data.map((u) => u.userId));
   const back = archived.filter((id) => ids.has(id));
   if (back.length === 0) return;
-  await deps.store.clearArchived(back);
+  await deps.store.requeueUnarchived(back);
   logEvent({ evt: "recheck_unarchived", people: back.length });
 }
 

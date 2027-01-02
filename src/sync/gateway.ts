@@ -187,12 +187,14 @@ export interface SyncGateway extends CycleStore {
 export interface ArchivedGateway {
   /** Record someone Connecteam no longer returns, with one audit row: both only the first time. */
   markArchived(ctUserId: number, at: number): Promise<void>;
+  /** A job found them in Connecteam: forget they were archived. That job does their sync, so nothing is queued. */
+  clearArchived(ctUserId: number): Promise<void>;
   /**
-   * Connecteam returns these people: forget that any of them was archived,
-   * and let the sweep queue that one's pending link again, as its last job was
-   * skipped. Changes nothing for someone who wasn't.
+   * Connecteam lists these people as active: forget that they were archived,
+   * and let the sweep queue their pending link again, as its last job was
+   * skipped. Changes nothing for anyone not recorded as archived.
    */
-  clearArchived(ctUserIds: readonly number[]): Promise<void>;
+  requeueUnarchived(ctUserIds: readonly number[]): Promise<void>;
   listArchived(): Promise<number[]>;
 }
 
@@ -203,7 +205,7 @@ export interface ArchivedGateway {
  */
 export interface RecheckGateway
   extends Pick<SyncGateway, "appendSyncLog" | "saveEmployeeLink" | "readMeta" | "setMarker">,
-    Pick<ArchivedGateway, "listArchived" | "clearArchived"> {
+    Pick<ArchivedGateway, "listArchived" | "requeueUnarchived"> {
   /** Every `employee_map` row whose last attempt ended in a Manual-follow-up. */
   listFollowUpLinks(): Promise<EmployeeLink[]>;
   /**

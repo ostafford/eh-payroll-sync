@@ -23,7 +23,7 @@ function fakeStore(seed: EmployeeLink[] = []): RecheckGateway & {
     async listArchived() {
       return [];
     },
-    async clearArchived() {},
+    async requeueUnarchived() {},
     async listFollowUpLinks() {
       return [...rows.values()].filter((r) => r.lastOutcome === "follow_up" && r.ehEmployeeId !== null);
     },
