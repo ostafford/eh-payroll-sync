@@ -230,7 +230,7 @@ describe("link screen", () => {
       const f = frame(press(s, "c"));
       expect(f).toMatch(/To link +1 /);
       expect(f).toMatch(/Not reviewed, kept as saved +1 /);
-      expect(f).toMatch(/Not reviewed, left unlinked +2 +\(checked again on approval\)/);
+      expect(f).toMatch(/Not reviewed, left unlinked +2 +\(held on approval, not created\)/);
     });
   });
 
@@ -678,3 +678,123 @@ describe("link screen: Link and replace External ID (#226)", () => {
   });
 });
 
+
+describe("people left undecided, and people who will be created (#264)", () => {
+  const user = (ctUserId: number, firstName: string, lastName: string): LinkCtUser => ({ ctUserId, firstName, lastName, email: `${firstName.toLowerCase()}@example.com`, payrollId: String(ctUserId) });
+  /** `n` people nobody in EH matches. */
+  const newHires = (n: number, name: (k: number) => [string, string] = (k) => ["New", `Person${k}`]) => {
+    const users = Array.from({ length: n }, (_, k) => user(500 + k, ...name(k + 1)));
+    return createLinkScreen(
+      { rows: users.map((u) => row({ ctUserId: u.ctUserId, kind: "newHire" })), ignoredEhCount: 0, ehOwners: new Map() },
+      { ct: new Map(users.map((u) => [u.ctUserId, u])), eh: new Map() },
+    );
+  };
+  const again = (over: Partial<LinkRow> = {}) =>
+    createLinkScreen({ ...list, rows: [row({ ctUserId: 101, kind: "choice", undecided: true, newHireChoice: true, candidates: [{ ehEmployeeId: "40377", reasons: ["nameDiffers"] }], ...over })] }, people);
+
+  it("counts as undecided everyone flagged and not decided on, never a pair or a plain new hire", () => {
+    expect(screen().undecided()).toEqual([101, 102, 106]);
+    // Linked, and "don't link": both are decisions.
+    expect(press(screen(), "<return>", "x").undecided()).toEqual([106]);
+  });
+
+  it("counts someone as undecided again once their decision is undone", () => {
+    const s = press(screen(), "<return>");
+    expect(s.undecided()).toEqual([102, 106]);
+    press(s, "<up>", "u");
+    expect(s.undecided()).toEqual([101, 102, 106]);
+    expect(frame(press(s, "c"))).toMatch(/Not reviewed, left unlinked +3 /);
+  });
+
+  it("counts someone whose match was moved to another person as undecided", () => {
+    // Mia (row 2) takes Jack's EH employee by search.
+    const s = press(screen(), "/", ..."jack", "<return>", "<return>");
+    expect(decisionFor(s, 101)).toEqual({ ctUserId: 101, onList: true, ehEmployeeId: "40213" });
+    expect(s.undecided()).toEqual([100, 102, 106]);
+  });
+
+  it("keeps a saved pair left unreviewed as it was, and holds one whose saved link can't be made", () => {
+    const s = createLinkScreen(
+      {
+        ...list,
+        rows: [
+          row({ ctUserId: 106, kind: "onLinkList", suggestion: "40600", candidates: [{ ehEmployeeId: "40600", reasons: ["linkedElsewhere"], linkedTo: 999 }] }),
+          row({ ctUserId: 102, kind: "onLinkList", suggestion: "40401", candidates: [{ ehEmployeeId: "40401", reasons: ["hasPayrollId"], payrollId: "E-77" }] }),
+        ],
+      },
+      people,
+    );
+    expect(s.undecided()).toEqual([106]);
+  });
+
+  it("lists them to review on a re-run, saying so, and takes a link or a new hire", () => {
+    expect(frame(again())).toMatch(/Mia Chen .*left undecided: name differs/);
+    expect(decisionFor(press(again(), "1"), 101)).toEqual({ ctUserId: 101, onList: true, ehEmployeeId: "40377" });
+    const s = press(again(), "2");
+    expect(decisionFor(s, 101)).toEqual({ ctUserId: 101, onList: true, ehEmployeeId: null });
+    expect(s.undecided()).toEqual([]);
+  });
+
+  it("still asks about them when EH no longer has a match, and doesn't name them as created", () => {
+    const s = again({ kind: "newHire", candidates: [] });
+    expect(frame(s)).toMatch(/Reviewed 0 of 1 .* 0 new hires/);
+    expect(frame(s)).toMatch(/Mia Chen .*left undecided: no match in EH/);
+    expect(frame(s)).not.toContain("syncs as a new hire");
+    expect(frame(press(s, "c"))).not.toContain("Will be created");
+    press(s, "n", "<return>", "c");
+    expect(frame(s)).toMatch(/Will be created as new in Employment Hero when approved \(1\):/);
+  });
+
+  it("names, before saving, everyone who will be created, and not the undecided or the linked", () => {
+    const f = frame(press(screen(), "c"), { ...plain, rows: 60 });
+    expect(f).toMatch(/Will be created as new in Employment Hero when approved \(2\):/);
+    const named = f.slice(f.indexOf("Will be created"), f.indexOf("y save"));
+    expect(named).toMatch(/5 +Theo Fraser/);
+    expect(named).toMatch(/6 +Ava Singh/);
+    expect(named).not.toMatch(/Jack|Mia|Omar|Ruby|Ivy/);
+  });
+
+  it("leaves out someone the field map leaves out of the sync: they're never created", () => {
+    const s = createLinkScreen(list, people, { leftOut: new Set([104]) });
+    expect(frame(s)).toMatch(/· 1 new hire$/m);
+    const f = frame(press(s, "c"), { ...plain, rows: 60 });
+    expect(f).toMatch(/when approved \(1\):/);
+    expect(f.slice(f.indexOf("Will be created"))).not.toContain("Theo");
+  });
+
+  it("goes back from the names to link one of them", () => {
+    const s = press(newHires(2), "c", "n");
+    expect(frame(s)).not.toContain("Save these links?");
+  });
+
+  it.each([
+    [80, 24],
+    [60, 16],
+    [60, 10],
+  ])("lets every name in a long list be read at %i x %i, by line and by page, with the keys always shown", (columns, rows) => {
+    for (const key of ["<down>", "<pagedown>"]) {
+      const s = press(newHires(70), "c");
+      const size = { columns, rows, color: false };
+      const seen = new Set<string>();
+      for (let k = 0; k < 100; k++) {
+        const f = s.render(size);
+        expect(f.length).toBeLessThanOrEqual(rows);
+        expect(f.join("\n")).toMatch(/y save/);
+        for (const m of f.join("\n").matchAll(/New Person\d+/g)) seen.add(m[0]);
+        press(s, key);
+      }
+      expect(seen.size).toBe(70);
+      // And back to the counts at the top.
+      for (let k = 0; k < 100; k++) press(s, key === "<down>" ? "<up>" : "<pageup>");
+      expect(frame(s, size)).toMatch(/To link +0/);
+    }
+  });
+
+  it("shows a long name in full at 60 columns", () => {
+    const long = "Wolfeschlegelsteinhausenbergerdorff-Featherstonehaugh Montgomery";
+    const f = frame(press(newHires(1, () => ["Maximiliana", long]), "c"), { columns: 60, rows: 40, color: false });
+    const named = f.slice(f.indexOf("Will be created")).replace(/[|\n ]/g, "");
+    expect(named).toContain(`Maximiliana${long}`.replace(/ /g, ""));
+    expect(named).toContain("whenapproved(1):");
+  });
+});

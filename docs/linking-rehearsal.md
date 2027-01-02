@@ -77,6 +77,11 @@ Each scenario's expected result is what passes. Anything else fails it.
          on the demo deployment it's already set) and ends with `✓ update complete`.
    - [ ] F1 (and F1b–d) are suggested; F2 needs a choice; F6 isn't listed;
          F8 shows "Can't link: already linked to someone else".
+   - [ ] "Save these links?" names F5 as created new. Leave F2 undecided: it's
+         counted as "held on approval, not created" (#264).
+   - [ ] Approve F2: held, with a notice saying they were left undecided, and
+         nothing created in EH. Re-run the link stage: F2 is still under To
+         review. Link them.
    - [ ] Five minutes after resuming, nobody is linked, F7 included though
          approved: neither the update nor the save links anyone.
 2. **Trial, then release** (ADR-0018). Snapshot the 5 people the link stage

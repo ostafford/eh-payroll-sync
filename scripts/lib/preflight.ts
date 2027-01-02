@@ -32,7 +32,8 @@
  *   - Found nobody: a "New hire, not this person" row on the Link list is
  *     created. Anyone else goes through the Pre-create check (ADR-0010): any EH
  *     employee one of those keys agrees with holds them, else they're created.
- *     Both only once their details map cleanly: until then the sync asks them
+ *     Someone left undecided in the link stage is held either way (#264).
+ *     All only once their details map cleanly: until then the sync asks them
  *     to finish their details first.
  *
  * test/preflight-parity.test.ts runs one scenario table through both this and
@@ -79,6 +80,8 @@ export interface PreflightRecords {
    * the EH External ID the admin saw when they chose to replace it (#226).
    */
   pendingLinks: ReadonlyArray<{ ctUserId: number; ehEmployeeId: string | null; externalIdToReplace?: string | null }>;
+  /** Connecteam user ids left undecided in the link stage (#264). */
+  undecided: readonly number[];
 }
 
 export interface PreflightOptions {
@@ -117,6 +120,8 @@ export interface PreflightRow {
   hits: PreflightMatch[];
   /** On the Link list as "New hire, not this person": the Pre-create check is skipped. */
   newHire: boolean;
+  /** For `not-found` / `no-id`: left undecided in the link stage (#264), so held whatever `hits` says. */
+  undecided?: true;
   /** For `link-blocked`: which of the link step's refusals it hits. */
   blockedBy?: LinkBlock;
   /**
@@ -244,6 +249,8 @@ export function classifyAll(
   const pending = new Map(opts.records?.pendingLinks.map((l) => [l.ctUserId, l.ehEmployeeId]));
   const toReplace = new Map(opts.records?.pendingLinks.flatMap((l) => (l.externalIdToReplace ? [[l.ctUserId, l.externalIdToReplace] as const] : [])));
 
+  const undecided = new Set(opts.records?.undecided);
+
   // EH records employee_map already gives to someone (findByEhEmployeeId).
   // The sync checks this, not the Link list: unlike the link stage's
   // ownership in scripts/lib/link-list.ts, which counts the Link list too.
@@ -326,7 +333,9 @@ export function classifyAll(
 
     const hits = newHire ? [] : eh.map((e) => matchOf(p.payload, e)).filter((m) => m.agree.length > 0);
     const noId = opts.payrollIdField && !p.payrollIdFromField;
-    return { ...base, outcome: noId ? "no-id" : "not-found", hits, newHire, waitsForDetails: detailsIncomplete };
+    // A row on the Link list is a decision made since.
+    const held = undecided.has(p.ctUserId) && !pending.has(p.ctUserId) ? { undecided: true as const } : {};
+    return { ...base, outcome: noId ? "no-id" : "not-found", hits, newHire, ...held, waitsForDetails: detailsIncomplete };
   });
 }
 
@@ -356,6 +365,12 @@ const GROUPS = {
     mark: "⚠️ ",
     title: "Found, but nothing else agrees: will be held",
     action: "Their Payroll ID finds an EH employee whose email, TFN and name + date of birth all differ or are missing. Check the Payroll ID in Connecteam for a typo.",
+    attention: true,
+  },
+  "undecided-held": {
+    mark: "⚠️ ",
+    title: "Left undecided in the link stage: will be held",
+    action: "The link stage flagged them as maybe already in EH, and was saved without a decision. Run it again and link them, or mark them a new hire.",
     attention: true,
   },
   "no-id-held": {
@@ -423,6 +438,7 @@ const GROUPS = {
 type GroupId = keyof typeof GROUPS;
 
 function groupOf(row: PreflightRow): GroupId {
+  if (row.undecided) return "undecided-held";
   if (row.hits.length > 0 && (row.outcome === "no-id" || row.outcome === "not-found")) return `${row.outcome}-held`;
   if (row.outcome === "on-link-list" && row.externalIdWrite === "none") return "on-link-list-no-write";
   return row.outcome;

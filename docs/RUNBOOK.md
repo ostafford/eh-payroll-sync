@@ -741,7 +741,8 @@ lines, with no names, for the Link list (less anyone the sync has found archived
 in Connecteam):
 
 - "N people on the link list are waiting for approval in Connecteam": people
-  marked "New hire, not this person" whose pack isn't approved yet.
+  marked "New hire, not this person" whose pack isn't approved yet. People left
+  undecided in the link stage aren't on the list, so they aren't counted.
 - "N confirmed links are waiting for you to start linking", or "… to release
   after the trial": run the link stage and answer yes (ADR-0018).
 
@@ -760,7 +761,7 @@ minutes for the rest of the digest day (UTC). The Worker logs
 | **Correction message** | the employee (DM); + Direct manager on the 3rd failed attempt in a row | the employee fixes the named field(s) in Connecteam; **their next profile edit re-syncs** (see below) |
 | **Manual-follow-up notice** | alerts channel | a payroll admin finishes the item in EH by hand — foreign / working-holiday-maker tax scale, add the SMSF, enter the overseas address, **or set the award / pay-run defaults for a record EH marked `Incomplete`** — re-posted at most once per ~12 h per employee per reason-set. Three kinds, all about a Linked employee, leave the sync as it was: they cleared a field; their super wasn't sent because EH already holds a different fund (compare the two by hand); or they added or changed a self-managed super fund (add it in EH by hand) |
 | **System alert** | alerts channel | never the employee's data: check Employment Hero / Connecteam status and the API credentials; once fixed, **edit the employee's profile in Connecteam** to sync again (or replay the job, below) — re-posted at most once per hour per employee while the fault persists. One kind is different: "may no longer hold a full residential address" means check that person's address in EH, and enter it by hand if it's blank (see below) |
-| **Existing-match notice** | alerts channel | "⚠️ Held…": the Pre-create check found someone about to be created who may already be in EH (ADR-0010), so **nothing was written**. It lists each possible EH employee and which keys matched or disagreed (email, TFN, name + date of birth; never the values), and "Terminated in EH" for a rehire. Re-run the setup wizard's link stage and link them, or mark them "New hire, not this person". The employee gets nothing. Re-posted at most once a week for the same candidates (the weekly digest is the reminder) |
+| **Existing-match notice** | alerts channel | "⚠️ Held…": the Pre-create check found someone about to be created who may already be in EH (ADR-0010), so **nothing was written**. It lists each possible EH employee and which keys matched or disagreed (email, TFN, name + date of birth; never the values), and "Terminated in EH" for a rehire. It also goes out for someone left undecided in the link stage, even when the check finds nobody, and says so (#264). Re-run the setup wizard's link stage and link them, or mark them "New hire, not this person". The employee gets nothing. Re-posted at most once a week for the same candidates (the weekly digest is the reminder) |
 | **Can't-link alert** | alerts channel | "Can't link Name (Connecteam user N) to EH employee M.", then the reason: a link confirmed in the link stage can't be made, so **nothing was written** and they stay unlinked. It says what's wrong (a different EH External ID, already linked to someone else, their ID on another EH record, gone from EH, rejected by EH, or a chosen replace that's no longer safe), then what to do: usually re-run the setup wizard's link stage. Ids only, never an External ID. Posted once per person, EH employee and reason, then not again for 7 days; the weekly digest lists them as Broken meanwhile. Saving the link stage again, even with no change, clears that for every pair on the list, so a re-run that still blocks alerts straight away (#227) |
 | **Bulk summary** | alerts channel | the rest of a burst of Existing-match, Link, Can't-link or first-sync Admin success notices (ADR-0013, ADR-0016): once 3 of one kind went out within 10 minutes (a go-live backlog, or the daily recheck), the rest are counted in one message instead, about 3 minutes after the burst ends. Held: resolve them in the setup wizard's link stage, which lists each one (`GET /status` shows them too, as `waiting_on_admin`); Linked and synced: none (`GET /status` lists each employee who synced, as `ready`). Can't link: re-run the link stage (`GET /status` lists each, as `broken`). A Link notice naming details that differ, and an Admin success notice for a fixed Correction, are always sent on their own |
 | **Identity-collision alert** | alerts channel | two Connecteam people's EH records got merged into one (see below) — separate them directly in EH; re-posted at most once per hour per employee while it persists |
@@ -1238,6 +1239,13 @@ this unaided.
 What to do for a given release, beyond the update itself: usually after
 `update.sh`, but a note that says "before" comes first.
 
+- **#264 (people left undecided in the link stage are held, not created):** the
+  update alone changes nothing. It starts with the next link stage save, which
+  records who was left undecided. So if an earlier run left people undecided
+  and their packs aren't approved yet, run the link stage once more after the
+  update (`./scripts/setup-wizard.sh --stage link`) and save. Until then, keep
+  holding approval for them. Update before running it: it needs the new
+  database table.
 - **#273 (copies whose deploy prints no `workers.dev` address):** the update
   that brings this in still runs the old script, so it stops once more right
   after the deploy, without its "update complete" line. If wrangler's output
@@ -1444,9 +1452,9 @@ The integrator runs these steps. The admin doesn't need to hold approvals for
 anyone confirmed on the Link list: approving one before their turn does
 nothing to EH. But taking an approved person off the list again leaves them a
 new hire, synced at their next profile edit, so link them to the right record
-first. They do still hold approval for anyone who may already be in EH
-and is left undecided in the link stage (#264). New hires are approved as
-normal throughout.
+first. Nor for anyone left undecided in the link stage: approving them
+makes them a **Held employee**, never a new EH record (#264). New hires are
+approved as normal throughout.
 
 1. **Update:** `./scripts/update.sh` puts the `BASELINE_KEY` linking needs
    (see "Updating the deployment"), applies the linking migrations and
@@ -1495,6 +1503,16 @@ normal throughout.
    there instead of sent. A pair saved before Baselines existed gets one on
    save (Keep EH's unless picked), counted as **re-confirmed**. stderr shows
    how long each load step took.
+
+   Before you save, the pop-up names everyone who **will be created as new** in
+   EH, with their row number (↑↓ and PgUp / PgDn scroll a long list). Read it
+   with the admin: if someone on it is already in EH, go back, press Tab to
+   show everyone, and use `/` on their row to find and link them. Someone whose
+   EH record shares nothing the sync can match is only caught here.
+
+   Anyone flagged and **left undecided** is held when their pack is approved,
+   not created (#264). They stay under To review on the next run, where you
+   link them or mark them "New hire, not this person".
 
    Confirm **everyone** in this one save. Saving links nobody by itself. Every
    save also lets the sweep try each pair on the list again, such as one whose
@@ -1736,6 +1754,7 @@ member number, leave hours — is ever written to D1 or to a log:
 | `onboarding_state` | assignment id, userId, status, `isWaitingApproval`, seen-at |
 | `sync_log` | userId, time, outcome, and a `detail` string of field **NAMES** + status only |
 | `sync_meta` | counters and timestamps ("last sweep ok", when linking was started and released) |
+| `undecided_link` | userIds left undecided in the link stage, and when |
 | `link_trial` | userIds in the linking trial, and where the audit log was when it started |
 | `archived_user` | userIds the sync found archived in Connecteam, and when |
 | `notice_rollup` | userId, notice kind, time, whether a Bulk summary is still to count them, and which summary picked them |

@@ -37,7 +37,7 @@ const eh = (over: Partial<PreflightEhEmployee> = {}): PreflightEhEmployee => ({
   status: "Active",
   ...over,
 });
-const records = (over: Partial<PreflightRecords> = {}): PreflightRecords => ({ employeeMap: [], pendingLinks: [], ...over });
+const records = (over: Partial<PreflightRecords> = {}): PreflightRecords => ({ employeeMap: [], pendingLinks: [], undecided: [], ...over });
 type MapRow = PreflightRecords["employeeMap"][number];
 const mapRow = (over: Partial<MapRow> & Pick<MapRow, "ctUserId">): MapRow => ({ ehEmployeeId: null, lastOutcome: null, linkedAt: null, externalId: null, ...over });
 
@@ -45,6 +45,14 @@ const opts = (over: Partial<PreflightOptions> = {}): PreflightOptions => ({ payr
 const one = (p: PreflightPerson, list: PreflightEhEmployee[], o: Partial<PreflightOptions> = {}) => classifyAll([p], list, opts(o))[0]!;
 
 describe("classifyAll", () => {
+  it("says someone left undecided in the link stage will be held, and needs a look, though nobody in EH agrees (#264)", () => {
+    const r = one(person({ payrollIdFromField: false }), [eh()], { records: records({ undecided: [100] }) });
+    expect(needsAttention(r)).toBe(true);
+    const out = renderPreflight([r], 1, { recordsRead: true });
+    expect(out).toContain("Left undecided in the link stage: will be held (1)");
+    expect(out).not.toContain("will be created");
+  });
+
   it("is found when the Payroll ID finds one EH employee, listing the keys that agree and differ", () => {
     const r = one(person(), [eh({ id: 1, externalId: "E0042", emailAddress: "JACK@example.com " })]);
     expect(r).toMatchObject({ outcome: "found", eh: [{ ehEmployeeId: 1, agree: ["email"], differs: ["tfn", "nameDob"] }] });

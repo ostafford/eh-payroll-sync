@@ -448,3 +448,81 @@ describe("stepTimes (#224)", () => {
     ).toBe("Connecteam users 3.1 s · EH employees 4.0 s · records 4.2 s");
   });
 });
+
+describe("people left undecided (#264)", () => {
+  const AT = 1762790400000;
+  const MARK_MIA = `INSERT OR IGNORE INTO undecided_link (ct_user_id, left_at) SELECT value, ${AT} FROM json_each('[101]');`;
+  const CLEAR_MIA = "DELETE FROM undecided_link WHERE ct_user_id IN (SELECT value FROM json_each('[101]'));";
+  const sqlOf = (s: ReturnType<typeof stage>) => s.execute.mock.calls.map(([sql]) => sql).join("\n");
+
+  it("records them by id, and says they're held rather than created", async () => {
+    const s = stage([]);
+    await s.run();
+    expect(sqlOf(s).split("\n")).toContain(MARK_MIA);
+    expect(s.out.join("\n")).toMatch(/1 person was left undecided.*held.*not created/);
+    for (const name of ["Mia", "Chen", "mia@example.com"]) expect(sqlOf(s) + s.out.join("\n")).not.toContain(name);
+  });
+
+  it("marks them before their old link comes off the list, and clears a mark only after the decision is saved", async () => {
+    // Mia's saved link points at someone gone from EH; Omar, left undecided before, is now a new hire.
+    const s = stage(["<down>", "<return>"], {
+      load: async () => data({ pendingLinks: [{ ctUserId: 101, ehEmployeeId: "99" }], undecided: [102] }),
+    });
+    await s.run();
+    const lines = sqlOf(s).split("\n");
+    const at = (part: string) => lines.findIndex((l) => l.includes(part));
+    expect(at("INSERT OR IGNORE INTO undecided_link")).toBeGreaterThanOrEqual(0);
+    expect(at("INSERT OR IGNORE INTO undecided_link")).toBeLessThan(at("DELETE FROM pending_link"));
+    expect(at("INSERT INTO pending_link")).toBeLessThan(at("DELETE FROM undecided_link"));
+    expect(lines[at("DELETE FROM undecided_link")]).toContain("[102]");
+  });
+
+  it("doesn't say someone taken off the list syncs as a new hire when they're held instead", async () => {
+    const s = stage([], { load: async () => data({ pendingLinks: [{ ctUserId: 101, ehEmployeeId: "99" }] }) });
+    await s.run();
+    expect(s.out.join("\n")).not.toContain("syncs as a new hire");
+  });
+
+  it.each([
+    ["linking them", ["1"]],
+    ["marking them a new hire", ["2"]],
+    ["saying not to link them", ["x"]],
+  ])("%s on a later run clears the mark", async (_what, keys) => {
+    const s = stage(keys, { load: async () => data({ undecided: [101] }) });
+    await s.run();
+    expect(sqlOf(s).split("\n")).toContain(CLEAR_MIA);
+    expect(sqlOf(s)).not.toContain("INSERT OR IGNORE INTO undecided_link");
+    expect(s.out.join("\n")).not.toContain("left undecided");
+  });
+
+  it("leaves an earlier mark alone while they're still undecided, or aren't on the screen (archived)", async () => {
+    const s = stage([], { load: async () => data({ undecided: [101, 900] }) });
+    await s.run();
+    expect(sqlOf(s)).not.toContain("undecided_link");
+    expect(s.out.join("\n")).toContain("1 person was left undecided");
+  });
+
+  it("is saved even when the Link list itself doesn't change", async () => {
+    const s = stage([], { load: async () => data({ pendingLinks: [{ ctUserId: 100, ehEmployeeId: "40213" }] }) });
+    expect(await s.run()).toBe("unchanged");
+    expect(sqlOf(s).split("\n")).toContain(MARK_MIA);
+  });
+
+  it("only shows it in a rehearsal", async () => {
+    const s = stage([], { rehearsal: true });
+    await s.run();
+    expect(s.execute).not.toHaveBeenCalled();
+    expect(s.out.join("\n")).toContain(MARK_MIA);
+  });
+
+  it("before the first deploy, an empty Link list still says who is held, and a no writes nothing", async () => {
+    const asked: string[] = [];
+    const s = stage([], {
+      load: async () => data({ ctUsers: [ctUser(101, "Mia", "Chen", "mia@example.com"), ctUser(102, "Omar", "Haddad", "omar@example.com")] }),
+      beforeDeploy: { confirm: async (q) => (asked.push(q), false) },
+    });
+    expect(await s.run()).toBe("unconfirmed");
+    expect(asked[0]).toContain("except 1 person left undecided, who will be held");
+    expect(s.execute).not.toHaveBeenCalled();
+  });
+});
