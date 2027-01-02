@@ -7,6 +7,7 @@ import type { Env, SyncJob } from "../../src/env.js";
 import { handleLeaveBatch, type LeaveJob } from "../../src/leave/queue.js";
 import { fakeApi } from "../support/leave-api.js";
 import { answerFrom, world, type World } from "../support/leave-world.js";
+import { loggedText } from "../support/logged.js";
 import { saveSql } from "../../scripts/lib/saved-settings.js";
 import leaveTypes from "../fixtures/leave-types.json" with { type: "json" };
 
@@ -69,6 +70,7 @@ beforeEach(async () => {
   await linked(1001, "501");
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -142,12 +144,13 @@ describe("a leave job", () => {
     expect((await store.readMeta(["leave_paused_at"])).leave_paused_at).toBeGreaterThan(0);
   });
 
-  it("logs counts and IDs, never hours or names", async () => {
+  it("logs counts and IDs, never hours or names, whatever the time is", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-01-02T09:20:43.217Z") });
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     const w = world({ ehBalance: { 501: { 701: 43.21, 704: 20 } } });
     api(w);
     await runJob(leaveEnv("on").settings, [1001]);
-    const lines = log.mock.calls.join("\n");
+    const lines = loggedText(log);
     expect(lines).toContain('"evt":"leave_refresh"');
     expect(lines).not.toMatch(/43\.21|Jane/);
   });

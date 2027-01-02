@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../../src/index.js";
 import { SyncStore } from "../../src/db/store.js";
 import type { Env } from "../../src/env.js";
+import { loggedText } from "../support/logged.js";
 
 const SECRET = "hook-secret";
 const notification = {
@@ -45,7 +46,10 @@ beforeEach(async () => {
     await new SyncStore(env.DB).saveEmployeeLink({ ctUserId, ehEmployeeId, lastSyncedTs: 1, lastPayloadHash: null, lastOutcome: "ok" });
   }
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 describe("an EH leave delivery", () => {
   it("queues a refresh of that person", async () => {
@@ -104,10 +108,11 @@ describe("an EH leave delivery", () => {
     expect(log.mock.calls.join("\n")).toContain("EmployeeId:string");
   });
 
-  it("never has its contents logged", async () => {
+  it("never has its contents logged, whatever the time is", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-01-02T09:20:27.677Z") });
     await deliver(delivery(notification));
     await deliver(delivery({ ...notification, EmployeeId: null }));
     expect(log.mock.calls.length).toBeGreaterThan(0);
-    expect(log.mock.calls.join("\n")).not.toMatch(/Jane|Private note|7\.6/);
+    expect(loggedText(log)).not.toMatch(/Jane|Private note|7\.6/);
   });
 });
