@@ -56,6 +56,7 @@ back. To count them: `grep -c '^- \[' docs/agents/lessons.md`.
 
 ## The list
 
+- [security] [setup] When a tool approves something for clients, check it against what clients already have, not against the copy being approved. Signing checked a new key against the new release's own list, so it reported success on a release every installed page would refuse. (#306, 2027-01-02)
 - [timing] [database] When a marker says "this row should exist", write the row first, and before calling the row missing, read it again after seeing the marker. The Worker read the row, then the marker, so a first save landing between the two looked like lost settings and would have stopped a healthy sync with an alert. (#305, 2027-01-02)
 - [testing] Don't use `canonicalJson` to tell a missing value from `null`: it writes both as `null`. A dropdown answer newly marked "not synced" was reported as only a change of order. (#305, 2027-01-02)
 - [tooling] Make a claim's 8-character code with `node -e 'console.log(require("crypto").randomBytes(4).toString("hex"))'`, and read the comment back before waiting. `xxd` isn't installed here, so the claim went up with no code and had to be edited. (#305, 2027-01-02)

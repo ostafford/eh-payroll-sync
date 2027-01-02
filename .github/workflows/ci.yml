@@ -19,6 +19,23 @@ jobs:
       - run: npm test
       - run: npm run test:factory
 
+  # The older version's own tests, run against the new database changes (ADR-0020).
+  migrations:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      # On main, what it held before this push. Anywhere else the script works it out.
+      - run: npm run check-migrations -- $BEFORE
+        env:
+          BEFORE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before || '' }}
+
   integrator-relay:
     runs-on: ubuntu-latest
     defaults:
