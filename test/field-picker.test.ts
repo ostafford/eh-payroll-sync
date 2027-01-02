@@ -369,8 +369,8 @@ describe("reviewFields: the combined field check (scripted answers)", () => {
         },
       });
       expect(out).toMatch(/^EH External ID \(optional\): which Connecteam field holds the EH External ID that system set\?/m);
-      // The recommended answer, so it doesn't read like leaving it out (#259).
-      expect(out).toMatch(/^\s+\d+\) Use their Connecteam User ID \(recommended\)$/m);
+      // Not worded as a skip, and not recommended: another system already sets their External IDs (#259).
+      expect(out).toMatch(/^\s+\d+\) Use their Connecteam User ID$/m);
       expect(out.slice(out.indexOf("EH External ID (optional): which"))).not.toMatch(/\bskip\b/i);
       expect(checked).toEqual([42920893]);
       expect(out).toContain("[ok] 10 of 12 Connecteam users have a value: 9 match an EH External ID, 0 an EH Employee ID, 1 neither.");

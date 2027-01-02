@@ -394,6 +394,6 @@ function choiceLabel(spec: FieldSpec, c: Choice, p: Palette): string {
     return `Use profile ${p.ct(`"${spec.profile.label}"`)} (Connecteam profile - may be a preferred name, not the legal one)`;
   }
   if (c.kind === "create") return `Create a new ${p.ct(`"${spec.name}"`)} field in Connecteam`;
-  if (spec.target.kind === "payrollId") return "Use their Connecteam User ID (recommended)";
+  if (spec.target.kind === "payrollId") return "Use their Connecteam User ID";
   return "Skip: the sync won't use this field";
 }
