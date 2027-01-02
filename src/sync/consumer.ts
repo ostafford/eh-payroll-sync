@@ -109,7 +109,7 @@ import {
   CORRECTION_NOTICE_DEDUPE_MS,
   NO_EMPLOYEE,
 } from "./notices.js";
-import type { Baseline, EmployeeLink, LinkGateway, RollupGateway, RollupKind, SyncGateway, SyncOutcomeLabel } from "./gateway.js";
+import type { ArchivedGateway, Baseline, EmployeeLink, LinkGateway, RollupGateway, RollupKind, SyncGateway, SyncOutcomeLabel } from "./gateway.js";
 import { hasSyncedBefore, isConfirmedPair } from "./linking.js";
 import { inBurst } from "./rollup.js";
 
@@ -125,10 +125,12 @@ export interface SyncDeps {
    * Pre-create check.
    * `countRecentNotices` / `recordNotice`: a burst of Existing-match, Link or Admin success
    * notices rolls up into one Bulk summary (#193, #199).
+   * `markArchived` / `clearArchived`: who Connecteam no longer returns (#263).
    */
   store: SyncGateway &
     Pick<LinkGateway, "getPendingLink" | "mayLinkNow" | "completeLink" | "saveBaseline"> &
-    Pick<RollupGateway, "countRecentNotices" | "recordNotice">;
+    Pick<RollupGateway, "countRecentNotices" | "recordNotice"> &
+    Pick<ArchivedGateway, "markArchived" | "clearArchived">;
   /** `BASELINE_KEY`: keys a Linked employee's Baseline fingerprints (ADR-0009). */
   baselineKey: string;
   fieldMap: FieldMap;
@@ -164,6 +166,14 @@ export interface SyncJobOutcome {
 }
 
 export async function runSyncJob(job: SyncJob, deps: SyncDeps): Promise<SyncJobOutcome> {
+  const outcome = await attemptSync(job, deps);
+  // Here, not on each path: one that ends without saving their row (a blocked
+  // pair, say) would keep them at the front of the recheck's Held slots (#263).
+  if (outcome.status !== "retry") await deps.store.moveHeldToBack(job.ctUserId);
+  return outcome;
+}
+
+async function attemptSync(job: SyncJob, deps: SyncDeps): Promise<SyncJobOutcome> {
   const now = deps.now ?? Date.now;
   const { ctUserId, eventTimestamp } = job;
 
@@ -217,7 +227,11 @@ export async function runSyncJob(job: SyncJob, deps: SyncDeps): Promise<SyncJobO
   const userRes = await deps.ct.getUser(ctUserId);
   if (userRes.outcome === "retryable") return { status: "retry", reason: `connecteam unavailable: ${userRes.detail}` };
   if (userRes.outcome === "error") return { status: "retry", reason: `connecteam error ${userRes.status}` };
-  if (userRes.data === null) return { status: "skipped", reason: "connecteam user no longer exists" };
+  if (userRes.data === null) {
+    await deps.store.markArchived(ctUserId, now());
+    return { status: "skipped", reason: "connecteam user no longer exists" };
+  }
+  await deps.store.clearArchived(ctUserId);
   const user = userRes.data;
   const person: PersonRef = { ctUserId, firstName: user.firstName, lastName: user.lastName };
 
@@ -1620,6 +1634,7 @@ export async function handleDeadLetter(
     outcome: "dead_letter",
     detail: "retries exhausted",
   });
+  await deps.store.moveHeldToBack(job.ctUserId);
   // Their address may be blank in EH, which the alert above doesn't say
   // (ADR-0007). EH may be what's down, so it isn't asked: the marker stays for
   // the next sync, whose alert would be this same one.

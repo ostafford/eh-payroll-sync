@@ -52,6 +52,12 @@ export const linkTrial = sqliteTable("link_trial", {
   afterLogId: integer("after_log_id").notNull(),
 });
 
+/** People the sync found archived in Connecteam (#263), until it returns them again. */
+export const archivedUser = sqliteTable("archived_user", {
+  ctUserId: integer("ct_user_id").primaryKey(),
+  foundAt: integer("found_at").notNull(),
+});
+
 /** Last-seen state of each onboarding-pack assignment, for the approval sweep diff. */
 export const onboardingState = sqliteTable(
   "onboarding_state",
@@ -73,7 +79,7 @@ export const syncLog = sqliteTable(
     ctUserId: integer("ct_user_id").notNull(),
     at: integer("at").notNull(),
     outcome: text("outcome", {
-      enum: ["ok", "correction", "follow_up", "retry", "dead_letter", "resolved", "collision", "excluded", "existing_match"],
+      enum: ["ok", "correction", "follow_up", "retry", "dead_letter", "resolved", "collision", "excluded", "existing_match", "archived"],
     }).notNull(),
     detail: text("detail"),
   },

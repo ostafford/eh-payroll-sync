@@ -56,6 +56,7 @@ back. To count them: `grep -c '^- \[' docs/agents/lessons.md`.
 
 ## The list
 
+- [timing] Before a sync job clears a mark the sweep reads, such as `pending_link.queued_at`, check what the next minute's sweep does while that job is still running or waiting to retry. Clearing it for an unarchived person let the sweep queue a second job, and a confirmed new hire skips the Pre-create check, so they could have been created in EH twice. (#263, 2027-01-02)
 - [testing] When a screen line shows a client's own text, such as a field name, test it with a long one at 60 and 80 columns and check the words after it. The link screen cuts a line at its end, so a long name pushed "EH External ID" off the header, and a test with a short name passed. (#259, 2027-01-02)
 - [setup] When you add or change a message in the wizard, check what clears the screen after it. `finish` and every `stage` do, so a warning printed just before is gone on a real terminal, and tests never see that because their output isn't one. Put what matters in the `SKIPPED` line too: what happened, the full address, any numbers to compare, and a pointer you've checked leads to the answer. (#286, #288, 2027-01-01)
 - [testing] Before trusting a try-out against `wrangler dev`, check that its port was free and that `/health` shows the data you put in. Stopping `npx wrangler dev` leaves the server itself running, so the next try quietly used the last one's empty database. (#282, 2026-12-31)

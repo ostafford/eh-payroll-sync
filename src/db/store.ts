@@ -5,8 +5,9 @@
  */
 import { drizzle, type DrizzleD1Database } from "drizzle-orm/d1";
 import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, sql } from "drizzle-orm";
-import { employeeMap, linkTrial, noticeRollup, onboardingState, pendingLink, syncLog, syncMeta } from "./schema.js";
+import { archivedUser, employeeMap, linkTrial, noticeRollup, onboardingState, pendingLink, syncLog, syncMeta } from "./schema.js";
 import type {
+  ArchivedGateway,
   Baseline,
   EmployeeLink,
   EmployeeLinkPatch,
@@ -36,7 +37,10 @@ import {
 } from "../sync/linking.js";
 import { ROSTER_QUERY_SQL, parseRosterRows, type RosterRow } from "../status/roster.js";
 
-export class SyncStore implements SyncGateway, LinkGateway, RollupGateway {
+/** The `sync_log` detail for someone Connecteam no longer returns. */
+const ARCHIVED_DETAIL = "archived or deleted in Connecteam";
+
+export class SyncStore implements SyncGateway, LinkGateway, RollupGateway, ArchivedGateway {
   readonly #db: DrizzleD1Database;
   readonly #raw: D1Database;
 
@@ -103,15 +107,55 @@ export class SyncStore implements SyncGateway, LinkGateway, RollupGateway {
     return rows.map(toEmployeeLink);
   }
 
-  /** Every Held employee, least recently updated first (#155), less the pairs whose turn to link hasn't come (#258). */
+  /** Every Held employee, least recently updated first (#155), less the pairs whose turn to link hasn't come (#258) and people known to be archived (#263). */
   async listHeldLinks(): Promise<number[]> {
     const rows = await this.#db
       .select({ ctUserId: employeeMap.ctUserId })
       .from(employeeMap)
       .where(eq(employeeMap.lastOutcome, "existing_match"))
       .orderBy(asc(employeeMap.updatedAt), asc(employeeMap.ctUserId));
-    const waiting = new Set(pairsWaitingTheirTurn(await this.readLinkList()));
-    return rows.map((r) => r.ctUserId).filter((id) => !waiting.has(id));
+    const leftOut = new Set([...pairsWaitingTheirTurn(await this.readLinkList()), ...(await this.listArchived())]);
+    return rows.map((r) => r.ctUserId).filter((id) => !leftOut.has(id));
+  }
+
+  async moveHeldToBack(ctUserId: number): Promise<void> {
+    await this.#db
+      .update(employeeMap)
+      .set({ updatedAt: Date.now() })
+      .where(and(eq(employeeMap.ctUserId, ctUserId), eq(employeeMap.lastOutcome, "existing_match")));
+  }
+
+  // --- people archived in Connecteam (#263) ---
+
+  async markArchived(ctUserId: number, at: number): Promise<void> {
+    // One batch, audit row first: it's added only while they aren't recorded yet.
+    await this.#raw.batch([
+      this.#raw
+        .prepare(
+          "INSERT INTO sync_log (ct_user_id, at, outcome, detail) SELECT ?1, ?2, 'archived', ?3 " +
+            "WHERE NOT EXISTS (SELECT 1 FROM archived_user WHERE ct_user_id = ?1)",
+        )
+        .bind(ctUserId, at, ARCHIVED_DETAIL),
+      this.#raw.prepare("INSERT OR IGNORE INTO archived_user (ct_user_id, found_at) VALUES (?1, ?2)").bind(ctUserId, at),
+    ]);
+  }
+
+  async clearArchived(ctUserId: number): Promise<void> {
+    await this.#db.delete(archivedUser).where(eq(archivedUser.ctUserId, ctUserId));
+  }
+
+  async requeueUnarchived(ctUserIds: readonly number[]): Promise<void> {
+    // As one JSON parameter: D1 takes at most 100 bound ones.
+    const ids = JSON.stringify(ctUserIds);
+    const archived = "SELECT ct_user_id FROM archived_user WHERE ct_user_id IN (SELECT value FROM json_each(?1))";
+    await this.#raw.batch([
+      this.#raw.prepare(`UPDATE pending_link SET queued_at = NULL WHERE ct_user_id IN (${archived})`).bind(ids),
+      this.#raw.prepare("DELETE FROM archived_user WHERE ct_user_id IN (SELECT value FROM json_each(?1))").bind(ids),
+    ]);
+  }
+
+  async listArchived(): Promise<number[]> {
+    return (await this.#db.select({ ctUserId: archivedUser.ctUserId }).from(archivedUser)).map((r) => r.ctUserId);
   }
 
   async getFailureCount(ctUserId: number): Promise<number> {

@@ -30,7 +30,8 @@
  * resolved without a profile edit - a link confirmed in the link list, or the
  * Payroll ID filled in in Connecteam (ADR-0011) - and D1 can't see the second,
  * so each one simply runs again. Deciding who that is is a D1 read, never an
- * EH call.
+ * EH call. People known to be archived are left out (#263): Connecteam's list
+ * of active users says, once a run, who has come back.
  */
 import type { ConnecteamClient } from "../connecteam/client.js";
 import type { EhPayrollClient } from "../eh/client.js";
@@ -41,7 +42,7 @@ import type { SyncJob } from "../sync/job.js";
 
 export interface RecheckDeps {
   eh: Pick<EhPayrollClient, "getByExternalId">;
-  ct: Pick<ConnecteamClient, "getUser" | "sendChannelMessage">;
+  ct: Pick<ConnecteamClient, "getUser" | "listUsers" | "sendChannelMessage">;
   store: RecheckGateway;
   /** Connecteam conversation id for the "EH Sync Alerts" channel. */
   adminChannelId: string;
@@ -58,8 +59,9 @@ export interface RecheckDeps {
   maxPerRun?: number;
   /**
    * Cap on Held employees queued this run: the sweep's pacing of 20 a tick
-   * (#155). The store lists them least recently updated first, and a re-held
-   * row is updated, so any past the cap are queued on a later day.
+   * (#155). The store lists them least recently updated first, and every job
+   * that ends moves its person to the back, so any past the cap are queued on
+   * a later day.
    */
   maxHeldPerRun?: number;
 }
@@ -89,6 +91,7 @@ export async function runRecheck(deps: RecheckDeps): Promise<RecheckResult> {
   const now = deps.now ?? Date.now;
   const max = deps.maxPerRun ?? DEFAULT_MAX_RECHECK;
 
+  await requeueUnarchived(deps);
   const held = (await deps.store.listHeldLinks()).slice(0, deps.maxHeldPerRun ?? DEFAULT_MAX_HELD);
   if (held.length > 0) {
     const at = now();
@@ -160,6 +163,22 @@ export async function runRecheck(deps: RecheckDeps): Promise<RecheckResult> {
   }
 
   return { status: "ok", checked: links.length, resolved, stillIncomplete, skipped, requeued: held.length };
+}
+
+/** Let the archived people Connecteam lists as active again sync (#263). A failed lookup leaves them for the next run. */
+async function requeueUnarchived(deps: Pick<RecheckDeps, "ct" | "store">): Promise<void> {
+  const archived = await deps.store.listArchived();
+  if (archived.length === 0) return;
+  const active = await deps.ct.listUsers();
+  if (active.outcome !== "ok") {
+    logEvent({ evt: "recheck_users_unread", outcome: active.outcome, status: active.status });
+    return;
+  }
+  const ids = new Set(active.data.map((u) => u.userId));
+  const back = archived.filter((id) => ids.has(id));
+  if (back.length === 0) return;
+  await deps.store.requeueUnarchived(back);
+  logEvent({ evt: "recheck_unarchived", people: back.length });
 }
 
 /** Best-effort name for the notice; falls back to the id-only ref. */

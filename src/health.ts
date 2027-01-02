@@ -58,7 +58,7 @@ export interface Health {
     linked: number;
     /** Held employees: approved, stopped by the Pre-create check, waiting on the admin. */
     held: number;
-    /** Links confirmed in the link stage and not made yet (the Link list). */
+    /** Links confirmed in the link stage and not made yet (the Link list), less people known to be archived (#263). */
     pendingLinks: number;
   } | null;
   /** Leave balances (ADR-0017). Only there when they aren't off, and never part of `ok`. */
@@ -110,7 +110,10 @@ async function readOps(env: HealthEnv): Promise<Health["ops"]> {
     const rows = parseRosterRows((await env.DB.prepare(ROSTER_QUERY_SQL).all()).results);
     const counts = summarizeRoster(rows.map(deriveRosterEntry));
     const linking = countLinking(rows);
-    const [linkList] = (await env.DB.prepare("SELECT COUNT(*) AS pending FROM pending_link").all()).results as Array<{ pending: number }>;
+    // The same people as linkCounts' `pending` (sync/linking.ts).
+    const [linkList] = (
+      await env.DB.prepare("SELECT COUNT(*) AS pending FROM pending_link WHERE ct_user_id NOT IN (SELECT ct_user_id FROM archived_user)").all()
+    ).results as Array<{ pending: number }>;
 
     return {
       queueBacklog: Math.max(0, enqueued - acked - deadLettered),

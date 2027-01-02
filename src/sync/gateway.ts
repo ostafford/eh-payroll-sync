@@ -8,7 +8,7 @@ import type { CycleStore } from "./cycles.js";
 import type { LinkListCounts } from "./linking.js";
 import type { RosterRow } from "../status/roster.js";
 
-/** Matches the `sync_log.outcome` enum in {@link ../db/schema}. */
+/** How an attempt ended. Matches the `employee_map.last_outcome` enum in {@link ../db/schema}. */
 export type SyncOutcomeLabel =
   | "ok"
   | "correction"
@@ -21,6 +21,13 @@ export type SyncOutcomeLabel =
   | "excluded"
   /** A Held employee: the Pre-create check found them already in EH, so nothing was written (ADR-0010). */
   | "existing_match";
+
+/**
+ * Every `sync_log.outcome`. `archived`: Connecteam no longer returns them
+ * (archived or deleted), logged once (#263). Never saved as anyone's last
+ * outcome, and no reader lets it replace one.
+ */
+export type AuditOutcome = SyncOutcomeLabel | "archived";
 
 /** One row of `employee_map`, as the consumer reads it. */
 export interface EmployeeLink {
@@ -115,7 +122,7 @@ export interface EmployeeLinkPatch {
 export interface SyncLogEntry {
   ctUserId: number;
   at: number;
-  outcome: SyncOutcomeLabel;
+  outcome: AuditOutcome;
   /** Redaction-safe: field NAMES + status hints only, never a value. */
   detail: string;
 }
@@ -165,6 +172,30 @@ export interface SyncGateway extends CycleStore {
    * when this call did.
    */
   swapMarker(key: string, from: number, to: number): Promise<boolean>;
+  /**
+   * Move this person, if Held, behind every other Held employee in
+   * {@link RecheckGateway.listHeldLinks}. Changes nothing else, and nothing
+   * for anyone else.
+   */
+  moveHeldToBack(ctUserId: number): Promise<void>;
+}
+
+/**
+ * Who is known to be archived in Connecteam (#263). Their own rows stay as
+ * they are, so an unarchived person carries on where they were.
+ */
+export interface ArchivedGateway {
+  /** Record someone Connecteam no longer returns, with one audit row: both only the first time. */
+  markArchived(ctUserId: number, at: number): Promise<void>;
+  /** A job found them in Connecteam: forget they were archived. That job does their sync, so nothing is queued. */
+  clearArchived(ctUserId: number): Promise<void>;
+  /**
+   * Connecteam lists these people as active: forget that they were archived,
+   * and let the sweep queue their pending link again, as its last job was
+   * skipped. Changes nothing for anyone not recorded as archived.
+   */
+  requeueUnarchived(ctUserIds: readonly number[]): Promise<void>;
+  listArchived(): Promise<number[]>;
 }
 
 /**
@@ -173,13 +204,15 @@ export interface SyncGateway extends CycleStore {
  * every existing fake gateway in the sync-consumer tests to grow a new method.
  */
 export interface RecheckGateway
-  extends Pick<SyncGateway, "appendSyncLog" | "saveEmployeeLink" | "readMeta" | "setMarker"> {
+  extends Pick<SyncGateway, "appendSyncLog" | "saveEmployeeLink" | "readMeta" | "setMarker">,
+    Pick<ArchivedGateway, "listArchived" | "requeueUnarchived"> {
   /** Every `employee_map` row whose last attempt ended in a Manual-follow-up. */
   listFollowUpLinks(): Promise<EmployeeLink[]>;
   /**
    * The ctUserId of every Held employee (`existing_match`), least recently
    * updated first (#155), less the confirmed pairs whose turn to link hasn't
-   * come (#258): their job would do nothing and take a place every day.
+   * come (#258) and people known to be archived (#263): their job would do
+   * nothing and take a place every day.
    */
   listHeldLinks(): Promise<number[]>;
 }
