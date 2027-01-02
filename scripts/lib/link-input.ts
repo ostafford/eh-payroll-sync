@@ -2,13 +2,14 @@
  * The link stage's input to {@link buildLinkList} (#154), from what the stage
  * fetched: Connecteam's users and onboarding assignments, EH's employee list
  * and the D1 rows. Pure - the script does the fetching. Reads names, emails,
- * Payroll IDs and status only: never a TFN or date of birth.
+ * mobiles, Payroll IDs and status only: never a TFN or date of birth.
  */
 import type { ConnecteamUser, OnboardingAssignment } from "../../src/connecteam/types.js";
 import { payrollIdOf } from "../../src/mapping/apply.js";
 import type { PayrollIdSource } from "../../src/mapping/schema.js";
 import { heldCandidateIds } from "../../src/sync/precheck.js";
 import type { EhSuperFundsRead } from "./link-details.js";
+import type { LinkAnswer } from "./link-answers.js";
 import type { LinkEhEmployee, LinkListInput, LinkPendingRow } from "./link-list.js";
 
 /** An `employee_map` row, with the Payroll ID stored at the first sync or link. */
@@ -33,6 +34,10 @@ export interface LinkStageData {
   undecided?: readonly number[];
   /** Ones an earlier save marked "don't link" while flagged (#264). */
   dontLink?: readonly number[];
+  /** The link stage has been finished once with everyone not found asked about (#311). */
+  listDone?: boolean;
+  /** Answers an earlier run saved as they were given, but never finished with (#311). */
+  answers?: readonly LinkAnswer[];
   payrollIdFrom: PayrollIdSource;
   /** The field map's EH Employee ID hint (#226), when it sets one: a Connecteam field read only to suggest links. */
   ehEmployeeIdHint?: { customFieldId: number };
@@ -54,6 +59,8 @@ function ehEmployee(e: Record<string, unknown>): LinkEhEmployee {
     surname: text(e.surname),
     email: textOrNull(e.emailAddress),
     externalId: textOrNull(e.externalId),
+    ...(text(e.preferredName) ? { preferredName: text(e.preferredName) } : {}),
+    ...(text(e.mobilePhone) ? { mobile: text(e.mobilePhone) } : {}),
     ...(typeof e.status === "string" ? { status: e.status } : {}),
   };
 }
@@ -73,6 +80,7 @@ export function linkListInput(data: LinkStageData): LinkListInput {
       firstName: text(u.firstName),
       lastName: text(u.lastName),
       email: textOrNull(u.email),
+      ...(text(u.phoneNumber) ? { mobile: text(u.phoneNumber) } : {}),
       payrollId: stored.get(u.userId) ?? payrollIdOf(u, data.payrollIdFrom) ?? String(u.userId),
       ...hintOf(u, data.ehEmployeeIdHint),
     })),
@@ -82,6 +90,7 @@ export function linkListInput(data: LinkStageData): LinkListInput {
     pendingLinks: data.pendingLinks,
     undecided: new Set(data.undecided),
     dontLink: new Set(data.dontLink),
+    listDone: data.listDone === true,
     heldCandidates: new Map(
       data.heldDetails.flatMap(({ ctUserId, detail }) => {
         const ids = heldCandidateIds(detail);

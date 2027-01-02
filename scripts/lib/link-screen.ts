@@ -4,6 +4,7 @@
  * (raw mode, the alternate screen) and feeds keys in.
  */
 import { ansiParts, palette, stripAnsi, visibleWidth, wrap, type Palette } from "./terminal-text.js";
+import type { LinkAnswer } from "./link-answers.js";
 import type { LinkDecision } from "./link-changes.js";
 import type { DifferingDetail } from "./link-details.js";
 import { payrollIdKey } from "./preflight.js";
@@ -50,6 +51,8 @@ export interface LinkScreenOptions {
   checks?(ctUserId: number, ehEmployeeId: string): { agree: readonly MatchKey[]; differs: readonly MatchKey[] };
   /** Connecteam users the field map leaves out of the sync: never created, so never counted or named as new hires (#264). */
   leftOut?: ReadonlySet<number>;
+  /** Answers saved on a run that wasn't finished (#311): each still possible is put back. */
+  answers?: readonly LinkAnswer[];
 }
 
 /** A keypress as readline's `keypress` event gives it. */
@@ -109,6 +112,8 @@ const REASON: Record<ChoiceReason, string> = {
   goneFromEh: "no longer in EH",
   payrollIdShared: "Payroll ID shared in Connecteam",
   hintOnly: "EH Employee ID hint only",
+  closeName: "similar name",
+  sameMobile: "similar first name, same mobile",
 };
 
 const pad = (s: string, w: number) => s + " ".repeat(Math.max(0, w - visibleWidth(s)));
@@ -281,6 +286,9 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
   /** Rows whose Edit pop-up was opened: reviewed. */
   const opened = new Set<number>();
 
+  /** The admin's answers couldn't be saved just now (#311): said on screen until they are. */
+  let saveFailed = false;
+
   const visible = () => {
     const v = showAll ? rows.map((_, i) => i) : [...review].sort((a, b) => a - b);
     return byPack ? v.sort((a, b) => PACK_URGENCY.indexOf(rows[a]!.pack) - PACK_URGENCY.indexOf(rows[b]!.pack) || a - b) : v;
@@ -345,6 +353,20 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
     const ours = people.ct.get(rows[i]!.ctUserId)?.payrollId ?? String(rows[i]!.ctUserId);
     return payrollIdKey(theirs) === payrollIdKey(ours.trim()) ? "matches" : "differs";
   };
+  /** The EH employees two or more rows are linked to, with those rows (#311): a save can't go through with any. */
+  const clashes = (): Map<string, number[]> => {
+    const byEh = new Map<string, number[]>();
+    rows.forEach((_, i) => {
+      const eh = linkedEh(i);
+      if (eh !== null) byEh.set(eh, [...(byEh.get(eh) ?? []), i]);
+    });
+    return new Map([...byEh].filter(([, who]) => who.length > 1));
+  };
+  /** The rows linked to the same EH employee as row i. */
+  const clashesWith = (i: number): number[] => {
+    const eh = linkedEh(i);
+    return eh === null ? [] : rows.flatMap((_, j) => (j !== i && linkedEh(j) === eh ? [j] : []));
+  };
   /** A pair whose details differ and whose choices weren't made with a Baseline yet. */
   const detailsUnchosen = (i: number) => detailsOf(i).length > 0 && rows[i]!.saved?.hasBaseline !== true;
   /**
@@ -356,6 +378,7 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
     const r = rows[i]!;
     if (r.undecided) return true;
     if (r.kind === "choice" || r.kind === "held" || r.kind === "taken") return true;
+    if (r.unasked && !isLeftOut(i)) return true;
     // Of the link step's refusals, the one nothing else here covers: a link
     // to someone else's or a gone record comes off the list, and an External
     // ID that differs is checked below, where a replace that will go through
@@ -364,9 +387,17 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
     const eh = linkedEh(i);
     return eh !== null && ((externalIdOf(i, eh) === "differs" && !willReplace(i)) || detailsUnchosen(i));
   };
+  /** The field map leaves them out of the sync, so they're never created. */
+  const isLeftOut = (i: number) => options.leftOut?.has(rows[i]!.ctUserId) === true;
+  /** Rows sharing an EH employee with another: kept up to date after each key. */
+  let clashing = new Set<number>();
   const review = new Set(rows.flatMap((_, i) => (needsReview(i) ? [i] : [])));
-  /** Seen this run: a link chosen, or the Edit pop-up opened. */
-  const isReviewed = (i: number) => chosen.has(i) || opened.has(i);
+  const findClashes = () => {
+    clashing = new Set([...clashes().values()].flat());
+    for (const i of clashing) review.add(i);
+  };
+  /** Seen this run: a link chosen, or the Edit pop-up opened. Never while another row has the same EH employee. */
+  const isReviewed = (i: number) => (chosen.has(i) || opened.has(i)) && !clashing.has(i);
   const reviewed = () => [...review].filter(isReviewed).length;
   /**
    * Flagged, and nothing decided: no link, no new hire and no "don't link"
@@ -378,8 +409,6 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
   /** "Don't link" on someone who may be in EH: approval creates them unless the check finds them. Kept for the next run (#264). */
   const isDontLink = (i: number) =>
     heldAfterDontLink(i) || (chosen.get(i)?.onList === false && rows[i]!.kind !== "newHire" && rows[i]!.kind !== "alreadySynced");
-  /** The field map leaves them out of the sync, so they're never created. */
-  const isLeftOut = (i: number) => options.leftOut?.has(rows[i]!.ctUserId) === true;
   /** Marked a new hire, or nobody in EH matches and nothing was decided. */
   const isNewHire = (i: number) => {
     const d = decision(i);
@@ -484,6 +513,60 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
   };
 
   /**
+   * What the admin has answered, as `link_answer` keeps it (#311): every row
+   * they linked, marked or picked details for. A match nobody has looked at isn't one.
+   */
+  const answers = (): LinkAnswer[] =>
+    rows.flatMap((r, i): LinkAnswer[] => {
+      if (!chosen.has(i) && !edited.has(i) && !replaceChoice.has(i)) return [];
+      const d = linkDecision(i);
+      const none = { ctUserId: r.ctUserId, ehEmployeeId: null, externalIdToReplace: null, useConnecteam: null };
+      if (!d.onList) return [{ ...none, answer: "dont_link" }];
+      if (d.ehEmployeeId === null) return [{ ...none, answer: "new_hire" }];
+      const replace = replaceChoice.get(i);
+      return [
+        {
+          ctUserId: r.ctUserId,
+          answer: "link",
+          ehEmployeeId: d.ehEmployeeId,
+          externalIdToReplace: replace === undefined ? null : replace ? theirExternalId(d.ehEmployeeId) : "",
+          useConnecteam: edited.has(i) ? sentFromConnecteam(i).map((x) => x.unit) : null,
+        },
+      ];
+    });
+  /** Puts back an unfinished run's answers (#311). One that's no longer possible is asked again. */
+  const restore = (saved: readonly LinkAnswer[]) => {
+    const rowOf = new Map(rows.map((r, i) => [r.ctUserId, i]));
+    for (const a of saved) {
+      const i = rowOf.get(a.ctUserId);
+      if (i === undefined || rows[i]!.kind === "alreadySynced") continue;
+      const { ctUserId } = a;
+      if (a.answer !== "link") {
+        chosen.set(i, a.answer === "new_hire" ? { ctUserId, onList: true, ehEmployeeId: null } : { ctUserId, onList: false });
+        continue;
+      }
+      const eh = a.ehEmployeeId;
+      if (eh === null || !people.eh.has(eh) || ownedElsewhere(i, eh)) continue;
+      chosen.set(i, { ctUserId, onList: true, ehEmployeeId: eh });
+      // A replace was for the External ID seen then: another one is asked about again.
+      if (a.externalIdToReplace === "") replaceChoice.set(i, false);
+      else if (a.externalIdToReplace !== null && a.externalIdToReplace === theirExternalId(eh)) replaceChoice.set(i, true);
+      if (a.useConnecteam) {
+        picks.set(i, new Set(a.useConnecteam));
+        edited.add(i);
+      }
+    }
+    // A match moved to someone else's row then is still moved.
+    for (const [i, d] of chosen) {
+      if (!d.onList || d.ehEmployeeId === null) continue;
+      const from = rows.findIndex((_, j) => j !== i && !chosen.has(j) && linkedEh(j) === d.ehEmployeeId);
+      if (from < 0) continue;
+      movedTo.set(from, { to: i, ehEmployeeId: d.ehEmployeeId, was: undefined, wasInReview: review.has(from) });
+      review.add(from);
+    }
+  };
+
+  /**
    * Puts row i back the way it was, giving back any link that was moved here -
    * unless it has since moved on, so no EH employee is ever linked twice.
    */
@@ -552,6 +635,7 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
     const linkNotes = (i: number, ehEmployeeId: string): string[] => {
       const notes: string[] = [];
       const r = rows[i]!;
+      if (clashing.has(i)) notes.push(p.bad(`same EH employee as row ${clashesWith(i).map((j) => j + 1).join(", ")}`));
       if (r.wouldBlock === "payroll-id-elsewhere") notes.push(p.bad("link will be blocked: Payroll ID on another EH employee"));
       if (willReplace(i)) notes.push(p.change("EH External ID will be replaced"));
       else if (externalIdOf(i, ehEmployeeId) === "differs") notes.push(p.bad("EH External ID doesn't match · link will be blocked"));
@@ -575,7 +659,7 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
       ];
       if (mine && !mine.onList) return [p.mark.none, p.dim("(won't link)"), p.change("won't link")];
       if (mine?.onList) {
-        if (mine.ehEmployeeId === null) return [p.mark.none, p.dim("(none)"), p.change("new hire, not this person")];
+        if (mine.ehEmployeeId === null) return [p.mark.none, p.dim("(none)"), p.change(r.candidates.length ? "new hire, not this person" : "new hire")];
         return linked(mine.ehEmployeeId, [p.change("linked"), ...linkNotes(i, mine.ehEmployeeId)].join(p.dim(" · ")));
       }
       const moved = movedTo.get(i);
@@ -587,6 +671,7 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
       if (r.kind === "taken") return [p.mark.bad, p.dim("(none)"), p.bad("Can't link: already linked to someone else")];
       if (r.kind === "alreadySynced") return linked(r.suggestion!, p.dim("already matched by Payroll ID"));
       if (r.kind === "newHire" && r.undecided) return [p.mark.warn, p.dim("(no match)"), p.change("left undecided: no match in EH")];
+      if (r.unasked && !isLeftOut(i)) return [p.mark.warn, p.dim("(no match)"), p.change("not found in EH: new hire?")];
       if (r.kind === "newHire") return [p.mark.none, p.dim("(no match)"), p.dim("new hire")];
       const problem = r.candidates.flatMap((c) => c.reasons);
       // A pair linked by its match or an earlier run: its Status is what it still needs, if anything.
@@ -828,6 +913,19 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
     return box(p, size, "Save these links?", body, [scrolls ? `${save}   ${p.bold("↑↓ PgUp PgDn")} ${p.dim("scroll")}   ${back}` : `${save}     ${back}`]);
   };
 
+  /** What the admin must know whichever row they're on (#311), each wrapped and never cut. */
+  const alerts = (p: Palette): string[] => [
+    ...[...clashes()].map(([id, who]) => {
+      const e = people.eh.get(id);
+      const name = e ? `${fullName(e.firstName, e.surname)} (EH ${id})` : `EH ${id}`;
+      return `${p.mark.bad} ${p.bad(`Rows ${who.map((i) => i + 1).join(" and ")} are matched to the same EH employee, ${name}. Fix it before you save: x on the wrong one.`)}`;
+    }),
+    ...(saveFailed ? [`${p.mark.warn} ${p.change("Your last answers aren't saved yet. Trying again at the next key.")}`] : []),
+  ];
+
+  restore(options.answers ?? []);
+  findClashes();
+
   return {
     /** One keypress, as readline gives it: "save" or "cancel" ends the screen. */
     press(str: string | undefined, key: LinkKey): "save" | "cancel" | null {
@@ -858,7 +956,8 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
         if (str === "s") byPack = !byPack;
         else showAll = !showAll;
         cursor = Math.max(0, i === undefined ? 0 : visible().indexOf(i));
-      } else if (str === "c") [confirming, saveScroll] = [true, { top: 0, page: 1 }];
+      } else if (str === "c" && clashing.size) cursor = Math.max(0, visible().indexOf(Math.min(...clashing)));
+      else if (str === "c") [confirming, saveScroll] = [true, { top: 0, page: 1 }];
       else if (i === undefined) return null;
       else if (str === "x") {
         chosen.set(i, { ctUserId: rows[i]!.ctUserId, onList: false });
@@ -867,6 +966,7 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
       else if (str === "/") [searching, query, hits, hit] = [true, "", [], 0];
       else if ((str === "e" || key.name === "return") && canEdit(i)) openEdit(i);
       else choose(i, str, key);
+      findClashes();
       // An undo can take a row out of To review: keep the cursor on the list.
       cursor = Math.max(0, Math.min(cursor, visible().length - 1));
       return null;
@@ -945,7 +1045,7 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
           const d = decision(i);
           const mine = chosen.get(i);
           if (mine && !mine.onList) out.push(`    ${p.change("Won't link")} ${p.dim("- checked again when they're approved")}`);
-          else if (d.onList && d.ehEmployeeId === null) out.push(`    ${p.change("New hire, not this person")} ${p.dim("- syncs as a new employee on approval")}`);
+          else if (d.onList && d.ehEmployeeId === null) out.push(`    ${p.change(r.candidates.length ? "New hire, not this person" : "New hire")} ${p.dim("- syncs as a new employee on approval")}`);
           else if (d.onList && d.ehEmployeeId !== null && canEdit(i)) out.push(
               `  ${p.dim("Linked to")}`,
               ehLine(d.ehEmployeeId, "    "),
@@ -955,7 +1055,10 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
           else if (r.kind === "alreadySynced" && r.suggestion) out.push(`  ${p.dim("Matched by Payroll ID")}`, ehLine(r.suggestion, "    "), ...hintAgrees(r, r.suggestion));
           else {
             const choices = choicesOf(r);
-            if (choices.length) {
+            if (r.kind === "newHire" && r.newHireChoice && !isLeftOut(i)) {
+              out.push(`    ${p.change("Nobody in Employment Hero matches.")} ${p.dim("Held on approval until you say.")}`);
+              out.push(`    ${p.bold("Enter")} ${p.dim("they're a new hire")}   ${p.bold("/")} ${p.dim("they're already in EH: find them")}`);
+            } else if (choices.length) {
               out.push(`  ${p.dim(choices.length > 1 ? "Suggestions" : "Suggested")}`);
               choices.forEach((c, k) => {
                 const lead = choices.length > 1 ? `  ${k + 1}) ` : "    ";
@@ -990,7 +1093,7 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
           const settled = mine !== undefined || (decision(i).onList && !needsReview(i));
           // Enter does the row's next step: edit a linked pair, link an unlinked one (#225).
           if (canEdit(i)) parts.push(k("Enter / e", "edit"));
-          else if (!settled && n === 1) parts.push(k("Enter", "link"));
+          else if (!settled && n === 1) parts.push(k("Enter", rows[i]!.candidates.some(linkable) ? "link" : "new hire"));
           if (!settled && n > 1) parts.push(k(`1–${n}`, "link"));
           parts.push(k("/", "search EH"));
           if (mine?.onList !== false) parts.push(k("x", "don't link"));
@@ -1015,6 +1118,7 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
       const head = [
         `${p.bold("Link Pre-existing employees")}   ${tabs}`,
         ...matchLine(p, W),
+        ...alerts(p).flatMap((l) => wrap(l, W - 1, " ", "  ")),
         `${p.bold(`Reviewed ${done} of ${review.size}`)} ${bar}   ${p.ok(`${toLink} to link`)} · ${p.change(`${wont} won't link`)} · ${newHires} new hire${newHires === 1 ? "" : "s"}`,
         p.dim("─".repeat(Math.max(1, W - 1))),
         ...headings,
@@ -1035,6 +1139,12 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
       const screenLines = [...head, ...body, rule, ...panelLines.slice(0, panelH), ...legendLines].slice(0, size.rows);
       if (editing) return overlay(screenLines, editPopup(editing, p, size), size);
       return confirming ? overlay(screenLines, savePopup(p, size), size, 3, saveScroll) : screenLines;
+    },
+    /** What the admin has answered so far (#311), for `link_answer`. */
+    answers,
+    /** Says on screen whether the last answers could be saved (#311). */
+    answersSaved(ok: boolean): void {
+      saveFailed = !ok;
     },
     decisions: (): LinkDecision[] => rows.map((_, i) => decision(i)),
     /** The Connecteam user ids of everyone flagged and left undecided (#264). */

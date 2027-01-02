@@ -17,7 +17,7 @@
  * `-- --before-deploy` is the wizard's first-setup run (ADR-0012): an empty
  * Link list goes through only once the admin confirms nobody is already in EH.
  *
- * Exits 3 when nothing was saved (cancelled, not confirmed, or no terminal),
+ * Exits 3 when the Link list wasn't saved (cancelled, not confirmed, or no terminal),
  * so the wizard stops before the deploy.
  *
  * Each pair's details are compared from the bulk lists already fetched
@@ -49,7 +49,13 @@
  * trial, or release the rest. A no changes nothing, and nobody links until a yes.
  *
  * Anyone flagged and saved without a decision is recorded by id, and the sync
- * holds them on approval instead of creating them (#264).
+ * holds them on approval instead of creating them (#264). That includes anyone
+ * nobody in EH matches, until the admin says they're new, and close names are
+ * only suggested (#311). Once the stage is finished, someone who joins later
+ * syncs on approval without being asked about.
+ *
+ * Each answer is saved as it's given (#311), and none takes effect until the
+ * stage is finished: stop with Ctrl-C and the next run carries on from there.
  *
  * Each load step's time is printed to stderr, so a slow run measures itself.
  *
@@ -74,11 +80,12 @@ import { readSuperFunds, type EhSuperFundsRead } from "./lib/link-details.js";
 import type { UnlinkedDecision } from "./lib/link-changes.js";
 import type { LinkStageData, LinkStageMapRow } from "./lib/link-input.js";
 import { linkListInput } from "./lib/link-input.js";
+import { LINK_ANSWERS_SQL, parseLinkAnswers } from "./lib/link-answers.js";
 import { buildLinkList, type LinkPendingRow } from "./lib/link-list.js";
 import { createLinkScreen, linkScreenPeople } from "./lib/link-screen.js";
 import { driveLinkScreen, terminalBackground } from "./lib/link-terminal.js";
 import { runLinkStage, stepTimes } from "./lib/link-stage.js";
-import { checkDeployConfig, d1, d1Script } from "./lib/remote-d1.js";
+import { checkDeployConfig, d1, d1Script, d1ScriptInBackground } from "./lib/remote-d1.js";
 
 // --- env -----------------------------------------------------------------
 
@@ -113,6 +120,8 @@ const PENDING_SQL =
   "json_extract(baseline, '$.keyId') AS baselineKeyId FROM pending_link";
 /** Who an earlier save flagged and left unlinked (#264). */
 const UNLINKED_SQL = "SELECT ct_user_id AS ctUserId, decision FROM unlinked_user";
+/** What an unfinished run saved, and whether the list was ever finished (#311). */
+const readAnswers = () => onUpdatedDatabase(() => parseLinkAnswers(d1(LINK_ANSWERS_SQL)));
 /** Each person's latest existing_match row: the Pre-create check's candidates (not their latest row of any kind). */
 const HELD_SQL =
   "SELECT ct_user_id AS ctUserId, detail FROM sync_log WHERE id IN " +
@@ -123,7 +132,7 @@ function onUpdatedDatabase<T>(read: () => T): T {
   try {
     return read();
   } catch (err) {
-    if (!/no such table: (link_trial|archived_user|unlinked_user)/.test(String(err))) throw err;
+    if (!/no such table: (link_trial|archived_user|unlinked_user|link_answer)/.test(String(err))) throw err;
     throw new Error("The database is from before this version. Update the deployment first (./scripts/update.sh), then run the link stage again.");
   }
 }
@@ -218,6 +227,7 @@ async function loadLive(): Promise<LinkStageData> {
     employeeMap: (d1(MAP_SQL) as LinkStageMapRow[]).map((m) => ({ ...m, ehEmployeeId: m.ehEmployeeId === null ? null : String(m.ehEmployeeId) })),
     pendingLinks: await pendingLinks(),
     ...unlinkedUsers(),
+    ...readAnswers(),
     heldDetails: d1(HELD_SQL) as LinkStageData["heldDetails"],
   }));
   // Each step's time, so a slow run on a big client measures itself (#224).
@@ -268,11 +278,12 @@ async function main(): Promise<void> {
 
   const outcome = await runLinkStage({
     load,
-    drive: (screen) => {
+    drive: (screen, answered) => {
       const background = terminalBackground(process.env.COLORFGBG);
-      return driveLinkScreen(screen, { stdin: process.stdin, stdout: process.stdout, color: !process.env.NO_COLOR, ...(background ? { background } : {}) });
+      return driveLinkScreen(screen, { stdin: process.stdin, stdout: process.stdout, color: !process.env.NO_COLOR, ...(background ? { background } : {}) }, answered);
     },
     execute: async (sql) => d1Script(sql),
+    executeInBackground: d1ScriptInBackground,
     readLinking: async () => onUpdatedDatabase(() => parseLinkList(d1(LINK_LIST_SQL))),
     confirm,
     print: (line) => console.log(line),

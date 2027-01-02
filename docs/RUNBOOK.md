@@ -1295,6 +1295,13 @@ this unaided.
 What to do for a given release, beyond the update itself: usually after
 `update.sh`, but a note that says "before" comes first.
 
+- **#311 (nobody is new until the admin says so):** the update alone changes
+  nothing, and new hires still sync on approval. The next time you answer or save
+  in the link stage, it asks once about everyone not yet synced whom it can't
+  find in EH, and holds them on approval until they're answered. So go through
+  the whole list in that run. Anyone who joins Connecteam later isn't asked
+  about unless EH has a possible match. Update before running the stage: it
+  needs the new database table.
 - **#305 (the sync runs on settings saved in its own database):** nothing the sync
   sends changes. The update that brings this in still runs the old script, so it
   doesn't save them yet, and the sync keeps using the map built into it. Save them
@@ -1620,9 +1627,23 @@ approved as normal throughout.
    name only, with **Keep EH's** (picked to start) / **Use Connecteam's**. A
    group (say Residential address) is one choice and goes whole. Enter on a
    row not yet linked links it, then opens Edit if the pair has details to
-   choose. Esc goes back with the picks kept; nothing is saved until **Save
+   choose. Esc goes back with the picks kept; nothing takes effect until **Save
    these links?**, which counts what the save does, links that will be blocked
    included.
+
+   **Someone with no match** shows "not found in EH: new hire?" (#311). Ask the
+   admin: Enter if they're new, or `/` to find them in EH. Until then they're
+   held on approval. A **similar name** (a nickname, a typo, or a similar first
+   name with the same mobile) is only a suggestion: press its number to link
+   it, or the last number for a new hire.
+
+   **Two people matched to the same EH employee** are named at the top. The list
+   can't be saved until one is changed: `x` on the wrong one, or `/` to pick
+   someone else.
+
+   **Each answer is saved as it's given** (#311). To stop, press Ctrl-C and run
+   the stage again later: the answers are still there. None takes effect, and
+   everyone it asks about is held on approval, until you finish with `c`, `y`.
 
    When EH's **External ID** differs from the person's Connecteam User ID,
    the pop-up names both. If a check (email, TFN, or name + date of birth)
@@ -1653,7 +1674,7 @@ approved as normal throughout.
    show everyone, and use `/` on their row to find and link them. Someone whose
    EH record shares nothing the sync can match is only caught here.
 
-   Anyone flagged and **left undecided** is held when their pack is approved,
+   Anyone **left undecided**, with or without a match, is held when their pack is approved,
    not created (#264). They stay under To review on the next run, where you
    link them or mark them "New hire, not this person".
 
@@ -1900,6 +1921,7 @@ member number, leave hours — is ever written to D1 or to a log:
 | `sync_meta` | counters and timestamps ("last sweep ok", when linking was started and released) |
 | `client_settings` | the field map, the field check's choices and the leave types: field names, ids and the client's own answer wording, nothing about a person |
 | `unlinked_user` | userIds the link stage flagged and left unlinked, whether undecided or "don't link", and when |
+| `link_answer` | the link stage's answers until it's finished: userId, EH employee id, any EH External ID to replace, and the **NAMES** of details picked |
 | `link_trial` | userIds in the linking trial, and where the audit log was when it started |
 | `archived_user` | userIds the sync found archived in Connecteam, and when |
 | `notice_rollup` | userId, notice kind, time, whether a Bulk summary is still to count them, and which summary picked them |

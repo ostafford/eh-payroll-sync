@@ -27,7 +27,12 @@ export function terminalBackground(colorfgbg: string | undefined): "light" | "da
   return bg <= 6 || bg === 8 ? "dark" : "light";
 }
 
-export function driveLinkScreen(screen: LinkScreen, { stdin, stdout, color, background }: LinkTerminal): Promise<"save" | "cancel"> {
+/** `answered` runs after each key and saves any new answer (#311); the frame is drawn again once it has. It never rejects. */
+export function driveLinkScreen(
+  screen: LinkScreen,
+  { stdin, stdout, color, background }: LinkTerminal,
+  answered: () => Promise<void> = async () => {},
+): Promise<"save" | "cancel"> {
   const size = () => ({ columns: stdout.columns || 100, rows: stdout.rows || 30, color, ...(background ? { background } : {}) });
   const draw = () => stdout.write("\u001b[H\u001b[2J" + screen.render(size()).join("\n"));
   stdout.write("\u001b[?1049h\u001b[?25l"); // alternate screen, hide cursor
@@ -35,7 +40,9 @@ export function driveLinkScreen(screen: LinkScreen, { stdin, stdout, color, back
   stdin.setRawMode(true);
   stdin.resume();
   return new Promise((resolve, reject) => {
+    let open = true;
     const restore = () => {
+      open = false;
       stdin.off("keypress", onKey);
       stdout.off("resize", onResize);
       stdin.setRawMode(false);
@@ -56,7 +63,13 @@ export function driveLinkScreen(screen: LinkScreen, { stdin, stdout, color, back
     function onKey(str: string | undefined, key: LinkKey = {}) {
       guarded(() => {
         const done = screen.press(str, key);
-        if (!done) return void draw();
+        if (!done) {
+          draw();
+          void answered().then(() => {
+            if (open) guarded(draw);
+          });
+          return;
+        }
         restore();
         resolve(done);
       });

@@ -619,11 +619,13 @@ link_stage() {
       "already paid). They should be linked to that record, not created a second time." \
       "This lists every Connecteam user not yet synced beside their likely EH match."
   todo "With the client's admin (a screen-share is fine), go down the list. Enter links a suggestion, / searches all of EH, x means don't link." \
+       "Someone with no match is held on approval until you say they're new: Enter on their row, or / to find them in EH. A similar name is only a suggestion." \
+       "Each answer is saved as you give it. Stop with Ctrl-C and run this stage again to carry on." \
        "Press c, then y, to save. It then asks before anything links: up to 5 people first, as a trial, and the rest once you release them." \
        "Approval isn't needed for a confirmed link. Run this stage again to start, or to release the rest."
   if [[ "$mode" == "before-deploy" ]]; then
     note "Nothing is live yet. The sync goes live in the next stage, once this list is saved."
-    note "If nobody is already in EH, save the empty list and confirm it."
+    note "If nobody is already in EH, save the empty list (c, then y) and answer y when it asks: that makes everyone with no match a new hire."
     printf '\n'
     # The check before go-live ran at the field map stage; no need to wait for it twice.
     npm run --silent link -- --before-deploy \
