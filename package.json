@@ -26,6 +26,10 @@
     "workers-subdomain": "tsx scripts/workers-subdomain.ts",
     "validate-field-map": "tsx scripts/validate-field-map.ts",
     "provision-classification-field": "tsx scripts/provision-award-classification-field.ts",
+    "release:key": "tsx scripts/release-key.ts",
+    "release:prepare": "tsx scripts/release-prepare.ts",
+    "release:sign": "tsx scripts/release-sign.ts",
+    "check-migrations": "tsx scripts/check-migrations.ts",
     "test:factory": "vitest run --project factory",
     "test:integration": "vitest run --project integration",
     "test:all": "vitest run"

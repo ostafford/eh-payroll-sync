@@ -53,3 +53,7 @@ eh-snapshot*.json
 
 # the wizard's session log (#83) - may name the client's accounts
 setup-wizard-*.log
+
+# a prepared release, and the clean copies it is built in (npm run release:prepare)
+/release/
+/.release-build/
