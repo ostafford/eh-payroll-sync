@@ -164,6 +164,23 @@ const SCENARIOS: Scenario[] = [
     expected: ["correction"],
   },
   {
+    name: "a follow-up that wrote nothing to EH (a wrong pay-run setting, since fixed), nobody agrees",
+    map: "userId",
+    pack: [{}],
+    eh: [stranger(40377)],
+    employeeMap: [synced({ ehEmployeeId: null, externalId: null, lastOutcome: "follow_up" })],
+    expected: ["created"],
+  },
+  {
+    name: "a follow-up that wrote nothing to EH, left undecided in the link stage (#264)",
+    map: "userId",
+    pack: [{}],
+    eh: [stranger(40377)],
+    employeeMap: [synced({ ehEmployeeId: null, externalId: null, lastOutcome: "follow_up" })],
+    undecided: [ME],
+    expected: ["held"],
+  },
+  {
     name: "synced before, last outcome a correction (#186)",
     map: "field",
     pack: [{ copiedId: COPIED }],
