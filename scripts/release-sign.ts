@@ -8,12 +8,12 @@
  */
 import { readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type { DeliveredRelease } from "../src/release/verify.js";
+import type { DeliveredRelease, TrustedKeys } from "../src/release/verify.js";
 import { askPassphrase } from "./lib/ask-passphrase.js";
 import { MANIFEST_FILE, RELEASE_FOLDER, SIGNATURE_FILE, buildRelease } from "./lib/build-release.js";
-import { git } from "./lib/clean-copy.js";
+import { git } from "./lib/git.js";
 import { releasedNumbers } from "./lib/release-tags.js";
-import { signRelease, unlockKey } from "./lib/sign-release.js";
+import { signRelease, unlockKey, type ReleasedVersion } from "./lib/sign-release.js";
 
 function readPrepared(): Omit<DeliveredRelease, "signature"> {
   const read = (name: string) => Uint8Array.from(readFileSync(path.join(RELEASE_FOLDER, name)));
@@ -25,10 +25,21 @@ function readPrepared(): Omit<DeliveredRelease, "signature"> {
   }
 }
 
+function latestRelease(): ReleasedVersion | null {
+  const number = releasedNumbers(git("tag", "--list")).at(-1);
+  if (number === undefined) return null;
+  return {
+    number,
+    trustedKeys: JSON.parse(git("show", `release-${number}:src/release/trusted-keys.json`)) as TrustedKeys,
+    migrations: git("ls-tree", "--name-only", `release-${number}:migrations`).split("\n"),
+  };
+}
+
 async function main(): Promise<void> {
   const [keyFile, ...rest] = process.argv.slice(2);
   if (!keyFile || rest.length > 0) throw new Error("Say which key file to sign with: npm run release:sign -- <key file>");
   const keyText = readFileSync(keyFile, "utf8");
+  if (git("status", "--porcelain")) throw new Error("There are changes here that aren't committed. Sign from a clean copy of main.");
   const prepared = readPrepared();
   const signatureFile = path.join(RELEASE_FOLDER, SIGNATURE_FILE);
   rmSync(signatureFile, { force: true });
@@ -36,15 +47,8 @@ async function main(): Promise<void> {
 
   const signature = await signRelease({
     prepared,
-    latestReleased: releasedNumbers(git("tag", "--list")).at(-1) ?? null,
-    onMain: (commit) => {
-      try {
-        git("merge-base", "--is-ancestor", commit, "origin/main");
-        return true;
-      } catch {
-        return false;
-      }
-    },
+    latest: latestRelease(),
+    onMain: (commit) => git("rev-list", "--first-parent", "origin/main").split("\n").includes(commit),
     rebuild: buildRelease,
     openKey: async () => unlockKey(keyText, await askPassphrase("Passphrase for this key, to sign it: ")),
     print: (line) => console.log(line),

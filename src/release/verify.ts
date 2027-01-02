@@ -3,8 +3,7 @@
  * control panel runs this before it installs one, and `npm run release:sign`
  * runs it on what it has just signed.
  *
- * The signature covers release.json, which holds a hash of each built file and
- * the database changes themselves. Nothing in it is read until the signature holds.
+ * Keep the order: nothing in the release is read until its signature holds.
  */
 import { z } from "zod";
 
@@ -87,6 +86,8 @@ export async function verifyRelease(
       return refuse("changed-file", `${name} isn't the file that was signed.`);
     }
   }
+  const unsigned = Object.keys(delivered.files).find((name) => !Object.hasOwn(release.files, name));
+  if (unsigned) return refuse("changed-file", `${unsigned} isn't part of what was signed.`);
   if (runningNumber !== null && release.number < runningNumber) {
     return refuse("older", `This is release ${release.number}, older than release ${runningNumber}, which is running now.`);
   }

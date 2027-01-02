@@ -1,18 +1,21 @@
 /**
- * `npm run check-migrations`
+ * `npm run check-migrations [-- <older commit>]`
  *
  * An update changes the database while the version before it is still running,
  * and going back a version leaves the changes in place. So this runs the older
- * version's own Worker tests against the new migrations. CI runs it on every push.
+ * version's own Worker tests against the new migrations, and applies them to a
+ * database with made-up rows in it. CI runs it on every push.
  *
  * The older version is the newest release (tag `release-<n>`) and also what
- * main held before this change, since `update.sh` installs main as it is.
+ * main held before this change, since `update.sh` installs main as it is. Once
+ * the change is on main, CI names that commit: a push can add several.
  */
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
-import { git, inCleanCopy } from "./lib/clean-copy.js";
-import { compareMigrations, type Migrations } from "./lib/migration-check.js";
+import { inCleanCopy, installPackages } from "./lib/clean-copy.js";
+import { git } from "./lib/git.js";
+import { ROWS_FILE, compareMigrations, tryOnRows, type Migrations } from "./lib/migration-check.js";
 import { releasedNumbers } from "./lib/release-tags.js";
 
 function read(folder: string): Migrations {
@@ -24,7 +27,7 @@ function read(folder: string): Migrations {
 function olderVersions(): Map<string, string> {
   const head = git("rev-parse", "HEAD");
   const older = new Map<string, string>();
-  const base = git("merge-base", "HEAD", "origin/main");
+  const base = process.argv[2] ? git("rev-parse", "--verify", "--end-of-options", `${process.argv[2]}^{commit}`) : git("merge-base", "HEAD", "origin/main");
   older.set(base === head ? git("rev-parse", "HEAD^1") : base, "main before this change");
   const released = releasedNumbers(git("tag", "--list", "--merged", "HEAD")).reverse();
   const previous = released.find((n) => git("rev-parse", `release-${n}^{commit}`) !== head);
@@ -34,8 +37,11 @@ function olderVersions(): Map<string, string> {
 
 async function check(commit: string, name: string): Promise<boolean> {
   return inCleanCopy(commit, (folder) => {
-    const older = path.join(folder, "migrations");
-    const { added, problems } = compareMigrations(read(older), read("migrations"));
+    const olderMigrations = path.join(folder, "migrations");
+    const before = read(olderMigrations);
+    const after = read("migrations");
+    const { added, problems } = compareMigrations(before, after);
+    if (problems.length === 0) problems.push(...tryOnRows(before, after, [readFileSync(ROWS_FILE, "utf8")]));
     if (problems.length > 0) {
       for (const problem of problems) console.error(`✗ ${problem}`);
       return false;
@@ -45,8 +51,9 @@ async function check(commit: string, name: string): Promise<boolean> {
       return true;
     }
     console.log(`▸ Running ${name} with ${added.join(", ")} applied`);
-    rmSync(older, { recursive: true });
-    cpSync("migrations", older, { recursive: true });
+    installPackages(folder);
+    rmSync(olderMigrations, { recursive: true });
+    cpSync("migrations", olderMigrations, { recursive: true });
     try {
       execFileSync("npx", ["--no-install", "vitest", "run", "--project", "worker"], { cwd: folder, stdio: "inherit" });
     } catch {

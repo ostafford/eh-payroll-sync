@@ -1,10 +1,9 @@
 /** Builds a release from one commit. The same commit always gives the same bytes, which is how signing checks it. */
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { unstable_readConfig } from "wrangler";
 import { sha256, type BuiltFileName, type DeliveredRelease, type Release, type TrustedKeys } from "../../src/release/verify.js";
-import { inCleanCopy } from "./clean-copy.js";
+import { inCleanCopy, installPackages, runIn } from "./clean-copy.js";
 import { latestNumber, parseReleaseNotes } from "./release-notes.js";
 
 /** Where a prepared release waits to be signed. */
@@ -31,6 +30,7 @@ export async function buildRelease(commit: string): Promise<BuiltRelease> {
     if (number === null) throw new Error("No release has notes yet. Copy release-notes/TEMPLATE.md to release-notes/1.md, fill it in and commit it.");
     const notes = parseReleaseNotes(number, read(`release-notes/${number}.md`));
 
+    installPackages(folder);
     const files: DeliveredRelease["files"] = {};
     const described: Partial<Release["files"]> = {};
     for (const [name, config] of Object.entries(SOURCES) as Array<[BuiltFileName, string]>) {
@@ -61,17 +61,7 @@ export async function buildRelease(commit: string): Promise<BuiltRelease> {
 function bundle(folder: string, config: string): Uint8Array<ArrayBuffer> {
   const out = path.join(folder, "built");
   rmSync(out, { recursive: true, force: true });
-  try {
-    execFileSync("npx", ["--no-install", "wrangler", "deploy", "--dry-run", "--config", config, "--outdir", out], {
-      cwd: folder,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, WRANGLER_SEND_METRICS: "false" },
-    });
-  } catch (e) {
-    const { stdout, stderr } = e as { stdout?: string; stderr?: string };
-    throw new Error(`The build failed.\n${stdout ?? ""}${stderr ?? ""}`);
-  }
+  runIn(folder, "npx", ["--no-install", "wrangler", "deploy", "--dry-run", "--config", config, "--outdir", out]);
   const files = readdirSync(out).filter((name) => name !== "README.md" && !name.endsWith(".map"));
   if (files.length !== 1) throw new Error(`The build made ${files.join(", ") || "nothing"}, but a release holds one file.`);
   return Uint8Array.from(readFileSync(path.join(out, files[0]!)));

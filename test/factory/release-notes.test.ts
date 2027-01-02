@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { latestNumber, parseReleaseNotes } from "../scripts/lib/release-notes.js";
-import { releasedNumbers } from "../scripts/lib/release-tags.js";
+import { latestNumber, parseReleaseNotes } from "../../scripts/lib/release-notes.js";
+import { releasedNumbers } from "../../scripts/lib/release-tags.js";
 
 const notes = (urgent = "no", notice = "Nothing looks different.") =>
   `# Release 3\n\nUrgent: ${urgent}\nWhat you'll notice: ${notice}\n\nLeave balances load faster.\n`;

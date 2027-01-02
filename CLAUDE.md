@@ -144,7 +144,7 @@ say it's ready, and stop.
 - `npm run typecheck` and `npm test`: run both for every change. `test/worker/`
   drives the Worker with a local database and queue; the rest of `test/` is
   plain logic.
-- `npm run test:factory`: the merge block and the factory notice. It's separate
-  because `update.sh` runs `npm test` on a client's computer, and a fault in the
-  agents' own tools shouldn't stop their update. GitHub runs it on every push.
+- `npm run test:factory`: the merge block, the factory notice, and the tools for
+  making a release. It's separate because `update.sh` runs `npm test` on a
+  client's computer, and a fault in tools they don't use shouldn't stop their update. GitHub runs it on every push.
 - `health-watch/` and `integrator-relay/` have their own `npm test`.

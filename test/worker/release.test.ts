@@ -67,6 +67,11 @@ describe("a release", () => {
     expect(await refusal({ ...good, files: rest })).toBe("changed-file");
   });
 
+  it("is refused when it comes with a file the signature doesn't cover", async () => {
+    const { "page.js": _page, ...syncOnly } = manifest.files;
+    expect(await refusal(await release({ change: { files: syncOnly } }))).toBe("changed-file");
+  });
+
   it("is refused when its details, such as a database change, were altered after signing", async () => {
     const good = await release();
     const altered = bytes(new TextDecoder().decode(good.manifest).replace("CREATE TABLE a", "DROP TABLE a"));

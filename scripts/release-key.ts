@@ -9,7 +9,7 @@ import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { TrustedKeys } from "../src/release/verify.js";
 import { askPassphrase } from "./lib/ask-passphrase.js";
-import { git } from "./lib/clean-copy.js";
+import { git } from "./lib/git.js";
 import { KEY_NAMES, MIN_PASSPHRASE, makeKey } from "./lib/sign-release.js";
 
 const TRUSTED_KEYS_FILE = "src/release/trusted-keys.json";
@@ -31,10 +31,11 @@ async function main(): Promise<void> {
   if (passphrase.length < MIN_PASSPHRASE) throw new Error(`That's shorter than ${MIN_PASSPHRASE} characters.`);
   if ((await askPassphrase("The same again: ")) !== passphrase) throw new Error("Those two weren't the same.");
 
-  const { privatePem, publicKey } = makeKey(passphrase);
-  writeFileSync(keyFile, privatePem, { mode: 0o600, flag: "wx" });
   const trusted = JSON.parse(readFileSync(TRUSTED_KEYS_FILE, "utf8")) as TrustedKeys;
+  const { privateFile, publicKey } = makeKey(passphrase);
+  writeFileSync(keyFile, privateFile, { mode: 0o600, flag: "wx" });
   const replaced = trusted[slot] !== null;
+  // If this write fails the new key file is useless, and deleting it is safe: nothing trusts it yet.
   writeFileSync(TRUSTED_KEYS_FILE, `${JSON.stringify({ ...trusted, [slot]: publicKey }, null, 2)}\n`);
   console.log(`✓ ${keyFile} is now ${KEY_NAMES[slot]}. ${TRUSTED_KEYS_FILE} holds its public half: commit that, never the key file.`);
   if (replaced) console.log('! It replaces a key clients may still rely on: see "If a release key is lost or copied" in docs/RUNBOOK.md.');
@@ -42,6 +43,6 @@ async function main(): Promise<void> {
 
 main().catch((error) => {
   console.error(`✗ ${error instanceof Error ? error.message : error}`);
-  console.error("No key was made.");
+  console.error("No client will trust a new key from this run, so delete its file if there is one.");
   process.exit(1);
 });

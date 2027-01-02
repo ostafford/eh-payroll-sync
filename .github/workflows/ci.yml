@@ -31,7 +31,10 @@ jobs:
           node-version: "22"
           cache: npm
       - run: npm ci
-      - run: npm run check-migrations
+      # On main, what it held before this push. Anywhere else the script works it out.
+      - run: npm run check-migrations -- $BEFORE
+        env:
+          BEFORE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before || '' }}
 
   integrator-relay:
     runs-on: ubuntu-latest

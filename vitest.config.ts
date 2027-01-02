@@ -9,8 +9,9 @@ import { defineConfig } from "vitest/config";
  *  - "integration": live checks against the real Connecteam / Employment Hero
  *                   accounts. NOT run by `npm test` - `npm run test:integration`,
  *                   and self-skips without CT_API_KEY / EH_API_KEY in .dev.vars.
- *  - "factory":     the agents' own tools. NOT run by `npm test`, which also
- *                   runs on a client's computer - `npm run test:factory`.
+ *  - "factory":     the agents' own tools, and the integrator's for making
+ *                   releases. NOT run by `npm test`, which also runs on a
+ *                   client's computer - `npm run test:factory`.
  */
 /**
  * The Worker imports clients/self/field-map.json: this deployment's own map,

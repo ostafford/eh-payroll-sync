@@ -1520,8 +1520,8 @@ passphrase. Keep them apart: the one in use on your computer, and the spare
 somewhere else, such as a USB stick in a safe.
 
 ```bash
-npm run release:key -- in-use ~/release-in-use.pem
-npm run release:key -- spare /Volumes/spare-key/release-spare.pem
+npm run release:key -- in-use ~/release-in-use.key
+npm run release:key -- spare /Volumes/spare-key/release-spare.key
 ```
 
 Keep both passphrases in a password manager, each away from its key file. Commit
@@ -1535,8 +1535,8 @@ Keep both passphrases in a password manager, each away from its key file. Commit
 
    ```bash
    git checkout main && git pull && npm ci
-   npm run release:prepare
-   npm run release:sign -- ~/release-in-use.pem
+   npm run release:prepare    # a minute or so: it installs its own packages
+   npm run release:sign -- ~/release-in-use.key
    ```
 
    `release:sign` builds the release again and compares it, says what it's about
@@ -1555,7 +1555,7 @@ key was copied: whoever has it can sign a release that clients' pages accept.
    `in-use` or `spare`, whichever it was:
 
    ```bash
-   npm run release:key -- in-use ~/release-in-use-2.pem
+   npm run release:key -- in-use ~/release-in-use-2.key
    ```
 
 2. Commit `trusted-keys.json`. Make a release as above, marked urgent if the key
@@ -1564,6 +1564,7 @@ key was copied: whoever has it can sign a release that clients' pages accept.
    key and doesn't know the new one.
 4. **Keep signing with the key you still have until every client has installed
    that release.** Their page refuses anything signed with the new one before then.
+   `release:sign` only knows what the newest release trusts, not who has installed it.
 
 If a key was copied, also check that every release on GitHub is one you made, and
 ask each client which release number they run. If one runs a release you didn't

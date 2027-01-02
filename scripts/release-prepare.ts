@@ -7,7 +7,7 @@
  */
 import { parseRelease } from "../src/release/verify.js";
 import { RELEASE_FOLDER, buildRelease, writeRelease } from "./lib/build-release.js";
-import { git } from "./lib/clean-copy.js";
+import { git } from "./lib/git.js";
 
 async function main(): Promise<void> {
   if (git("status", "--porcelain")) console.log("! Changes that aren't committed are left out.");
