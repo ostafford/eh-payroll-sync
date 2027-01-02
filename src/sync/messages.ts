@@ -733,6 +733,21 @@ export function baselineKeyChangedMessage(): string {
   );
 }
 
+/** The most of the reason shown, so what to do next always fits. */
+const STOPPED_REASON_MAX = 160;
+
+/** The sync has stopped for everyone -> the admin channel: its field map can't be used (ADR-0019). */
+export function fieldMapStoppedMessage(reason: string): string {
+  return clamp(
+    sections(
+      "The sync has stopped, because its field map can't be used. Nothing is being sent to Employment Hero.",
+      `Detail: ${clamp(reason.replace(/\s+/g, " "), STOPPED_REASON_MAX)}`,
+      "Ask your integrator to save a working one with: npm run save-settings",
+      "Approvals and profile edits wait. Fix it today: after about 17 hours each waiting edit is given up, with its own alert.",
+    ),
+  );
+}
+
 /**
  * The closing "this is automated" line on a message to a person (per client:
  * `messages.automatedNote`; blank for none). Admin-channel messages don't

@@ -7,6 +7,8 @@ import type { Env, SyncJob } from "../../src/env.js";
 import { handleLeaveBatch, type LeaveJob } from "../../src/leave/queue.js";
 import { fakeApi } from "../support/leave-api.js";
 import { answerFrom, world, type World } from "../support/leave-world.js";
+import { saveSql } from "../../scripts/lib/saved-settings.js";
+import leaveTypes from "../fixtures/leave-types.json" with { type: "json" };
 
 const LEAVE = "eh-payroll-sync-leave-queue";
 const LEAVE_DLQ = "eh-payroll-sync-leave-dlq";
@@ -62,7 +64,7 @@ const runJob = (settings: Env, ctUserIds: number[], attempts = 1) => {
 
 beforeEach(async () => {
   await env.DB.batch(
-    ["employee_map", "sync_meta", "sync_log", "leave_person", "leave_alert", "onboarding_state"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)),
+    ["employee_map", "sync_meta", "sync_log", "leave_person", "leave_alert", "onboarding_state", "client_settings"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)),
   );
   await linked(1001, "501");
 });
@@ -254,6 +256,41 @@ describe("leave jobs that used up their retries", () => {
     for (const message of first.messages) expect(message.ack).toHaveBeenCalled();
     expect(await store.readMeta(["leave_dl_total", "dl_total"])).toEqual({ leave_dl_total: 3, dl_total: 0 });
     expect(await rows("SELECT * FROM sync_log")).toEqual([]);
+  });
+});
+
+describe("leave types saved in the database (#305)", () => {
+  const save = async (value: unknown) => {
+    for (const sql of saveSql("leave_types", value, 1)) await env.DB.prepare(sql).run();
+  };
+
+  it("are the ones used, not those built in", async () => {
+    const { w } = api();
+    await save({ pairs: leaveTypes.pairs.slice(0, 1) });
+    await runJob(leaveEnv("on").settings, [1001]);
+    expect(w.shown).toEqual({ "type-annual": { 1001: 40 }, "type-personal": { 1001: 0 } });
+  });
+
+  it.each([
+    ["missing", "DELETE FROM client_settings"],
+    ["not JSON", "UPDATE client_settings SET value = '{'"],
+    ["no use", `UPDATE client_settings SET value = '{"pairs":[]}'`],
+  ])("that are %s change nothing, and the alert and /health say so", async (_, sql) => {
+    const { calls, texts } = api();
+    await save(leaveTypes);
+    await env.DB.prepare(sql).run();
+    const message = await runJob(leaveEnv("on").settings, [1001]);
+    expect(message.retry).toHaveBeenCalled();
+    expect(calls).toEqual([]);
+
+    await worker.queue(batchOf(LEAVE_DLQ, [{ ctUserIds: [1001] }], 5), leaveEnv("on").settings);
+    expect(texts).toHaveLength(1);
+    expect(texts[0]).toContain("leave types");
+    expect(texts[0]).toContain("npm run save-settings");
+    expect(texts[0]!.length).toBeLessThanOrEqual(500);
+
+    const response = await worker.fetch(new Request("https://w.example/health"), leaveEnv("on").settings, createExecutionContext());
+    expect(((await response.json()) as { leave: { leaveTypes: string } }).leave.leaveTypes).toContain("The Leave type mapping can't be used.");
   });
 });
 

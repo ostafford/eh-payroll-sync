@@ -1,5 +1,6 @@
 /**
- * Every client's field-map, bundled into the Worker. Workers have no filesystem
+ * Every client's field-map, bundled into the Worker, for as long as none is saved
+ * in D1 (loader.ts, ADR-0019). Workers have no filesystem
  * at runtime, so each map is a static import and ends up in the deploy bundle.
  *
  * DEFAULT: one repo clone serves one client, whose map is `clients/self/`. The

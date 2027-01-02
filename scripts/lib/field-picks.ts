@@ -13,7 +13,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { FieldPicks } from "./field-resolve.js";
+import type { FieldPick, FieldPicks } from "./field-resolve.js";
 import { EXTERNAL_ID_ROW, FIELD_SPEC, LEGACY_EXTERNAL_ID_ROW, requiredForSync } from "./field-spec.js";
 
 export const fieldPicksPath = (client: string): string =>
@@ -22,7 +22,18 @@ export const fieldPicksPath = (client: string): string =>
 /** No file yet = no picks. A malformed file stops the run rather than being half-read. */
 export function loadFieldPicks(path: string): FieldPicks {
   if (!existsSync(path)) return {};
-  const raw = JSON.parse(readFileSync(path, "utf8"));
+  return parseFieldPicks(JSON.parse(readFileSync(path, "utf8")), path);
+}
+
+/** Everything a pick may hold. Anything else in the file is dropped. */
+const PICK_KEYS = Object.keys({
+  id: true, options: true, exclude: true, skip: true, hint: true, create: true, profile: true,
+} satisfies Record<KeyOfEach<FieldPick>, true>);
+/** A key of any kind of pick, so a new one has to be listed above. */
+type KeyOfEach<T> = T extends unknown ? keyof T : never;
+
+/** Checks the picks, naming `path` in what it throws. */
+export function parseFieldPicks(raw: any, path: string): FieldPicks {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error(`${path}: expected an object of { "<field>": { "id": <number> } }`);
   // Saved before the row was renamed (#228): read under its new name, and saved so on the next change.
   if (LEGACY_EXTERNAL_ID_ROW in raw) {
@@ -67,7 +78,9 @@ export function loadFieldPicks(path: string): FieldPicks {
     const rest = supers.filter((n) => !skippedSupers.includes(n));
     throw new Error(`${path}: the sync needs all four super fields or none - skip ${rest.join(", ")} too, or un-skip ${skippedSupers.join(", ")}`);
   }
-  return raw as FieldPicks;
+  return Object.fromEntries(
+    Object.entries(raw).map(([name, pick]) => [name, Object.fromEntries(Object.entries(pick as object).filter(([key]) => PICK_KEYS.includes(key)))]),
+  ) as FieldPicks;
 }
 
 export function saveFieldPicks(path: string, picks: FieldPicks): void {

@@ -1,7 +1,11 @@
 # `clients/self/`
 
 This deployment's field map. **One repo clone = one client**, so the map lives
-here and the Worker loads it by default (no `FIELD_MAP_CLIENT` needed).
+here (no `FIELD_MAP_CLIENT` needed).
+
+**The sync runs on the copy saved in its own database** (ADR-0019). After changing
+a file here, run `npm run save-settings`: it says what differs, saves it, and the
+sync uses it from its next run. A deploy alone doesn't change it.
 
 `field-map.json` is **this client's own, so git ignores it** (like `.dev.vars`):
 `git pull` never changes it, and an update can't collide with it. `npm install`
@@ -15,7 +19,7 @@ placeholder, a missing map or an invalid one. **Back the finished map up** with
 **Employee success messages** (#71) are on here: `"messages": {
 "employeeSuccess": true }`, so each employee gets one "Thanks…" DM on their
 first successful sync and when a Correction is fixed (never on an ordinary
-edit). Set it to `false` and deploy to turn them off. A map without the
+edit). Set it to `false` and run `npm run save-settings` to turn them off. A map without the
 `messages` line has them **on** too.
 
 **Admin success notices** are on here too (`"adminSuccess": true`): a ✅ in the

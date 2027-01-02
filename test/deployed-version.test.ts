@@ -93,15 +93,17 @@ describe("update.sh", () => {
   const HEALTHY = `echo '{"ok":true,"d1":"ok","fieldMap":"ok","version":"0ld0ld0"}'`;
 
   /** Runs the real script with every outside command stubbed: `npm` builds a config with this version. */
-  function update(version: string, { deploy = DEPLOYED, health = HEALTHY } = {}) {
+  function update(version: string, { deploy = DEPLOYED, health = HEALTHY, settings = "" } = {}) {
     mkdirSync(join(dir, "scripts"));
     mkdirSync(join(dir, "bin"));
     cpSync(join(root, "scripts/update.sh"), join(dir, "scripts/update.sh"));
     writeFileSync(join(dir, "package.json"), '{\n  "name": "eh-payroll-sync"\n}\n');
     const stub = (name: string, body: string) => writeFileSync(join(dir, "bin", name), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
     stub("git", "exit 0");
-    stub("npm", `[[ "$*" != *deploy:config* ]] || echo '{"vars":{"DEPLOYED_COMMIT":"${version}"}}' > wrangler.deploy.json`);
-    stub("npx", `[[ "$*" != *"wrangler deploy"* ]] || { ${deploy}; }`);
+    stub("npm", `echo "npm $*" >> calls.log
+      if [[ "$*" == *save-settings* ]]; then ${settings || ":"}; fi
+      [[ "$*" != *deploy:config* ]] || echo '{"vars":{"DEPLOYED_COMMIT":"${version}"}}' > wrangler.deploy.json`);
+    stub("npx", `echo "npx $*" >> calls.log; [[ "$*" != *"wrangler deploy"* ]] || { ${deploy}; }`);
     stub("curl", health);
     return spawnSync("bash", ["scripts/update.sh"], {
       cwd: dir,
@@ -116,6 +118,32 @@ describe("update.sh", () => {
     const run = update(version);
     expect(run.status).toBe(0);
     expect(run.stdout.trim().split("\n").at(-1)).toBe(`✓ update complete (version: ${version})`);
+  });
+
+  // #305: the old Worker never reads the table, and the new one starts on what's saved in it.
+  it("saves settings never saved before, between the migrations and the deploy", () => {
+    expect(update("abc1234").status).toBe(0);
+    const calls = readFileSync(join(dir, "calls.log"), "utf8").split("\n");
+    const at = (part: string) => calls.findIndex((c) => c.includes(part));
+    expect(calls[at("save-settings")]).toBe("npm run --silent save-settings -- --if-missing");
+    expect(at("migrations apply")).toBeLessThan(at("save-settings"));
+    expect(at("save-settings")).toBeLessThan(at("wrangler deploy"));
+  });
+
+  it("says again at the end that this computer's settings aren't the ones in use", () => {
+    const run = update("abc1234", { settings: `echo "! made-up difference"` });
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain("! made-up difference");
+    const lines = run.stdout.trim().split("\n");
+    expect(lines.at(-1)).toBe("✓ update complete (version: abc1234)");
+    expect(lines.at(-2)).toMatch(/^! .*aren't the ones the sync uses/);
+  });
+
+  it("doesn't deploy when the settings can't be saved, and shows why", () => {
+    const run = update("abc1234", { settings: `echo "✗ made-up database error" >&2; exit 1` });
+    expect(run.status).not.toBe(0);
+    expect(run.stderr).toContain("made-up database error");
+    expect(readFileSync(join(dir, "calls.log"), "utf8")).not.toContain("wrangler deploy");
   });
 
   // A copy on the client's own domain prints that instead (#273).

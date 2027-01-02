@@ -58,6 +58,7 @@ below, with what a full re-run does to it.
 | 10 | Dead-letter queue: **System alert**, `dead_letter` audit row, integrator alert | Alert claimed (1 h); a failed send releases the claim (can't retry, the DLQ always acks), so the next dead-letter for that user posts it; row `INSERT`; integrator alert de-duplicated per user (1 h, `src/index.ts`) | No repeated alerts; the row can repeat if the DLQ itself redelivers | At most once / audit |
 | 11 | Cron: **Bulk summary** to the alerts channel (ADR-0013), not part of a job Its people are picked first (stamped with this summary, in one statement), then it's claimed (kind + that stamp) and sent; released, with its people put back to waiting, on a failed send. Its people stop waiting only after it goes out | A tick that crashed partway left them stamped: the next tick clears them if the claim is held, or puts them back if not. Never counts anyone twice | At most once |
 | 12 | Cron: **trial finished** message to the alerts channel (ADR-0018), not part of a job | Claim (when the trial started, never expires) before sending; released on a failed send, so the next tick sends it | Not re-sent once sent | At most once |
+| 13 | Cron: **sync stopped** alert to the alerts channel, while the field map can't be used (ADR-0019), not part of a job | Claim (one for the whole sync, 24 h) before sending; released on a failed send, and once the map works again | Not re-sent within the day | At most once a day |
 
 Nothing a person or Employment Hero sees can be duplicated by a re-run. One
 thing can be lost: an address EH blanked, if the job dies before putting it
@@ -129,7 +130,8 @@ would have succeeded.
   Connecteam outage with room to spare. The delay is set in code, not as
   `retry_delay` in `wrangler.jsonc`, so the live deploy folder's file is
   untouched.
-- **The retry window must stay inside the claim windows.** A retried message
+- **The retry window must stay inside the claim windows.** (A job held because the
+  field map can't be used is the one exception: ADR-0019.) A retried message
   must arrive while its claims are still held, or a late retry could re-send
   a message. The shortest is 1 h (Correction, Collision, System alert), so
   15.5 min leaves a wide margin. `test/sync-consumer.test.ts` reads

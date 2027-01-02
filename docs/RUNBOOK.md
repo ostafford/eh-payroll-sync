@@ -89,7 +89,8 @@ npm install
 One clone = one client. The deployment loads `clients/self/field-map.json`
 automatically; `FIELD_MAP_CLIENT` is left blank. That file is this client's
 own, so git ignores it: `npm install` copies in a placeholder for the code to
-build with, and `discover` (step 4) replaces it. (The `clients/` folder and
+build with, and `discover` (step 4) replaces it. The sync runs on the copy of it
+saved in its own database (§4, "Save it for the sync"). (The `clients/` folder and
 `src/mapping/registry.ts` only matter if you ever run several clients from one
 deployment.)
 
@@ -291,7 +292,7 @@ once the award field is mapped) or their Connecteam pay rate. EH accepts these
 only as a complete set, so "Skip" leaves the map untouched and payroll sets pay
 in EH by hand (records stay `Incomplete`). One value applies to every employee
 (per-employee settings: #75). Re-run it any time; Enter keeps the current
-choice.
+choice. On a live sync, then run `npm run save-settings` ("Save it for the sync" below).
 
 > **A default only fills a blank (#102).** These settings go on every new
 > employee, and fill any that are blank on an existing one. They never replace
@@ -316,10 +317,28 @@ Required`). The wizard's "Field map" stage runs it and loops until it passes.
 (`test/fixtures/demo-field-map.json`), so they pass the same on every clone.
 The deploy checks the real map (§5, "Where the deployment's values live").
 
+**Save it for the sync to use:**
+
+```bash
+npm run save-settings
+```
+
+The sync runs on the field map saved in its own database, not on the file
+(ADR-0019). This says what differs from the saved one, then saves the file. A live
+sync uses it from its next run, so check the map first. No deploy is needed, and a
+deploy alone doesn't change a map that was saved before. It also saves the
+field check's choices, and the leave types when leave balances aren't off.
+On a first setup the wizard does this just before it deploys.
+
+- `npm run save-settings -- --check` only says what differs.
+- `npm run save-settings -- --to-files` copies the saved ones to this computer,
+  such as a new one. Each file it replaces is kept beside it as
+  `<name>.<time>.local.json`.
+
 **Back up the finished map** with `.dev.vars` and `clients/self/field-picks.json`
-(the field check's choices). Git ignores all three, so none is on GitHub: a lost
-machine means re-running the field check and `discover`, and tuning the map
-again.
+(the field check's choices). Git ignores all three, so none is on GitHub. Once
+saved, the map and the choices can be copied back from the sync's database with
+`--to-files`. `.dev.vars` can't, and everything here needs it.
 
 ---
 
@@ -386,6 +405,9 @@ their history from the repo's, and `git pull --ff-only` in
 `scripts/update.sh` would refuse every update after that. The field check's
 choices, `clients/self/field-picks.json`, are ignored the same way, and so is
 the leave type mapping, `clients/self/leave-types.json` ("Leave balances").
+The sync runs on the copies saved in its database (§4, "Save it for the sync").
+`npm run deploy` saves any that were never saved. It never replaces a saved one:
+if a file differs, it says what differs and carries on.
 
 Before a deploy changes anything, `deploy:config --check-live` refuses when:
 
@@ -574,7 +596,7 @@ client runs it and sends the output; `/health` gives the counts without it.
 and the client's field map, which only the client has. The integrator changes
 the repo and merges to `main`; the client runs `./scripts/update.sh`, with the
 integrator on a call. Deploying from the integrator's machine would need copies
-of both files, and a stale field-map copy would silently overwrite the client's.
+of both files.
 
 ---
 
@@ -645,11 +667,34 @@ see "Stopping them in a hurry" under [Leave balances](#leave-balances).
 Verified on the demo deployment 2026-10-29 (pause and resume both took
 effect). Holding and expiry are from Cloudflare's Queues docs.
 
+### When the field map can't be used
+
+The alerts channel says "The sync has stopped, because its field map can't be
+used", at most once a day, and `/health` answers `503` with the reason in `fieldMap`.
+The map saved in the sync's database is missing or broken. Nothing is sent to EH
+until it's fixed, rather than sending details by the wrong map.
+
+**Fix it** from the repo folder on the computer with the client's files. Check
+the file first, as the sync starts on it at once:
+
+```bash
+npm run validate-field-map -- --client self
+npm run save-settings
+```
+
+`fieldMap` on `/health` is then `ok`.
+
+**What waited:** new approvals are picked up within a minute or so. Profile edits
+that were already waiting follow at their next try, which can be up to 12 hours
+later. To send one sooner, save that person's profile again in Connecteam. An edit
+that waited about 17 hours is given up, with a System alert naming the person:
+save their profile again.
+
 ### Monitoring — `GET /health`
 
 | Field | Meaning | Watch for |
 |---|---|---|
-| `d1`, `fieldMap` | core config | anything other than `ok` |
+| `d1`, `fieldMap` | core config: the database, and the field map the sync runs on | anything other than `ok`. For `fieldMap`, see [When the field map can't be used](#when-the-field-map-cant-be-used) |
 | `ops.queueBacklog` | Sync jobs sent but not yet acked or dead-lettered | a number that only grows |
 | `ops.deadLettered` | jobs that exhausted their retries | anything `> 0` |
 | `ops.lastSweepOkAt` | ISO time the approval sweep last completed cleanly | more than a few minutes stale |
@@ -761,23 +806,24 @@ minutes for the rest of the digest day (UTC). The Worker logs
 | **Correction message** | the employee (DM); + Direct manager on the 3rd failed attempt in a row | the employee fixes the named field(s) in Connecteam; **their next profile edit re-syncs** (see below) |
 | **Manual-follow-up notice** | alerts channel | a payroll admin finishes the item in EH by hand — foreign / working-holiday-maker tax scale, add the SMSF, enter the overseas address, **or set the award / pay-run defaults for a record EH marked `Incomplete`** — re-posted at most once per ~12 h per employee per reason-set. Three kinds, all about a Linked employee, leave the sync as it was: they cleared a field; their super wasn't sent because EH already holds a different fund (compare the two by hand); or they added or changed a self-managed super fund (add it in EH by hand) |
 | **System alert** | alerts channel | never the employee's data: check Employment Hero / Connecteam status and the API credentials; once fixed, **edit the employee's profile in Connecteam** to sync again (or replay the job, below) — re-posted at most once per hour per employee while the fault persists. One kind is different: "may no longer hold a full residential address" means check that person's address in EH, and enter it by hand if it's blank (see below) |
+| **Sync stopped** | alerts channel | "The sync has stopped, because its field map can't be used": the integrator saves a working one. See [When the field map can't be used](#when-the-field-map-cant-be-used). At most once a day while it lasts |
 | **Existing-match notice** | alerts channel | "⚠️ Held…": the Pre-create check found someone about to be created who may already be in EH (ADR-0010), so **nothing was written**. It lists each possible EH employee and which keys matched or disagreed (email, TFN, name + date of birth; never the values), and "Terminated in EH" for a rehire. It also goes out for someone left undecided in the link stage, even when the check finds nobody, and says so (#264). Re-run the setup wizard's link stage and link them, or mark them "New hire, not this person". The employee gets nothing. Re-posted at most once a week for the same candidates (the weekly digest is the reminder) |
 | **Can't-link alert** | alerts channel | "Can't link Name (Connecteam user N) to EH employee M.", then the reason: a link confirmed in the link stage can't be made, so **nothing was written** and they stay unlinked. It says what's wrong (a different EH External ID, already linked to someone else, their ID on another EH record, gone from EH, rejected by EH, or a chosen replace that's no longer safe), then what to do: usually re-run the setup wizard's link stage. Ids only, never an External ID. Posted once per person, EH employee and reason, then not again for 7 days; the weekly digest lists them as Broken meanwhile. Saving the link stage again, even with no change, clears that for every pair on the list, so a re-run that still blocks alerts straight away (#227) |
 | **Bulk summary** | alerts channel | the rest of a burst of Existing-match, Link, Can't-link or first-sync Admin success notices (ADR-0013, ADR-0016): once 3 of one kind went out within 10 minutes (a go-live backlog, or the daily recheck), the rest are counted in one message instead, about 3 minutes after the burst ends. Held: resolve them in the setup wizard's link stage, which lists each one (`GET /status` shows them too, as `waiting_on_admin`); Linked and synced: none (`GET /status` lists each employee who synced, as `ready`). Can't link: re-run the link stage (`GET /status` lists each, as `broken`). A Link notice naming details that differ, and an Admin success notice for a fixed Correction, are always sent on their own |
 | **Identity-collision alert** | alerts channel | two Connecteam people's EH records got merged into one (see below) — separate them directly in EH; re-posted at most once per hour per employee while it persists |
-| **Success message** | the employee (DM) | none. Sent once on their first successful sync, and once when a Correction is fixed (naming what was fixed). Off for a client with `"messages": { "employeeSuccess": false }` in `field-map.json`; on otherwise. Never sent for an ordinary edit |
-| **Admin success notice** | alerts channel | none. A ✅ naming the employee at the same two moments as the Success message; skipped when the sync lands as a Manual follow-up. Off with `"adminSuccess": false`; on otherwise. On go-live every existing employee syncs at once: after the first 3, the rest of the first syncs are counted in one Bulk summary |
+| **Success message** | the employee (DM) | none. Sent once on their first successful sync, and once when a Correction is fixed (naming what was fixed). Off for a client with `"messages": { "employeeSuccess": false }` in `field-map.json`, then `npm run save-settings`; on otherwise. Never sent for an ordinary edit |
+| **Admin success notice** | alerts channel | none. A ✅ naming the employee at the same two moments as the Success message; skipped when the sync lands as a Manual follow-up. Off with `"adminSuccess": false` the same way; on otherwise. On go-live every existing employee syncs at once: after the first 3, the rest of the first syncs are counted in one Bulk summary |
 
 Every Correction message ends with where to fix it: "To fix: go to
 **Profile > Personal Information** and update it." Profile sections are the
 client's own choice, so set `"messages": { "profilePath": "..." }` in
-`field-map.json` to match their app. A long Correction drops bullets ("...and
+`field-map.json` to match their app, then run `npm run save-settings`. A long Correction drops bullets ("...and
 3 more") rather than losing that line.
 
 Every message to a person (Correction, manager escalation, Success message)
 ends: "This is an automated message from the Employment Hero sync." That
 default suits any client; set `"messages": { "automatedNote": "..." }` for
-their own wording, or `""` for none. Admin-channel messages don't carry it.
+their own wording, or `""` for none, then run `npm run save-settings`. Admin-channel messages don't carry it.
 
 > **Identity-collision alert.** Now a backstop: every create runs the
 > Pre-create check and goes out with `matchType=None`, which turns EH's merge
@@ -1007,7 +1053,9 @@ upgrade note is folded into the steps below.
    run the `npm run eh-diff -- snapshot …` command it prints, then run the
    link stage again, save, and answer yes. Nobody links yet: the queue is
    paused.
-6. **Deploy the new field map:** `npm run deploy`.
+6. **Save the new field map for the sync:** `npm run save-settings`. It lists what
+   differs from the saved one, which should be step 2's changes only. If none was
+   ever saved, it only says it saved it.
 7. **Resume:** `npx wrangler queues resume-delivery eh-payroll-sync-queue`.
    The 1-minute sweep queues the trial pairs, approved or not, and they link
    within minutes: `ops.pendingLinks` drops by up to 5. Wait for the "linking
@@ -1025,9 +1073,12 @@ starting the trial in step 5 lets the Worker with the old field map try the
 trial pairs and block them again.
 
 **To back out** before step 6: resume the queue and put `field-map.json` and
-`field-picks.json` back. Nothing live used them. After step 6, deploy the old
-field map again. Pairs keep the Baselines step 5 took, and anyone already
+`field-picks.json` back. Nothing live used them. After step 6, put them back and
+run `npm run save-settings` again. Pairs keep the Baselines step 5 took, and anyone already
 linked stays linked under their Connecteam User ID.
+
+**Don't run `npm run save-settings` before step 6.** It would put the new map live
+before the link stage has taken everyone's Baseline.
 
 ## Leave balances
 
@@ -1083,7 +1134,8 @@ On **every** Connecteam policy to be synced (Time off → Policies):
    IDs and names from that list. `confirmedPolicyIds` holds every policy of that
    type, once you've checked its settings above. Run the check again until it
    passes. Then back the file up with `field-map.json` and `.dev.vars`: git
-   ignores it.
+   ignores it. If you change it after step 4, run `npm run save-settings`: the
+   sync runs on the copy saved in its database (ADR-0019).
 
 2. **Make the webhook's secret and choose preview.** Run this once. Afterwards,
    edit the `LEAVE_SYNC` line instead of adding another:
@@ -1158,7 +1210,7 @@ false, so the health watch doesn't report leave problems.
 | Field | Meaning | Watch for |
 |---|---|---|
 | `leave.mode` | `preview` or `on` | not what `.dev.vars` says = it wasn't deployed |
-| `leave.leaveTypes` | whether the mapping can be used | anything other than `ok` |
+| `leave.leaveTypes` | whether the mapping can be used | anything other than `ok`: fix the file, pass `npm run leave:check`, then `npm run save-settings` |
 | `leave.lastHourlyRunAt` | when everyone was last queued | more than about an hour old |
 | `leave.lastRefreshAt` | the last refresh that worked, for anyone | well behind `lastHourlyRunAt` |
 | `leave.pausedAt` | when it last stopped for the day, to leave Connecteam's daily calls for onboarding | a time from today, day after day |
@@ -1174,7 +1226,8 @@ The alerts channel gets two messages about leave:
 | Message | What to do |
 |---|---|
 | Time off was approved in Connecteam, but Employment Hero doesn't have it | Enter it in EH, or decline it in Connecteam. Sent once for each request |
-| Leave balances aren't updating | Check that both systems are up, and that both API keys still work. A wrong key stops onboarding too. Sent once a day at most. It tries again every hour |
+| Leave balances aren't updating, because the saved list of leave types can't be used | Pass `npm run leave:check`, then run `npm run save-settings`. Sent once a day at most |
+| Leave balances aren't updating (every retry failed) | Check that both systems are up, and that both API keys still work. A wrong key stops onboarding too. Sent once a day at most. It tries again every hour |
 
 If you add a leave type to the mapping later, people who had already left and
 been set to 0 aren't looked at again. Set the new type to 0 for them by hand.
@@ -1219,7 +1272,10 @@ starts them again. Nothing is lost: the next hourly run covers everyone.
 `git pull` → `npm ci` → `npm test` → `deploy:config --check-live`, which also
 checks the field map (see §5,
 "Where the deployment's values live") → `wrangler d1 migrations apply --remote`
-→ `wrangler deploy` → `/health` check. If the deploy prints no `workers.dev`
+→ `save-settings --if-missing` → `wrangler deploy` → `/health` check. The
+`save-settings` step saves the field map and other settings in the sync's database
+if they were never saved. If this computer's differ from the saved ones, it says
+what differs, changes nothing, and the sync carries on with the saved ones. If the deploy prints no `workers.dev`
 address (a copy on its own domain may not), it says so: open `/health` on the
 sync's own address yourself. If the `/health` check fails, the script stops
 without "update complete", but the new version is already deployed: it says so,
@@ -1238,6 +1294,19 @@ this unaided.
 
 What to do for a given release, beyond the update itself: usually after
 `update.sh`, but a note that says "before" comes first.
+
+- **#305 (the sync runs on settings saved in its own database):** nothing the sync
+  sends changes. The update that brings this in still runs the old script, so it
+  doesn't save them yet, and the sync keeps using the map built into it. Save them
+  once after the update, or leave it to the next one:
+
+  ```bash
+  npm run save-settings
+  ```
+
+  **From then on, changing the field map or the leave types means editing the file,
+  then `npm run save-settings`.** A deploy alone no longer does it (§4, "Save it
+  for the sync").
 
 - **#264 (people left undecided in the link stage are held, not created):** the
   update alone changes nothing. It starts with the next link stage save, which
@@ -1466,7 +1535,8 @@ approved as normal throughout.
    pre-go-live check first, then the Link list, with the admin on a
    screen-share. The header names the match in use, such as "Matching on:
    Connecteam User ID → EH External ID": check it's the one you expect before
-   linking anyone. It reads the field map on this computer, not the live one,
+   linking anyone. It reads the field map on this computer, not the one saved for
+   the sync (`npm run save-settings -- --check` says if they differ),
    and anyone already synced or linked keeps the Payroll ID stored then. Employees who already synced aren't listed. Two rows have
    nobody to link:
    - **already matched by Payroll ID**: the EH employee already carries this
@@ -1560,7 +1630,8 @@ does the matching and no Link list is needed for those people:
 2. `npm run preflight`, and fix what it flags in Connecteam: IDs not found in
    EH, an ID used twice, blanks for people already in EH, and rows where no
    other detail agrees.
-3. `./scripts/update.sh` (it puts `BASELINE_KEY`, as in step 1 above; back up `.dev.vars`).
+3. `./scripts/update.sh` (it puts `BASELINE_KEY`, as in step 1 above; back up
+   `.dev.vars`). Then `npm run save-settings`, so the sync uses the new field map.
 4. Release a canary of 3–5 people whose rows came back found with every key
    agreeing (snapshot and diff as above; the diff should show no change at
    all, since EH already holds their Payroll ID), then everyone else. These
@@ -1757,6 +1828,7 @@ member number, leave hours — is ever written to D1 or to a log:
 | `onboarding_state` | assignment id, userId, status, `isWaitingApproval`, seen-at |
 | `sync_log` | userId, time, outcome, and a `detail` string of field **NAMES** + status only |
 | `sync_meta` | counters and timestamps ("last sweep ok", when linking was started and released) |
+| `client_settings` | the field map, the field check's choices and the leave types: field names, ids and the client's own answer wording, nothing about a person |
 | `unlinked_user` | userIds the link stage flagged and left unlinked, whether undecided or "don't link", and when |
 | `link_trial` | userIds in the linking trial, and where the audit log was when it started |
 | `archived_user` | userIds the sync found archived in Connecteam, and when |

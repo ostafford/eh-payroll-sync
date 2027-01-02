@@ -285,6 +285,52 @@ check_field_map() {
   ok "Field map is valid."
 }
 
+# settings_check [required|link]: before a stage changes this computer's settings,
+# say how they differ from the ones the live sync uses (ADR-0019), and ask. Once
+# in a run: after that the wizard's own changes are the difference. Says
+# nothing before there's a database. "required": stop if they can't be compared.
+# "link": the link stage on its own, which doesn't save them.
+SETTINGS_CHECKED=""
+settings_check() {
+  local out rc=0
+  [[ -z "$SETTINGS_CHECKED" ]] || return 0
+  out=$(npm run --silent save-settings -- --check 2>&1) || rc=$?
+  case "$rc" in
+    0) SETTINGS_CHECKED=1 ;;
+    4) ;;
+    3)
+      SETTINGS_CHECKED=1
+      warn "This computer's settings aren't the ones the live sync uses:"
+      printf '%s\n' "$out" | sed 's/^/    /'
+      if [[ "${1:-}" == "link" ]]; then
+        note "The link stage compares people by this computer's field map, but the sync goes by the saved one."
+        note "A detail nobody changed could then look changed, and be sent to Employment Hero."
+      else
+        note "Carrying on uses this computer's. They replace the saved ones when the wizard deploys, near the end."
+      fi
+      confirm "Carry on with this computer's settings?" \
+        || { fail "Stopped here. The live sync's settings weren't changed. To copy the saved ones to this computer, run 'npm run save-settings -- --to-files', then the wizard again."; exit 1; }
+      printf '\n' ;;
+    *)
+      warn "Couldn't compare this computer's settings with the ones the sync uses:"
+      printf '%s\n' "$out" | sed 's/^/    /'
+      [[ "${1:-}" != "required" ]] || { fail "Stopped here: the live sync's settings could be replaced without you knowing. Run the wizard again."; exit 1; } ;;
+  esac
+}
+
+# save_settings: save this computer's settings for the sync to use. They act at
+# once on a live sync, so this runs only just before the deploy.
+save_settings() {
+  local out
+  if out=$(npm run --silent save-settings 2>&1); then
+    ok "Saved the field map and other settings in the sync's database."
+  else
+    fail "The settings couldn't all be saved in the sync's database, so nothing was deployed:"
+    printf '%s\n' "$out" | sed 's/^/    /'
+    exit 1
+  fi
+}
+
 # wr: run wrangler via npx, streaming output.
 wr() { npx --yes wrangler "$@"; }
 
@@ -584,6 +630,7 @@ link_stage() {
       || { fail "Stopped here: nothing is live yet. Run the wizard again to finish the Link list."; exit 1; }
     return 0
   fi
+  settings_check link
   # The check before go-live first (#168): on a live Worker it reads the Link
   # list too, so it shows what each sync would do before anything changes.
   step "First, what syncing each person would do now (read-only: nothing is written)."
@@ -954,6 +1001,7 @@ why "The sync reads 27 Connecteam fields (TFN, bank, super, tax answers," \
 printf '\n'
 # One step (#112): the table, then fix or change any field. The check,
 # create-fields and discover all read the saved picks, so they agree.
+settings_check
 field_check() { npm run --silent field-check && fc_rc=0 || fc_rc=$?; [[ $fc_rc -ne 1 ]] || exit 1; }
 field_check
 plan=$(npm run --silent create-fields -- --dry-run) || { printf '%s\n' "$plan" | sed 's/^/  /'; exit 1; }
@@ -992,6 +1040,7 @@ why "The field map tells the sync which Connecteam field fills which Employment"
     "Hero field (for example \"TFN\" fills the tax file number). It is built from" \
     "your fields, so you don't have to write it."
 printf '\n'
+settings_check
 discover_out=$(npm run --silent discover -- --client self --from-wizard) || { printf '%s\n' "$discover_out" | sed 's/^/  /'; exit 1; }
 printf '%s\n' "$discover_out" | sed '$d' | sed 's/^./  &/'
 map_status=$(printf '%s\n' "$discover_out" | tail -n1 | sed -n 's/^MAP_STATUS=//p')
@@ -1096,6 +1145,7 @@ if wr_quiet queues list && [[ "$WR_OUT" =~ [[:space:]]eh-payroll-sync-queue[[:sp
 else
   fail "Couldn't confirm both queues exist:"; show_wr_tail; exit 1
 fi
+settings_check required
 next_up "link anyone already in Employment Hero, before the sync goes live."
 
 link_stage before-deploy
@@ -1127,10 +1177,12 @@ put_secret EH_API_KEY "$EH_API_KEY" "the Employment Hero API key"
 put_secret CT_WEBHOOK_SECRET "$CT_WEBHOOK_SECRET" "the webhook secret"
 put_secret BASELINE_KEY "$BASELINE_KEY" "the baseline key"
 printf '\n'
+save_settings
 say "Deploying (this takes about a minute)..."
 if ! wr_quiet deploy --config wrangler.deploy.json; then
   fail "The deploy failed:"
   show_wr_tail
+  note "The field map was already saved. If the sync was live before this, it uses that field map from now on."
   # Wrangler's own link for this one 404s (#194).
   if [[ "$WR_OUT" == *"workers.dev subdomain"* ]]; then
     note "The account has no workers.dev subdomain: run 'npm run workers-subdomain' to register one, then run the wizard again."
