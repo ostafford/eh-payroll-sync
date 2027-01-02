@@ -76,6 +76,7 @@ const released =
       pending: { ehEmployeeId: id === null ? null : "1", queued: false },
       record: null,
       approved: false,
+      archived: false,
       inTrial: false,
       trialOutcome: null,
     })),

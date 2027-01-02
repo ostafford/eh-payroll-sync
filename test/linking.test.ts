@@ -30,6 +30,7 @@ const row = (over: Record<string, unknown>) => ({
   externalId: null,
   linkedAt: null,
   approved: 0,
+  archived: 0,
   inTrial: 0,
   trialOutcome: null,
   ...over,
@@ -65,6 +66,11 @@ describe("the Link list as every reader sees it (#258)", () => {
     expect(linkCounts(parseLinkList(list))).toEqual({ pending: 7, awaitingApproval: 1, awaitingStart: 0, awaitingRelease: 2 });
     expect(linkCounts(parseLinkList(list.map((r) => ({ ...r, startedAt: 0 }))))).toEqual({ pending: 7, awaitingApproval: 1, awaitingStart: 4, awaitingRelease: 0 });
     expect(linkCounts(parseLinkList(list.map((r) => ({ ...r, releasedAt: 9 }))))).toMatchObject({ awaitingStart: 0, awaitingRelease: 0 });
+  });
+
+  it("leaves people known to be archived out of every count (#263)", () => {
+    const archived = (...ids: number[]) => parseLinkList(list.map((r) => ({ ...r, archived: ids.includes(r.ctUserId) ? 1 : 0 })));
+    expect(linkCounts(archived(2, 4))).toEqual({ pending: 5, awaitingApproval: 0, awaitingStart: 0, awaitingRelease: 1 });
   });
 
   it("keeps the state when the Link list is empty", () => {

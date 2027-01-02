@@ -20,6 +20,10 @@ function fakeStore(seed: EmployeeLink[] = []): RecheckGateway & {
     async listHeldLinks() {
       return [...rows.values()].filter((r) => r.lastOutcome === "existing_match").map((r) => r.ctUserId);
     },
+    async listArchived() {
+      return [];
+    },
+    async clearArchived() {},
     async listFollowUpLinks() {
       return [...rows.values()].filter((r) => r.lastOutcome === "follow_up" && r.ehEmployeeId !== null);
     },
@@ -86,6 +90,9 @@ function fakeCt(failSends = 0): CtFake {
     channels,
     async getUser(userId: number) {
       return { outcome: "ok", data: { userId, firstName: "Ada", lastName: "Lovelace" } as never };
+    },
+    async listUsers() {
+      return { outcome: "ok", data: [] };
     },
     async sendChannelMessage(id: string, text: string) {
       if (failsLeft > 0) {
@@ -213,6 +220,9 @@ describe("runRecheck", () => {
     const ct: RecheckDeps["ct"] = {
       async getUser() {
         return { outcome: "error", status: 500, detail: "down" };
+      },
+      async listUsers() {
+        return { outcome: "ok", data: [] };
       },
       async sendChannelMessage(_id, text) {
         sent.push(text);

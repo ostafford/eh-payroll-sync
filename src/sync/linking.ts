@@ -79,6 +79,8 @@ export interface LinkListPerson {
   record: SyncRecord | null;
   /** Their onboarding pack was last seen approved. */
   approved: boolean;
+  /** Known to be archived in Connecteam (#263). */
+  archived: boolean;
   inTrial: boolean;
   /** A trial person's latest audit outcome since the trial started. */
   trialOutcome: SyncOutcomeLabel | null;
@@ -123,10 +125,11 @@ SELECT
     SELECT 1 FROM onboarding_state
     WHERE onboarding_state.ct_user_id = ids.ct_user_id AND onboarding_state.status = 'completed'
   ) AS approved,
+  EXISTS (SELECT 1 FROM archived_user WHERE archived_user.ct_user_id = ids.ct_user_id) AS archived,
   link_trial.ct_user_id IS NOT NULL AS inTrial,
   (
     SELECT outcome FROM sync_log
-    WHERE sync_log.ct_user_id = link_trial.ct_user_id AND sync_log.id > link_trial.after_log_id
+    WHERE sync_log.ct_user_id = link_trial.ct_user_id AND sync_log.id > link_trial.after_log_id AND outcome <> 'archived'
     ORDER BY sync_log.id DESC LIMIT 1
   ) AS trialOutcome
 FROM state
@@ -160,6 +163,7 @@ export function parseLinkList(results: readonly unknown[]): LinkList {
             }
           : null,
         approved: Boolean(r.approved),
+        archived: Boolean(r.archived),
         inTrial: Boolean(r.inTrial),
         trialOutcome: (r.trialOutcome as SyncOutcomeLabel | null) ?? null,
       })),
@@ -187,9 +191,9 @@ export function pairsWaitingTheirTurn(list: LinkList): number[] {
   return list.people.filter((p) => isConfirmedPair(p.pending, p.record) && !mayLink(list.state, p.inTrial)).map((p) => p.ctUserId);
 }
 
-/** The Link list's counts, for the weekly digest. */
+/** The Link list's counts, for the weekly digest. People known to be archived aren't in any of them (#263). */
 export interface LinkListCounts {
-  /** Every `pending_link` row. */
+  /** Every `pending_link` row. `/health` counts the same. */
   pending: number;
   /** New hires on the list whose onboarding pack isn't approved yet. Confirmed pairs don't wait for approval. */
   awaitingApproval: number;
@@ -200,8 +204,9 @@ export interface LinkListCounts {
 }
 
 export function linkCounts(list: LinkList): LinkListCounts {
-  const onList = list.people.filter((p) => p.pending !== null);
-  const waiting = pairsWaitingTheirTurn(list).length;
+  const people = list.people.filter((p) => !p.archived);
+  const onList = people.filter((p) => p.pending !== null);
+  const waiting = pairsWaitingTheirTurn({ ...list, people }).length;
   return {
     pending: onList.length,
     awaitingApproval: onList.filter((p) => p.pending!.ehEmployeeId === null && !p.approved).length,

@@ -35,6 +35,7 @@ const person = (ctUserId: number, over: Partial<LinkListPerson> = {}): LinkListP
   pending: { ehEmployeeId: ehIdOf(ctUserId), queued: false },
   record: null,
   approved: false,
+  archived: false,
   inTrial: false,
   trialOutcome: null,
   ...over,

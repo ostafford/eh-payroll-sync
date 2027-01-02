@@ -51,7 +51,7 @@ We considered three options:
 ## Consequences
 
 - A blocked trial pair counts as done, so it never stops the release.
-- A trial person who is archived in Connecteam before they link leaves the trial unfinished, so its message isn't posted. The admin can still release.
+- A trial person who is archived in Connecteam before they link leaves the trial unfinished, so its message isn't posted. The admin can still release. Once a job has found them archived, the counts of waiting pairs leave them out, and the sweep queues their pair again when they're unarchived (#263).
 - The trial can't be repeated, and there's no going back to it: a fault found after the release is what the Emergency stop is for.
 - After an update, pairs that were waiting for approval wait for the link stage instead, even if their pack is already approved.
 - `link_trial` is a new table (migration 0012) and nothing else changes, so the old Worker runs safely on the new database. Until the new one is deployed, though, the old one still links at approval.

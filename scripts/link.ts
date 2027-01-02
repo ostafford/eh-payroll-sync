@@ -254,7 +254,7 @@ async function main(): Promise<void> {
       try {
         return parseLinkList(d1(LINK_LIST_SQL));
       } catch (err) {
-        if (!/no such table: link_trial/.test(String(err))) throw err;
+        if (!/no such table: (link_trial|archived_user)/.test(String(err))) throw err;
         throw new Error("The database is from before this version. Update the deployment first (./scripts/update.sh), then run the link stage again.");
       }
     },

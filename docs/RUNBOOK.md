@@ -657,7 +657,7 @@ effect). Holding and expiry are from Cloudflare's Queues docs.
 | `ops.webhookRejected` | `user_updated` deliveries rejected (`401`) | anything `> 0` = a `secretKey` mismatch |
 | `ops.ready` / `ops.waitingEmployee` / `ops.waitingAdmin` / `ops.broken` | sync-status roster counts — see below | `waitingAdmin` or `broken` staying above `0` for a while |
 | `ops.leftOut` | employees left out of the sync by choice (`rules.exclude`, e.g. Employee Status `Volunteer`): no EH record, no message | nothing to act on; a jump nobody expected = check the field map's `rules.exclude` |
-| `ops.linked` / `ops.held` / `ops.pendingLinks` | Linked employees, Held employees, and links confirmed in the link stage but not made yet (the Link list) | counts only, never an alert; `held` staying above `0` = resolve them in the setup wizard's link stage |
+| `ops.linked` / `ops.held` / `ops.pendingLinks` | Linked employees, Held employees, and links confirmed in the link stage but not made yet (the Link list; people the sync has found archived in Connecteam aren't counted until they're unarchived) | counts only, never an alert; `held` staying above `0` = resolve them in the setup wizard's link stage |
 
 Full request / queue / sweep detail is in the Cloudflare **Workers Logs** for the
 Worker — one JSON line per event, every line passed through `src/redact.ts` first.
@@ -728,7 +728,8 @@ curl -X POST -H "Authorization: Bearer $STATUS_TOKEN" https://<worker>.workers.d
 ```
 
 Silent but for a one-line "all clear" when everyone is `ready`. It adds count
-lines, with no names, for the Link list:
+lines, with no names, for the Link list (less anyone the sync has found archived
+in Connecteam):
 
 - "N people on the link list are waiting for approval in Connecteam": people
   marked "New hire, not this person" whose pack isn't approved yet.
@@ -929,7 +930,8 @@ upgrade note is folded into the steps below.
      (SELECT COUNT(*) FROM employee_map WHERE external_id IS NOT NULL AND external_id <> CAST(ct_user_id AS TEXT)) AS other_external_id"
    ```
 
-   `waiting` is the Link list (the same number as `ops.pendingLinks`), and
+   `waiting` is the Link list (the same number as `ops.pendingLinks`, which also
+   leaves out anyone found archived in Connecteam), and
    `new_hires_not_approved` (people marked "New hire, not this person" who
    still wait for approval) is what it should drop to in step 8. Confirmed
    pairs don't wait for approval (ADR-0018). People counted in
@@ -1725,6 +1727,7 @@ member number, leave hours — is ever written to D1 or to a log:
 | `sync_log` | userId, time, outcome, and a `detail` string of field **NAMES** + status only |
 | `sync_meta` | counters and timestamps ("last sweep ok", when linking was started and released) |
 | `link_trial` | userIds in the linking trial, and where the audit log was when it started |
+| `archived_user` | userIds the sync found archived in Connecteam, and when |
 | `notice_rollup` | userId, notice kind, time, whether a Bulk summary is still to count them, and which summary picked them |
 | `leave_person` | userId, last leave refresh time and how it went, when their balances were set to 0 after leaving |
 | `leave_alert` | which leave alert was sent (a Connecteam request id, or its kind) and when |

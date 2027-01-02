@@ -65,17 +65,18 @@ export interface RosterEntry {
  * drizzle, see health.ts) and `SyncStore.listRosterRows` (raw d1.prepare) so
  * the two surfaces can never drift on what counts as which state. The id set
  * is the UNION of `employee_map` and `sync_log` - see the module doc above for
- * why `sync_log`-only rows matter.
+ * why `sync_log`-only rows matter. An `archived` row (#263) says nothing about
+ * their sync, so it's passed over: the outcome before it still counts.
  */
 export const ROSTER_QUERY_SQL = `
 WITH ids AS (
   SELECT ct_user_id FROM employee_map
   UNION
-  SELECT ct_user_id FROM sync_log
+  SELECT ct_user_id FROM sync_log WHERE outcome <> 'archived'
 ),
 latest AS (
   SELECT ct_user_id, outcome, detail FROM sync_log
-  WHERE id IN (SELECT MAX(id) FROM sync_log GROUP BY ct_user_id)
+  WHERE id IN (SELECT MAX(id) FROM sync_log WHERE outcome <> 'archived' GROUP BY ct_user_id)
 )
 SELECT
   ids.ct_user_id AS ctUserId,

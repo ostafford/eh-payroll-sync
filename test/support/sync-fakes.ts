@@ -86,6 +86,7 @@ export function fakeGateway(
   const linking = { state: "released" as LinkingState, trial: new Set<number>() };
   const rollups = new Map<string, { kind: RollupKind; ctUserId: number; at: number; rolledUp: boolean; summaryAt?: number }>();
   const failRollup = { count: 0, record: 0, clear: 0 };
+  const archived = new Set<number>();
   return {
     rows,
     log,
@@ -126,6 +127,15 @@ export function fakeGateway(
     async releaseSummary(kind: RollupKind, summaryAt: number) {
       for (const r of rollups.values()) if (r.kind === kind && r.summaryAt === summaryAt) delete r.summaryAt;
     },
+    // The real store adds the one audit row itself (#263).
+    async markArchived(id: number, at: number) {
+      if (!archived.has(id)) log.push({ ctUserId: id, at, outcome: "archived", detail: "archived or deleted in Connecteam" });
+      archived.add(id);
+    },
+    async clearArchived(ids: readonly number[]) {
+      for (const id of ids) archived.delete(id);
+    },
+    async moveHeldToBack() {},
     async mayLinkNow(id: number) {
       return mayLink(linking.state, linking.trial.has(id));
     },
