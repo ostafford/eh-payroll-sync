@@ -24,18 +24,24 @@ const valueSql = (key: SettingKey) => `SELECT value FROM client_settings WHERE k
 const markerSql = (key: SettingKey) => `SELECT num FROM sync_meta WHERE key = '${savedMarker(key)}' AND num > 0`;
 
 /** One setting's saved text, and whether one was ever saved. */
-export async function readSavedText(db: SettingsDb, key: SettingKey): Promise<{ text: string | null; everSaved: boolean }> {
-  let text: unknown = null;
+async function readSavedText(db: SettingsDb, key: SettingKey): Promise<{ text: string | null; everSaved: boolean }> {
+  const text = await readRow(db, key);
+  if (text !== null) return { text, everSaved: true };
+  const [marker] = (await db.prepare(markerSql(key)).all()).results as Array<{ num?: unknown }>;
+  if (typeof marker?.num !== "number") return { text: null, everSaved: false };
+  // The marker is written after the row, so a first save landing between these reads left a row by now.
+  return { text: await readRow(db, key), everSaved: true };
+}
+
+async function readRow(db: SettingsDb, key: SettingKey): Promise<string | null> {
   try {
     const [row] = (await db.prepare(valueSql(key)).all()).results as Array<{ value?: unknown }>;
-    text = row?.value ?? null;
+    return typeof row?.value === "string" ? row.value : null;
   } catch (err) {
     // A database from before migration 0015 has nothing saved. Any other failure may pass, so it's thrown.
-    if (!/no such table: client_settings/.test(String(err))) throw err;
+    if (/no such table: client_settings/.test(String(err))) return null;
+    throw err;
   }
-  if (typeof text === "string") return { text, everSaved: true };
-  const [marker] = (await db.prepare(markerSql(key)).all()).results as Array<{ num?: unknown }>;
-  return { text: null, everSaved: typeof marker?.num === "number" };
 }
 
 /** A saved setting's contents, or undefined when none was ever saved. Throws {@link SavedSettingError} for one gone or unreadable. */

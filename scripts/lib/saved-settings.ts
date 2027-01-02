@@ -107,7 +107,7 @@ export async function runSettings(mode: Mode, deps: SettingsDeps, now: number): 
   });
 
   if (mode === "save") {
-    // Checked before anything is written, so it's all saved or none.
+    // All checked before anything is written, so one bad file stops them all.
     const bad = settings.filter((s) => !s.local.ok && !(s.key === "field_picks" && s.text === undefined));
     for (const s of bad) if (!s.local.ok) print([`✗ ${s.path} can't be saved:`, ...s.local.problems.map((p) => `    ${p}`)].join("\n"));
     if (bad.length > 0) {
@@ -181,7 +181,8 @@ export function differences(saved: unknown, local: unknown): string[] {
 }
 
 function walk(saved: unknown, local: unknown, path: string, lines: string[]): void {
-  if (canonicalJson(saved) === canonicalJson(local)) return;
+  // Apart from nothing at all, which canonicalJson writes the same as null. In the field check's choices null is an answer.
+  if ((saved === undefined) === (local === undefined) && canonicalJson(saved) === canonicalJson(local)) return;
   if (isObject(saved) && isObject(local)) {
     for (const key of new Set([...Object.keys(saved), ...Object.keys(local)])) walk(saved[key], local[key], path ? `${path}.${key}` : key, lines);
     return;

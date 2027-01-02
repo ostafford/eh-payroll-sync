@@ -167,7 +167,8 @@ field check refuses a field holding EH Employee IDs, before anything is set.
          Connecteam User ID gets that EH employee as a suggestion, just below
          an email match.
    - [ ] Put `field-picks.json` and `field-map.json` back afterwards if `self`
-         shouldn't keep the hint.
+         shouldn't keep the hint, and run `npm run save-settings` if they
+         were saved in between.
 
 ## Cleanup
 

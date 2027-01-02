@@ -285,10 +285,11 @@ check_field_map() {
   ok "Field map is valid."
 }
 
-# settings_check [required]: before a stage changes this computer's settings,
+# settings_check [required|link]: before a stage changes this computer's settings,
 # say how they differ from the ones the live sync uses (ADR-0019), and ask. Once
 # in a run: after that the wizard's own changes are the difference. Says
 # nothing before there's a database. "required": stop if they can't be compared.
+# "link": the link stage on its own, which doesn't save them.
 SETTINGS_CHECKED=""
 settings_check() {
   local out rc=0
@@ -301,7 +302,12 @@ settings_check() {
       SETTINGS_CHECKED=1
       warn "This computer's settings aren't the ones the live sync uses:"
       printf '%s\n' "$out" | sed 's/^/    /'
-      note "Carrying on uses this computer's. They replace the saved ones when the wizard deploys, near the end."
+      if [[ "${1:-}" == "link" ]]; then
+        note "The link stage compares people by this computer's field map, but the sync goes by the saved one."
+        note "A detail nobody changed could then look changed, and be sent to Employment Hero."
+      else
+        note "Carrying on uses this computer's. They replace the saved ones when the wizard deploys, near the end."
+      fi
       confirm "Carry on with this computer's settings?" \
         || { fail "Stopped here. The live sync's settings weren't changed. To copy the saved ones to this computer, run 'npm run save-settings -- --to-files', then the wizard again."; exit 1; }
       printf '\n' ;;
@@ -317,9 +323,9 @@ settings_check() {
 save_settings() {
   local out
   if out=$(npm run --silent save-settings 2>&1); then
-    ok "Saved the field map in the sync's database."
+    ok "Saved the field map and other settings in the sync's database."
   else
-    fail "The field map couldn't be saved in the sync's database, so nothing was deployed:"
+    fail "The settings couldn't all be saved in the sync's database, so nothing was deployed:"
     printf '%s\n' "$out" | sed 's/^/    /'
     exit 1
   fi
@@ -624,6 +630,7 @@ link_stage() {
       || { fail "Stopped here: nothing is live yet. Run the wizard again to finish the Link list."; exit 1; }
     return 0
   fi
+  settings_check link
   # The check before go-live first (#168): on a live Worker it reads the Link
   # list too, so it shows what each sync would do before anything changes.
   step "First, what syncing each person would do now (read-only: nothing is written)."
@@ -1175,6 +1182,7 @@ say "Deploying (this takes about a minute)..."
 if ! wr_quiet deploy --config wrangler.deploy.json; then
   fail "The deploy failed:"
   show_wr_tail
+  note "The field map was already saved. If the sync was live before this, it uses that field map from now on."
   # Wrangler's own link for this one 404s (#194).
   if [[ "$WR_OUT" == *"workers.dev subdomain"* ]]; then
     note "The account has no workers.dev subdomain: run 'npm run workers-subdomain' to register one, then run the wizard again."

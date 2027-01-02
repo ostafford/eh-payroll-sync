@@ -12,7 +12,7 @@
  *                update.sh and `npm run deploy`, right after they check the deploy
  *                config, so it isn't checked again here.
  *  --to-files    the other way: writes the saved settings to clients/self,
- *                keeping each file it replaces as <name>.previous.local.json.
+ *                keeping each file it replaces as <name>.<time>.local.json.
  *
  * Exit code otherwise: 0 = done, 1 = a file can't be used or the database
  * couldn't be reached, 2 = an unknown option.
@@ -65,7 +65,7 @@ async function main(): Promise<void> {
         readSaved,
         execute: async (statements) => d1Script(statements.join("\n")),
         replaceFile: (path, text) => {
-          const previous = path.replace(/\.json$/, ".previous.local.json");
+          const previous = path.replace(/\.json$/, `.${new Date().toISOString().slice(0, 19).replaceAll(":", "")}.local.json`);
           const there = existsSync(path);
           mkdirSync(dirname(path), { recursive: true });
           if (there) renameSync(path, previous);

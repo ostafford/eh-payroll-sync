@@ -292,7 +292,7 @@ once the award field is mapped) or their Connecteam pay rate. EH accepts these
 only as a complete set, so "Skip" leaves the map untouched and payroll sets pay
 in EH by hand (records stay `Incomplete`). One value applies to every employee
 (per-employee settings: #75). Re-run it any time; Enter keeps the current
-choice.
+choice. On a live sync, then run `npm run save-settings` ("Save it for the sync" below).
 
 > **A default only fills a blank (#102).** These settings go on every new
 > employee, and fill any that are blank on an existing one. They never replace
@@ -333,7 +333,7 @@ On a first setup the wizard does this just before it deploys.
 - `npm run save-settings -- --check` only says what differs.
 - `npm run save-settings -- --to-files` copies the saved ones to this computer,
   such as a new one. Each file it replaces is kept beside it as
-  `….previous.local.json`.
+  `<name>.<time>.local.json`.
 
 **Back up the finished map** with `.dev.vars` and `clients/self/field-picks.json`
 (the field check's choices). Git ignores all three, so none is on GitHub. Once
@@ -811,19 +811,19 @@ minutes for the rest of the digest day (UTC). The Worker logs
 | **Can't-link alert** | alerts channel | "Can't link Name (Connecteam user N) to EH employee M.", then the reason: a link confirmed in the link stage can't be made, so **nothing was written** and they stay unlinked. It says what's wrong (a different EH External ID, already linked to someone else, their ID on another EH record, gone from EH, rejected by EH, or a chosen replace that's no longer safe), then what to do: usually re-run the setup wizard's link stage. Ids only, never an External ID. Posted once per person, EH employee and reason, then not again for 7 days; the weekly digest lists them as Broken meanwhile. Saving the link stage again, even with no change, clears that for every pair on the list, so a re-run that still blocks alerts straight away (#227) |
 | **Bulk summary** | alerts channel | the rest of a burst of Existing-match, Link, Can't-link or first-sync Admin success notices (ADR-0013, ADR-0016): once 3 of one kind went out within 10 minutes (a go-live backlog, or the daily recheck), the rest are counted in one message instead, about 3 minutes after the burst ends. Held: resolve them in the setup wizard's link stage, which lists each one (`GET /status` shows them too, as `waiting_on_admin`); Linked and synced: none (`GET /status` lists each employee who synced, as `ready`). Can't link: re-run the link stage (`GET /status` lists each, as `broken`). A Link notice naming details that differ, and an Admin success notice for a fixed Correction, are always sent on their own |
 | **Identity-collision alert** | alerts channel | two Connecteam people's EH records got merged into one (see below) — separate them directly in EH; re-posted at most once per hour per employee while it persists |
-| **Success message** | the employee (DM) | none. Sent once on their first successful sync, and once when a Correction is fixed (naming what was fixed). Off for a client with `"messages": { "employeeSuccess": false }` in `field-map.json`; on otherwise. Never sent for an ordinary edit |
-| **Admin success notice** | alerts channel | none. A ✅ naming the employee at the same two moments as the Success message; skipped when the sync lands as a Manual follow-up. Off with `"adminSuccess": false`; on otherwise. On go-live every existing employee syncs at once: after the first 3, the rest of the first syncs are counted in one Bulk summary |
+| **Success message** | the employee (DM) | none. Sent once on their first successful sync, and once when a Correction is fixed (naming what was fixed). Off for a client with `"messages": { "employeeSuccess": false }` in `field-map.json`, then `npm run save-settings`; on otherwise. Never sent for an ordinary edit |
+| **Admin success notice** | alerts channel | none. A ✅ naming the employee at the same two moments as the Success message; skipped when the sync lands as a Manual follow-up. Off with `"adminSuccess": false` the same way; on otherwise. On go-live every existing employee syncs at once: after the first 3, the rest of the first syncs are counted in one Bulk summary |
 
 Every Correction message ends with where to fix it: "To fix: go to
 **Profile > Personal Information** and update it." Profile sections are the
 client's own choice, so set `"messages": { "profilePath": "..." }` in
-`field-map.json` to match their app. A long Correction drops bullets ("...and
+`field-map.json` to match their app, then run `npm run save-settings`. A long Correction drops bullets ("...and
 3 more") rather than losing that line.
 
 Every message to a person (Correction, manager escalation, Success message)
 ends: "This is an automated message from the Employment Hero sync." That
 default suits any client; set `"messages": { "automatedNote": "..." }` for
-their own wording, or `""` for none. Admin-channel messages don't carry it.
+their own wording, or `""` for none, then run `npm run save-settings`. Admin-channel messages don't carry it.
 
 > **Identity-collision alert.** Now a backstop: every create runs the
 > Pre-create check and goes out with `matchType=None`, which turns EH's merge
@@ -1054,7 +1054,8 @@ upgrade note is folded into the steps below.
    link stage again, save, and answer yes. Nobody links yet: the queue is
    paused.
 6. **Save the new field map for the sync:** `npm run save-settings`. It lists what
-   differs from the saved one, which should be step 2's changes only.
+   differs from the saved one, which should be step 2's changes only. If none was
+   ever saved, it only says it saved it.
 7. **Resume:** `npx wrangler queues resume-delivery eh-payroll-sync-queue`.
    The 1-minute sweep queues the trial pairs, approved or not, and they link
    within minutes: `ops.pendingLinks` drops by up to 5. Wait for the "linking

@@ -67,6 +67,17 @@ describe("settings_check", () => {
 });
 
 describe("where the wizard uses them", () => {
+  // The link stage takes Baselines by the file's map, and the sync compares by the saved one.
+  it("compares before the link stage runs alone on a live sync, saying what's at stake", () => {
+    const link = fn("link_stage");
+    expect(link.indexOf("settings_check link")).toBeGreaterThan(link.indexOf("before-deploy"));
+    expect(link.indexOf("settings_check link")).toBeLessThan(link.indexOf("preflight_check"));
+    const r = run("settings_check link", 3, "n\n");
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain("the sync goes by the saved one");
+    expect(r.stdout).not.toContain("when the wizard deploys");
+  });
+
   const main = script.slice(script.indexOf('banner "eh-payroll-sync'));
   const stage = (name: string) => {
     const from = main.indexOf(`stage "${name}"`);

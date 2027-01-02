@@ -2,7 +2,7 @@
 
 ## Status
 
-accepted. Amends ADR-0017 (where the Leave type mapping lives).
+accepted. Amends ADR-0007 (how long a job can wait between tries).
 
 ## Context
 
@@ -25,6 +25,8 @@ We considered falling back to the built-in map whenever the saved one can't be u
 ## Consequences
 
 - **Changing the map is now: edit, then `npm run save-settings`.** A deploy alone no longer changes it. `npm run deploy` and `update.sh` say so when it matters.
+- **A held job can outlast ADR-0007's claim windows.** A job held from its first try has sent nothing, so that's harmless. One that had already sent a Correction message, was then retried, and met a broken map could send it a second time. We accept that: a repeated message does less harm than giving up every waiting edit after 15 minutes.
+- **A release that adds a field map setting needs care.** The wizard saves just before it deploys, so the old version reads the new map for about a minute. If it refuses the map, the sync waits until the deploy lands.
 - **Each run reads D1 once more.** It's one small row.
 - **The version before this still runs with the new table.** It never reads it, and uses the map it was built with. Going back to it after changing a saved map brings the older map back.
 - **The same rules as the files apply to what's saved.** Each kind refuses or drops anything it doesn't know, so no staff details get in (ADR-0001).

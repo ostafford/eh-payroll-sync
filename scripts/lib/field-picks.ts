@@ -13,7 +13,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { FieldPicks } from "./field-resolve.js";
+import type { FieldPick, FieldPicks } from "./field-resolve.js";
 import { EXTERNAL_ID_ROW, FIELD_SPEC, LEGACY_EXTERNAL_ID_ROW, requiredForSync } from "./field-spec.js";
 
 export const fieldPicksPath = (client: string): string =>
@@ -26,7 +26,11 @@ export function loadFieldPicks(path: string): FieldPicks {
 }
 
 /** Everything a pick may hold. Anything else in the file is dropped. */
-const PICK_KEYS = ["id", "options", "exclude", "skip", "hint", "create", "profile"];
+const PICK_KEYS = Object.keys({
+  id: true, options: true, exclude: true, skip: true, hint: true, create: true, profile: true,
+} satisfies Record<KeyOfEach<FieldPick>, true>);
+/** A key of any kind of pick, so a new one has to be listed above. */
+type KeyOfEach<T> = T extends unknown ? keyof T : never;
 
 /** Checks the picks, naming `path` in what it throws. */
 export function parseFieldPicks(raw: any, path: string): FieldPicks {

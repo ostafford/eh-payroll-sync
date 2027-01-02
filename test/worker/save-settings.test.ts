@@ -96,6 +96,14 @@ describe("a stage's check, before it changes anything (--check)", () => {
     expect(out.match(/fields\./g)).toHaveLength(1);
   });
 
+  it("shows an answer newly marked as not synced, which is saved as null", async () => {
+    const withOptions = (options: object) => ({ ...FILES, field_picks: { "Employee Status": { id: 1, options } } });
+    await run("save", withOptions({ FullTime: "FullTime" }));
+    const { code, out } = await run("check", withOptions({ FullTime: "FullTime", Volunteer: null }));
+    expect(code).toBe(DIFFERS);
+    expect(out).toContain("Employee Status.options.Volunteer: saved nothing, this computer null");
+  });
+
   it("says so when this computer has only the placeholder", async () => {
     await run("save");
     const { code, out } = await run("check", { ...FILES, field_map: { ...fieldMap, client: "example" } });

@@ -3,6 +3,7 @@ import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../../src/index.js";
 import type { Env, SyncJob } from "../../src/env.js";
+import { readFieldMap } from "../../src/mapping/loader.js";
 import { saveSql } from "../../scripts/lib/saved-settings.js";
 import builtInMap from "../fixtures/demo-field-map.json" with { type: "json" };
 import { syntheticUser } from "../fixtures/connecteam-user.js";
@@ -211,6 +212,22 @@ it("retries soon, without the alert, when the database can't be read for a momen
   await worker.queue({ queue: QUEUE, messages: [message], ackAll: vi.fn(), retryAll: vi.fn() } as unknown as MessageBatch<SyncJob>, broken);
   expect(message.retry).toHaveBeenCalledWith({ delaySeconds: 30 });
   expect(calls).toEqual([]);
+});
+
+it("doesn't take a map being saved for the first time right now for one that went missing", async () => {
+  // The save lands just after the first read finds nothing.
+  let first = true;
+  const DB = {
+    prepare: (sql: string) => ({
+      all: async () => {
+        const result = await env.DB.prepare(sql).all();
+        if (first) await save("field_map", builtInMap);
+        first = false;
+        return result;
+      },
+    }),
+  };
+  await expect(readFieldMap(DB)).resolves.toMatchObject({ client: "self" });
 });
 
 it("runs on the built-in map in a database from before the settings table", async () => {

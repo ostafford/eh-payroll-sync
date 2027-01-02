@@ -137,7 +137,7 @@ Admin-channel message, once a day at most, when Balance refreshes used up their 
 _Avoid_: System alert
 
 **Saved settings**:
-This client's own settings as kept in the sync's database: the field map, the Leave type mapping, and a copy of the field check's choices. The sync runs on these, not on the files in `clients/self/`, which `npm run save-settings` saves. Until one is first saved, the sync uses the copy built into it (ADR-0019). Never anything about a person.
+This client's own settings as kept in the sync's database: the field map and the Leave type mapping, which the sync runs on, and a copy of the field check's choices, which it doesn't read. `npm run save-settings` saves them from the files in `clients/self/`. Until one is first saved, the sync uses the copy built into it (ADR-0019). Never anything about a person.
 _Avoid_: config (that also means the deploy's own values), database settings
 
 **Leave type mapping**:
