@@ -43,6 +43,8 @@ export interface RosterRow {
   latestDetail: string | null;
   /** `employee_map.linked_at`: set for a Linked employee (ADR-0009). */
   linkedAt?: number | null;
+  /** Known to be archived in Connecteam (#263); absent for everyone else. */
+  archived?: true;
 }
 
 export interface RosterEntry {
@@ -85,7 +87,8 @@ SELECT
   employee_map.last_outcome AS lastOutcome,
   latest.outcome AS latestOutcome,
   latest.detail AS latestDetail,
-  employee_map.linked_at AS linkedAt
+  employee_map.linked_at AS linkedAt,
+  EXISTS (SELECT 1 FROM archived_user WHERE archived_user.ct_user_id = ids.ct_user_id) AS archived
 FROM ids
 LEFT JOIN employee_map ON employee_map.ct_user_id = ids.ct_user_id
 LEFT JOIN latest ON latest.ct_user_id = ids.ct_user_id
@@ -104,6 +107,22 @@ const NO_DETAIL = "Employment Hero flagged this record - see the audit log.";
  */
 export const DEAD_LETTER_REASON =
   "sync failed repeatedly (not the employee's data): see the System alert, and once it's fixed, edit their profile in Connecteam to retry";
+
+/**
+ * Everyone's entry, for `/status`, the digest and `/health` alike. Someone
+ * archived whose only open item is their hold isn't in it (#298): the link
+ * stage hides archived people, so the admin couldn't resolve it. Everyone else
+ * archived keeps their state, an EH follow-up included: that's finished in EH.
+ */
+export function rosterEntries(rows: readonly RosterRow[]): RosterEntry[] {
+  return rows.flatMap((row) => {
+    const entry = deriveRosterEntry(row);
+    return row.archived && isHeld(row) && entry.state === "waiting_on_admin" ? [] : [entry];
+  });
+}
+
+/** The same rule the daily recheck uses to find Held employees (SyncStore.listHeldLinks). */
+const isHeld = (row: RosterRow): boolean => row.lastOutcome === "existing_match";
 
 export function deriveRosterEntry(row: RosterRow): RosterEntry {
   const base = {
@@ -190,12 +209,11 @@ export function leftOutLabel(reason: string, exclude: ReadonlyArray<{ customFiel
   return values.length ? `${m[2]}: ${values.join(", ")}` : m[2]!;
 }
 
-/** Linked and Held employees among the roster rows (#143 item 4): counts only. */
+/** Linked and Held employees among the roster rows (#143 item 4): counts only. No archived person counts as Held, a Broken one included (#298). */
 export function countLinking(rows: readonly RosterRow[]): { linked: number; held: number } {
   return {
     linked: rows.filter((r) => r.linkedAt != null).length,
-    // The same rule the daily recheck uses to find Held employees (SyncStore.listHeld).
-    held: rows.filter((r) => r.lastOutcome === "existing_match").length,
+    held: rows.filter((r) => isHeld(r) && !r.archived).length,
   };
 }
 
@@ -210,5 +228,6 @@ export function parseRosterRows(results: readonly unknown[]): RosterRow[] {
     latestOutcome: (r.latestOutcome as SyncOutcomeLabel | null | undefined) ?? null,
     latestDetail: (r.latestDetail as string | null | undefined) ?? null,
     linkedAt: r.linkedAt === null || r.linkedAt === undefined ? null : Number(r.linkedAt),
+    ...(r.archived ? { archived: true as const } : {}),
   }));
 }
