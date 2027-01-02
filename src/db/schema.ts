@@ -45,6 +45,12 @@ export const pendingLink = sqliteTable("pending_link", {
   externalIdToReplace: text("external_id_to_replace"),
 });
 
+/** People flagged in the link stage and saved without a decision (#264): held on approval, never created. */
+export const undecidedLink = sqliteTable("undecided_link", {
+  ctUserId: integer("ct_user_id").primaryKey(),
+  leftAt: integer("left_at").notNull(),
+});
+
 /** The trial pairs: the up-to-5 that may link before the admin releases the rest (#258, ADR-0018). */
 export const linkTrial = sqliteTable("link_trial", {
   ctUserId: integer("ct_user_id").primaryKey(),

@@ -52,7 +52,8 @@ export function hasSyncedBefore(
   return link.lastOutcome != null ? SYNCED_BEFORE.includes(link.lastOutcome) : link.ehEmployeeId !== null;
 }
 
-const inEhThroughSync = (link: Pick<EmployeeLink, "ehEmployeeId" | "externalId"> | null): boolean =>
+/** Whether the sync itself put or found them in EH: an EH id or a Payroll ID is stored for them. */
+export const inEhThroughSync = (link: Pick<EmployeeLink, "ehEmployeeId" | "externalId"> | null): boolean =>
   link !== null && (link.ehEmployeeId !== null || link.externalId != null);
 
 type SyncRecord = Pick<EmployeeLink, "lastOutcome" | "ehEmployeeId" | "externalId" | "linkedAt">;

@@ -134,6 +134,22 @@ export function pendingLinkSql(changes: LinkChanges, confirmedAt: number): strin
 }
 
 /**
+ * The SQL that marks these people as left undecided (#264), or null for none:
+ * the sync holds them on approval. Someone already marked keeps their first
+ * time. The ids go as one JSON value, so a long list stays a short statement.
+ */
+export function leaveUndecidedSql(ctUserIds: readonly number[], at: number): string | null {
+  if (!ctUserIds.length) return null;
+  return `INSERT OR IGNORE INTO undecided_link (ct_user_id, left_at) SELECT value, ${at} FROM json_each('[${ctUserIds.join(",")}]');`;
+}
+
+/** The SQL that takes the undecided mark off these people, now decided on (#264), or null for none. */
+export function clearUndecidedSql(ctUserIds: readonly number[]): string | null {
+  if (!ctUserIds.length) return null;
+  return `DELETE FROM undecided_link WHERE ct_user_id IN (SELECT value FROM json_each('[${ctUserIds.join(",")}]'));`;
+}
+
+/**
  * The SQL that clears the sweep's queued marker on the pairs just saved
  * (#229), or null for none: `pending_link.queued_at` is "cleared when the
  * link is confirmed again". The sweep queues a never-synced pair once its

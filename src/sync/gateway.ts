@@ -224,6 +224,8 @@ export interface RecheckGateway
  */
 export interface LinkGateway {
   getPendingLink(ctUserId: number): Promise<PendingLink | null>;
+  /** Whether the link stage flagged this person and was saved without a decision on them (#264). */
+  isUndecided(ctUserId: number): Promise<boolean>;
   /** Whether this person's confirmed pair may link now, by the linking state (#258, `mayLink` in ./linking.ts). */
   mayLinkNow(ctUserId: number): Promise<boolean>;
   listPendingLinks(): Promise<PendingLink[]>;

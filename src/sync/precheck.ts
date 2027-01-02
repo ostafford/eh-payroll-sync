@@ -170,18 +170,25 @@ export async function runPreCreateCheck(
 
 const DETAIL_PREFIX = "existing_match: ";
 const DETAIL_SEP = " | ";
+const UNDECIDED = "left undecided in the link stage";
 
 /**
  * The `sync_log` detail for a Held employee: EH ids and key names only, e.g.
  * `existing_match: EH 40213 (email, nameDob; tfn differs) | EH 40377 terminated (tfn)`.
+ * One left `undecided` in the link stage (#264) says so first, with or without matches.
  */
-export function existingMatchDetail(matches: readonly ExistingMatch[]): string {
+export function existingMatchDetail(matches: readonly ExistingMatch[], undecided = false): string {
   const parts = matches.map((m) => {
     const differs = m.differs.length ? `; ${m.differs.join(", ")} differs` : "";
     const matched = m.byPayrollId ? ["Payroll ID", ...m.matched] : m.matched;
     return `EH ${m.ehEmployeeId}${m.terminated ? " terminated" : ""} (${matched.join(", ")}${differs})`;
   });
-  return `${DETAIL_PREFIX}${parts.join(DETAIL_SEP)}`;
+  return `${DETAIL_PREFIX}${[...(undecided ? [UNDECIDED] : []), ...parts].join(DETAIL_SEP)}`;
+}
+
+/** Whether an {@link existingMatchDetail} says they were left undecided in the link stage. */
+export function heldAsUndecided(detail: string | null): boolean {
+  return detail?.startsWith(`${DETAIL_PREFIX}${UNDECIDED}`) ?? false;
 }
 
 /**

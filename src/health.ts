@@ -56,7 +56,7 @@ export interface Health {
     leftOut: number;
     /** Linking (ADR-0009, ADR-0010, #143 item 4): counts only, never an alert. Linked employees. */
     linked: number;
-    /** Held employees: approved, stopped by the Pre-create check, waiting on the admin, less people known to be archived (#298). */
+    /** Held employees: approved, stopped by the Pre-create check or left undecided in the link stage (#264), waiting on the admin, less people known to be archived (#298). */
     held: number;
     /** Links confirmed in the link stage and not made yet (the Link list), less people known to be archived (#263). */
     pendingLinks: number;

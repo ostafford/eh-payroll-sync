@@ -54,6 +54,8 @@ export function fakeGateway(
   counters: Map<string, number>;
   meta: Map<string, number>;
   pending: Map<number, PendingLink>;
+  /** People left undecided in the link stage (#264). */
+  undecided: Set<number>;
   /** The linking state and the trial pairs (#258). Released unless a test says otherwise. */
   linking: { state: LinkingState; trial: Set<number> };
   /** `notice_rollup`, keyed `${kind}:${ctUserId}` (#193). */
@@ -83,6 +85,7 @@ export function fakeGateway(
   const counters = new Map<string, number>();
   const meta = new Map<string, number>();
   const pending = new Map<number, PendingLink>();
+  const undecided = new Set<number>();
   const linking = { state: "released" as LinkingState, trial: new Set<number>() };
   const rollups = new Map<string, { kind: RollupKind; ctUserId: number; at: number; rolledUp: boolean; summaryAt?: number }>();
   const failRollup = { count: 0, record: 0, clear: 0 };
@@ -93,6 +96,7 @@ export function fakeGateway(
     counters,
     meta,
     pending,
+    undecided,
     linking,
     rollups,
     failRollup,
@@ -138,6 +142,9 @@ export function fakeGateway(
     async moveHeldToBack() {},
     async mayLinkNow(id: number) {
       return mayLink(linking.state, linking.trial.has(id));
+    },
+    async isUndecided(id: number) {
+      return undecided.has(id);
     },
     async getPendingLink(id: number) {
       return pending.get(id) ?? null;
