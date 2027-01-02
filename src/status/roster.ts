@@ -209,7 +209,7 @@ export function leftOutLabel(reason: string, exclude: ReadonlyArray<{ customFiel
   return values.length ? `${m[2]}: ${values.join(", ")}` : m[2]!;
 }
 
-/** Linked and Held employees among the roster rows (#143 item 4): counts only. Archived people aren't counted as Held (#298). */
+/** Linked and Held employees among the roster rows (#143 item 4): counts only. No archived person counts as Held, a Broken one included (#298). */
 export function countLinking(rows: readonly RosterRow[]): { linked: number; held: number } {
   return {
     linked: rows.filter((r) => r.linkedAt != null).length,

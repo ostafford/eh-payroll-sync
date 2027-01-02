@@ -714,12 +714,14 @@ Each entry is one of:
 | `waiting_on_admin` | synced with safe defaults, but EH still needs a payroll admin to finish something by hand; or a **Held employee** — `reasons` reads "held on approval: may already be in EH as N; resolve it in the setup wizard's link stage" |
 | `broken` | a job for this person dead-lettered — `reasons` says it isn't the employee's data, points to the System alert, and says to retry by editing their profile in Connecteam; or an identity collision — `reasons` carries the collision detail |
 
-A **Held employee** who is then archived in Connecteam isn't listed here, in the
-digest or in `ops.waitingAdmin`, because the link stage hides archived people and
-there's nothing to resolve. It starts once a job finds them archived (the daily
-recheck runs one for each Held employee, at most 20 a day). If they're unarchived,
-the next daily recheck lists them again as they were. Archiving changes nothing
-for anyone else: someone `waiting_on_admin` for an item to finish in EH stays listed.
+A **Held employee** who is then archived in Connecteam isn't `waiting_on_admin`:
+the link stage hides archived people, so there's nothing to resolve. They're left
+out of this list, the digest and `ops.waitingAdmin`, unless they're `broken`, which
+still shows. This starts once a job finds them archived. The daily recheck runs one
+for each Held employee, at most 20 a day, except a confirmed pair whose turn to
+link hasn't come. If they're unarchived, the next daily recheck lists them again as
+they were. Archiving changes nothing for anyone else: someone `waiting_on_admin`
+for an item to finish in EH stays listed.
 
 **Honest limit.** `ready` means EH **accepted** every value sent and reports the
 record payroll-ready — not that the values are **truthful**. EH validates
