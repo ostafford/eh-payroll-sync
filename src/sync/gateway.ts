@@ -100,6 +100,13 @@ export interface PendingLink {
   externalIdToReplace?: string | null;
 }
 
+/** One `unlinked_from` row (#312). */
+export interface Unlinked {
+  ehEmployeeId: string;
+  /** Only a Link list answer confirmed since then says what the admin wants now. */
+  at: number;
+}
+
 /** Values written back to `employee_map` after an attempt. */
 export interface EmployeeLinkPatch {
   ctUserId: number;
@@ -226,8 +233,8 @@ export interface LinkGateway {
   getPendingLink(ctUserId: number): Promise<PendingLink | null>;
   /** Whether the link stage flagged this person and was saved without a decision on them (#264). */
   isUndecided(ctUserId: number): Promise<boolean>;
-  /** The EH employee the admin unlinked this person from (#312), until they're linked again or created; else null. */
-  unlinkedFrom(ctUserId: number): Promise<string | null>;
+  /** The EH employee the admin unlinked this person from (#312) and when, until they're linked again or created; else null. */
+  unlinkedFrom(ctUserId: number): Promise<Unlinked | null>;
   /** They're in EH through the sync again, so they no longer count as unlinked. */
   clearUnlinked(ctUserId: number): Promise<void>;
   /** Whether the admin chose to leave this person out of the sync (#312). */

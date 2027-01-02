@@ -13,7 +13,7 @@ const approval = (at: number): SyncJob => ({ ...edit(at), reason: "approval" });
 /** As `unlinkSql` leaves them: Held, with nothing stored about EH but who they were unlinked from. */
 function unlinkedStore() {
   const store = fakeGateway({ ctUserId: ID, lastOutcome: "existing_match" });
-  store.unlinked.set(ID, "987");
+  store.unlinked.set(ID, { ehEmployeeId: "987", at: 40 });
   store.undecided.add(ID);
   return store;
 }
@@ -56,7 +56,7 @@ describe("an unlinked person", () => {
     const told = ct.channels.map((c) => c.text).join("\n");
     expect(told).toContain("unlinked from EH employee 987");
     expect(told).toContain("still has their External ID");
-    expect(store.unlinked.get(ID)).toBe("987");
+    expect(store.unlinked.has(ID)).toBe(true);
   });
 
   it("marked a new hire is created once the old record no longer has their Payroll ID", async () => {
@@ -96,6 +96,15 @@ describe("someone not included", () => {
       await handleDeadLetter(edit(102), deps({ store, ct }));
       expect(ct.channels).toEqual([]);
     }
+  });
+
+  it("still has the admin told of an address that may be blank in EH, even when their job has used up its retries", async () => {
+    const store = await linkedWithAChange();
+    store.notIncluded.add(ID);
+    store.meta.set(`address_write:${ID}`, 5);
+    const ct = fakeCt(cloneUser());
+    await handleDeadLetter(edit(100), deps({ store, ct }));
+    expect(ct.channels.map((c) => c.text)).toEqual([expect.stringContaining("may no longer hold a full residential address")]);
   });
 
   it("once included again, has what they changed meanwhile sent", async () => {

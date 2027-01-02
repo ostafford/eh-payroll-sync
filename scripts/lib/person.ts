@@ -8,7 +8,8 @@ import { leftOutBy, type ConnecteamUser as MappingUser } from "../../src/mapping
 import type { ConnecteamUser } from "../../src/connecteam/types.js";
 import type { FieldMap } from "../../src/mapping/schema.js";
 import { NOT_INCLUDED_REASON, leftOutLabel } from "../../src/status/roster.js";
-import { NOT_INCLUDED_SQL } from "../../src/sync/linking.js";
+import { markerKey as addressWriteKey } from "../../src/sync/address.js";
+import { NOT_INCLUDED_SQL, linkPutKey, linkReplacedKey } from "../../src/sync/linking.js";
 import { unlinkedDetail } from "../../src/sync/precheck.js";
 import { PART_FILLED_PREFIX } from "../../src/sync/waiting.js";
 import { sqlText } from "./link-changes.js";
@@ -24,6 +25,8 @@ export interface PersonRecord {
   /** The EH employee the admin unlinked them from, while that's undecided. */
   unlinkedFrom: string | null;
   notIncluded: boolean;
+  /** They're on the Link list again since they were unlinked. */
+  decided: boolean;
   /** When a write that could have left their address blank in EH began, or 0 (ADR-0009). */
   addressWriteAt: number;
   /** Linking them replaced another External ID (#226). */
@@ -37,8 +40,9 @@ SELECT
   m.external_id AS externalId,
   (SELECT eh_employee_id FROM unlinked_from WHERE ct_user_id = p.id) AS unlinkedFrom,
   p.id IN (${NOT_INCLUDED_SQL}) AS notIncluded,
-  COALESCE((SELECT num FROM sync_meta WHERE key = 'address_write:' || p.id), 0) AS addressWriteAt,
-  COALESCE((SELECT num FROM sync_meta WHERE key = 'link_replaced:' || p.id || ':' || m.eh_employee_id), 0) > 0 AS replacedExternalId
+  EXISTS (SELECT 1 FROM pending_link l JOIN unlinked_from u ON u.ct_user_id = l.ct_user_id WHERE l.ct_user_id = p.id AND l.confirmed_at >= u.unlinked_at) AS decided,
+  COALESCE((SELECT num FROM sync_meta WHERE key = '${addressWriteKey(ctUserId)}'), 0) AS addressWriteAt,
+  COALESCE((SELECT num FROM sync_meta WHERE key = '${linkReplacedKey(ctUserId, "")}' || m.eh_employee_id), 0) > 0 AS replacedExternalId
 FROM p LEFT JOIN employee_map m ON m.ct_user_id = p.id`;
 
 export function parsePerson(rows: readonly unknown[]): PersonRecord {
@@ -49,6 +53,7 @@ export function parsePerson(rows: readonly unknown[]): PersonRecord {
     externalId: id(r.externalId),
     unlinkedFrom: id(r.unlinkedFrom),
     notIncluded: Boolean(r.notIncluded),
+    decided: Boolean(r.decided),
     addressWriteAt: Number(r.addressWriteAt ?? 0),
     replacedExternalId: Boolean(r.replacedExternalId),
   };
@@ -62,10 +67,12 @@ export const CHOICES_SQL = `SELECT ct_user_id AS ctUserId, NULL AS unlinkedFrom 
  * sends anything for them, so a script cut off partway leaves them held, and
  * running it again finishes it. Each later statement needs that row, and it's
  * only written while they're still on the EH employee the admin saw.
+ * `addressWriteAt` is the marker the admin was told of: a newer one stays.
  * One statement a line, as `d1Script` sends them.
  */
-export function unlinkSql(ctUserId: number, ehEmployeeId: string, at: number): string {
+export function unlinkSql(ctUserId: number, ehEmployeeId: string, addressWriteAt: number, at: number): string {
   const eh = sqlText(ehEmployeeId);
+  const markers = [linkPutKey(ctUserId, ehEmployeeId), linkReplacedKey(ctUserId, ehEmployeeId), `${PART_FILLED_PREFIX}${ctUserId}`];
   const unlinked = `EXISTS (SELECT 1 FROM unlinked_from WHERE ct_user_id = ${ctUserId} AND eh_employee_id = ${eh})`;
   return [
     `INSERT INTO unlinked_from (ct_user_id, eh_employee_id, unlinked_at) SELECT ct_user_id, eh_employee_id, ${at} FROM employee_map ` +
@@ -75,7 +82,8 @@ export function unlinkSql(ctUserId: number, ehEmployeeId: string, at: number): s
       "ON CONFLICT(ct_user_id) DO UPDATE SET decision = excluded.decision, saved_at = excluded.saved_at;",
     `DELETE FROM pending_link WHERE ct_user_id = ${ctUserId} AND ${unlinked};`,
     // The markers of the link that's gone, or the next one's notice would speak of it.
-    `UPDATE sync_meta SET num = 0, updated_at = ${at} WHERE key IN ('link_put:${ctUserId}:${ehEmployeeId}', 'link_replaced:${ctUserId}:${ehEmployeeId}', 'address_write:${ctUserId}', '${PART_FILLED_PREFIX}${ctUserId}') AND ${unlinked};`,
+    `UPDATE sync_meta SET num = 0, updated_at = ${at} WHERE key IN (${markers.map(sqlText).join(", ")}) AND ${unlinked};`,
+    `UPDATE sync_meta SET num = 0, updated_at = ${at} WHERE key = ${sqlText(addressWriteKey(ctUserId))} AND num = ${addressWriteAt} AND ${unlinked};`,
     `INSERT INTO sync_log (ct_user_id, at, outcome, detail) SELECT ${ctUserId}, ${at}, 'existing_match', ${sqlText(unlinkedDetail(ehEmployeeId))} WHERE ${unlinked};`,
     "UPDATE employee_map SET eh_employee_id = NULL, external_id = NULL, linked_at = NULL, baseline = NULL, last_payload_hash = NULL, last_synced_ts = NULL, " +
       `failure_cycle_count = 0, last_outcome = 'existing_match', updated_at = ${at} WHERE ct_user_id = ${ctUserId} AND ${unlinked};`,
@@ -85,8 +93,9 @@ export function unlinkSql(ctUserId: number, ehEmployeeId: string, at: number): s
 export const leaveOutSql = (ctUserId: number, at: number): string =>
   `INSERT INTO not_included (ct_user_id, saved_at, ended_at) VALUES (${ctUserId}, ${at}, NULL) ON CONFLICT(ct_user_id) DO UPDATE SET saved_at = excluded.saved_at, ended_at = NULL;`;
 
-/** The next sweep queues them once, so what they changed meanwhile is sent. */
+/** The next sweep queues them once, so what they changed meanwhile is sent. A part-filled wait starts again, as they may have filled it in. */
 export const includeSql = (ctUserId: number, at: number): string =>
+  `UPDATE sync_meta SET num = ${at}, updated_at = ${at} WHERE key = ${sqlText(`${PART_FILLED_PREFIX}${ctUserId}`)} AND num > 0;\n` +
   `UPDATE not_included SET ended_at = ${at} WHERE ct_user_id = ${ctUserId} AND ended_at IS NULL;`;
 
 // --- the script's steps ------------------------------------------------------
@@ -195,10 +204,12 @@ async function unlink({ ctUserId, name }: Found, deps: PersonDeps): Promise<bool
     print(`${name} isn't linked to anyone in EH. If they're on the Link list, change that in the link stage: ${LINK_STAGE}`);
     return false;
   }
-  if (record.addressWriteAt > deps.now() - ADDRESS_WRITE_MS) {
-    print(`The sync is changing ${name}'s address in EH right now. Nothing was changed: try again in a minute.`);
-    return false;
-  }
+  const addressBusy = (r: PersonRecord) => {
+    const busy = r.addressWriteAt > deps.now() - ADDRESS_WRITE_MS;
+    if (busy) print(`The sync is changing ${name}'s address in EH right now. Nothing was changed: try again in a minute.`);
+    return busy;
+  };
+  if (addressBusy(record)) return false;
   const payrollId = record.externalId ?? String(ctUserId);
   const eh = await deps.ehEmployee(from);
   if (record.ehEmployeeId !== null) {
@@ -208,16 +219,25 @@ async function unlink({ ctUserId, name }: Found, deps: PersonDeps): Promise<bool
       print("Nothing was changed.");
       return false;
     }
-    await deps.execute(unlinkSql(ctUserId, from, deps.now()));
+    // Read again: the question may have been open a while.
+    const { addressWriteAt } = parsePerson(await deps.query(personSql(ctUserId)));
+    if (addressBusy({ ...record, addressWriteAt })) return false;
+    await deps.execute(unlinkSql(ctUserId, from, addressWriteAt, deps.now()));
     const now = parsePerson(await deps.query(personSql(ctUserId)));
     if (now.ehEmployeeId !== null || now.unlinkedFrom !== from) {
       print("They weren't unlinked: their link changed meanwhile. Run it again.");
       return false;
     }
     print(`Unlinked. Nothing syncs for ${name} until you decide.`);
-    if (record.addressWriteAt > 0) print(`! Check EH employee ${from}'s address: the last change to it may not have finished.`);
+    if (addressWriteAt > 0) print(`! Check EH employee ${from}'s address: the last change to it may not have finished.`);
   } else {
     print(`${name} is already unlinked from EH employee ${from}.`);
+    if (record.decided) {
+      print(`You've decided on them in the link stage since. To change that, run it again: ${LINK_STAGE}`);
+      return true;
+    }
+    // One cut off partway is finished; otherwise this changes nothing.
+    await deps.execute(unlinkSql(ctUserId, from, record.addressWriteAt, deps.now()));
   }
   // Someone re-run has no Payroll ID stored any more: then only the CT User ID can be told to be the sync's own.
   await payrollIdStep({ from, payrollId, fromField: payrollId !== String(ctUserId), replaced: record.replacedExternalId, eh }, deps);
@@ -278,6 +298,10 @@ async function include({ ctUserId, name, user }: Found, deps: PersonDeps): Promi
   const record = parsePerson(await deps.query(personSql(ctUserId)));
   if (!record.notIncluded) {
     print(why ? `${name} is left out by ${why}. Change that in Connecteam to include them.` : `${name} isn't left out.`);
+    return false;
+  }
+  if (!(await deps.confirm(`Include ${name} in the sync again?`))) {
+    print("Nothing was changed.");
     return false;
   }
   await deps.execute(includeSql(ctUserId, deps.now()));

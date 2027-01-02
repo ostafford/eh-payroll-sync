@@ -57,7 +57,7 @@ export function fakeGateway(
   /** People left undecided in the link stage (#264). */
   undecided: Set<number>;
   /** Who the admin unlinked, and the EH employee they were unlinked from (#312). */
-  unlinked: Map<number, string>;
+  unlinked: Map<number, { ehEmployeeId: string; at: number }>;
   /** Who the admin chose not to include (#312). */
   notIncluded: Set<number>;
   /** The linking state and the trial pairs (#258). Released unless a test says otherwise. */
@@ -90,7 +90,7 @@ export function fakeGateway(
   const meta = new Map<string, number>();
   const pending = new Map<number, PendingLink>();
   const undecided = new Set<number>();
-  const unlinked = new Map<number, string>();
+  const unlinked = new Map<number, { ehEmployeeId: string; at: number }>();
   const notIncluded = new Set<number>();
   const linking = { state: "released" as LinkingState, trial: new Set<number>() };
   const rollups = new Map<string, { kind: RollupKind; ctUserId: number; at: number; rolledUp: boolean; summaryAt?: number }>();

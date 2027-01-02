@@ -139,7 +139,6 @@ describe("unlinking someone", () => {
     expect(await w.person(["unlink", String(ID)])).toBe(true);
     for (const reason of ["profile_update", "approval"] as const) expect(await w.job(NOW, reason)).toMatchObject({ status: "skipped" });
     expect(await sweep()).toEqual([]);
-    expect(await store.listHeldLinks()).toEqual([]);
     expect([w.writes, w.channel, w.dms]).toEqual([[], [], []]);
     expect(await entry()).toMatchObject({ state: "waiting_on_admin", reasons: [expect.stringContaining("unlinked from EH employee 987")] });
     expect((await entry())?.linked).toBeUndefined();
@@ -169,7 +168,7 @@ describe("unlinking someone", () => {
     await exec(releaseLinkingSql(1));
     const w = world();
     await w.person(["unlink", String(ID)]);
-    await store.savePendingLink({ ctUserId: ID, ehEmployeeId: "987", confirmedAt: 5 });
+    await store.savePendingLink({ ctUserId: ID, ehEmployeeId: "987", confirmedAt: NOW + 1 });
     expect(await sweep()).toEqual([{ reason: "link", ctUserId: ID, eventTimestamp: NOW }]);
     expect(await w.job(NOW, "link")).toMatchObject({ status: "synced" });
     expect(w.writes).toEqual([]);
@@ -182,7 +181,7 @@ describe("unlinking someone", () => {
     await exec(releaseLinkingSql(1));
     const w = world({ "987": { externalId: String(ID) }, "654": { externalId: null } });
     await w.person(["unlink", String(ID)], [true, () => ((w.eh["987"]!.externalId = null), true)]);
-    await store.savePendingLink({ ctUserId: ID, ehEmployeeId: "654", confirmedAt: 5 });
+    await store.savePendingLink({ ctUserId: ID, ehEmployeeId: "654", confirmedAt: NOW + 1 });
     await w.job(NOW, "link");
     expect(w.writes).toEqual([{ id: "654", payload: { externalId: String(ID) } }]);
   });
@@ -192,7 +191,7 @@ describe("unlinking someone", () => {
     await store.writeOnboardingState([{ id: 1, userId: ID, status: "completed", isWaitingApproval: false }], 1);
     const w = world();
     await w.person(["unlink", String(ID)]);
-    await store.savePendingLink({ ctUserId: ID, ehEmployeeId: null, confirmedAt: 5 });
+    await store.savePendingLink({ ctUserId: ID, ehEmployeeId: null, confirmedAt: NOW + 1 });
     expect(await store.listHeldLinks()).toEqual([ID]);
     expect(await w.job(NOW, "approval")).toMatchObject({ status: "held" });
     expect(w.writes).toEqual([]);
@@ -228,6 +227,69 @@ describe("unlinking someone", () => {
     expect(await w.job(NOW)).toMatchObject({ status: "skipped" });
     expect(await w.person(["unlink", String(ID)])).toBe(true);
     expect((await store.getEmployeeLink(ID))?.ehEmployeeId).toBeNull();
+  });
+
+  it("cut off partway and run again, never creates someone whose old \"new hire\" answer was still there", async () => {
+    await store.saveEmployeeLink({ ctUserId: ID, ehEmployeeId: "987", lastSyncedTs: 1, lastPayloadHash: "h", lastOutcome: "ok", externalId: String(ID) });
+    await store.writeOnboardingState([{ id: 1, userId: ID, status: "completed", isWaitingApproval: false }], 1);
+    await store.savePendingLink({ ctUserId: ID, ehEmployeeId: null, confirmedAt: 1 });
+    await env.DB.prepare("INSERT INTO unlinked_from VALUES (?, '987', 50)").bind(ID).run();
+    const w = world();
+    await w.job(NOW, "approval");
+    await w.person(["unlink", String(ID)], [() => ((w.eh["987"]!.externalId = null), true), true]);
+    await w.job(NOW + 1, "approval");
+    expect(w.writes).toEqual([]);
+    expect(await store.getPendingLink(ID)).toBeNull();
+  });
+
+  it("run again after the admin has decided, leaves the decision", async () => {
+    await link();
+    const w = world();
+    await w.person(["unlink", String(ID)]);
+    await store.savePendingLink({ ctUserId: ID, ehEmployeeId: "654", confirmedAt: NOW + 1 });
+    await w.person(["unlink", String(ID)]);
+    expect((await store.getPendingLink(ID))?.ehEmployeeId).toBe("654");
+  });
+
+  it("marked a new hire, still waits for their onboarding pack to be approved", async () => {
+    await link();
+    const w = world({ "987": { externalId: null } });
+    await w.person(["unlink", String(ID)]);
+    await store.savePendingLink({ ctUserId: ID, ehEmployeeId: null, confirmedAt: NOW + 1 });
+    await w.job(NOW, "approval"); // the daily recheck's job
+    expect([w.writes, w.dms]).toEqual([[], []]);
+    await store.writeOnboardingState([{ id: 1, userId: ID, status: "completed", isWaitingApproval: false }], 1);
+    expect(await w.job(NOW + 1, "approval")).toMatchObject({ ehEmployeeId: "555" });
+  });
+
+  it("isn't counted as waiting once they're archived, or left out by the field map, and is again when that ends", async () => {
+    await link();
+    const w = world();
+    await w.person(["unlink", String(ID)]);
+    expect(await store.listHeldLinks()).toEqual([ID]);
+    const user = w.users[0]!;
+    w.users[0] = null as never;
+    await w.job(NOW, "approval");
+    expect(await store.listArchived()).toEqual([ID]);
+    w.users[0] = { ...user, customFields: [...user.customFields, { customFieldId: 999, name: "Employee Status", type: "dropdown", value: [{ id: 1, value: "Volunteer" }] } as never] };
+    w.sync.fieldMap = { ...fieldMap, rules: { ...fieldMap.rules, exclude: [{ customFieldId: 999, values: ["Volunteer"] }] } };
+    await w.job(NOW + 1, "approval");
+    expect(await entry()).toMatchObject({ state: "left_out" });
+    w.users[0] = user;
+    await w.job(NOW + 2, "approval");
+    expect(await entry()).toMatchObject({ state: "waiting_on_admin", reasons: [expect.stringContaining("unlinked from EH employee 987")] });
+    expect(w.writes).toEqual([]);
+  });
+
+  it("stops if the sync starts changing their address while it's asking", async () => {
+    await link();
+    const w = world();
+    await store.setMarker(`address_write:${ID}`, 0);
+    let asked: Promise<void> | undefined;
+    const done = await w.person(["unlink", String(ID)], [() => ((asked = store.setMarker(`address_write:${ID}`, NOW)), true)]);
+    await asked;
+    expect(done).toBe(false);
+    expect(await store.unlinkedFrom(ID)).toBeNull();
   });
 
   it("says so for someone with no link", async () => {
@@ -325,10 +387,13 @@ describe("a bank account or address left part-filled", () => {
 
   it("isn't told of once it's filled in, or for someone left out", async () => {
     const w = world();
-    await notePartFilled(store, ID, true, NOW);
+    await notePartFilled(store, ID, true, NOW - 2 * PART_FILLED_WAIT_MS);
     await w.person(["leave-out", String(ID)]);
     await tell(w, NOW + 2 * PART_FILLED_WAIT_MS);
     await w.person(["include", String(ID)]);
+    // The wait starts again: their job hasn't run yet, and they may have filled it in meanwhile.
+    await tell(w, NOW + 1);
+    expect(w.channel).toEqual([]);
     await notePartFilled(store, ID, false, NOW + 9);
     await tell(w, NOW + 2 * PART_FILLED_WAIT_MS);
     expect(w.channel).toEqual([]);

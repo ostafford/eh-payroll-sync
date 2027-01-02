@@ -56,6 +56,10 @@ export function hasSyncedBefore(
 export const inEhThroughSync = (link: Pick<EmployeeLink, "ehEmployeeId" | "externalId"> | null): boolean =>
   link !== null && (link.ehEmployeeId !== null || link.externalId != null);
 
+/** `sync_meta` keys: this link wrote the Payroll ID to EH, and it replaced another External ID (#226). */
+export const linkPutKey = (ctUserId: number, ehEmployeeId: string): string => `link_put:${ctUserId}:${ehEmployeeId}`;
+export const linkReplacedKey = (ctUserId: number, ehEmployeeId: string): string => `link_replaced:${ctUserId}:${ehEmployeeId}`;
+
 /** The ids of everyone the admin left out of the sync (#312), less anyone included again. */
 export const NOT_INCLUDED_SQL = "SELECT ct_user_id FROM not_included WHERE ended_at IS NULL";
 

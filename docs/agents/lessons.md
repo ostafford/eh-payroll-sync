@@ -56,6 +56,7 @@ back. To count them: `grep -c '^- \[' docs/agents/lessons.md`.
 
 ## The list
 
+- [timing] [database] When a new choice replaces an older one, compare their times instead of trusting that the older row was deleted, and check what a second run does after stopping between any two statements. A new hire's `pending_link` row stays after they're created, so an unlink cut off before deleting it, then run again, would have created them in EH a second time. (#312, 2027-01-02)
 - [setup] [testing] When you save what a screen holds, test undo and move after every kind of pick, and read back what was saved. Undoing a link cleared the link but not its detail picks, so the row was saved as a "don't link" nobody gave, which on the next run would have released the person to be created in EH a second time. (#311, 2027-01-02)
 - [security] [setup] When a tool approves something for clients, check it against what clients already have, not against the copy being approved. Signing checked a new key against the new release's own list, so it reported success on a release every installed page would refuse. (#306, 2027-01-02)
 - [timing] [database] When a marker says "this row should exist", write the row first, and before calling the row missing, read it again after seeing the marker. The Worker read the row, then the marker, so a first save landing between the two looked like lost settings and would have stopped a healthy sync with an alert. (#305, 2027-01-02)

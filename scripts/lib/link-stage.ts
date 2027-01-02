@@ -410,7 +410,7 @@ export async function runLinkStage(deps: LinkStageDeps): Promise<LinkStageOutcom
   deps.print(`Saved: ${what}.`);
   if (displaced.length) {
     deps.print(
-      `${peopleCount(displaced.length)} who ${displaced.length === 1 ? "isn't" : "aren't"} active in Connecteam had an EH employee you linked to someone else, so ${displaced.length === 1 ? "their link" : "those links"} came off the Link list.`,
+      `${peopleCount(displaced.length)} who ${displaced.length === 1 ? "isn't" : "aren't"} active in Connecteam${displaced.some((id) => input.notIncluded?.has(id)) ? ", or left out of the sync," : ""} had an EH employee you linked to someone else, so ${displaced.length === 1 ? "their link" : "those links"} came off the Link list.`,
     );
   }
   sayUndecided();

@@ -50,7 +50,8 @@ export async function postPartFilled(deps: PartFilledDeps): Promise<void> {
   for (const waiting of await deps.store.listPartFilled(now - PART_FILLED_WAIT_MS)) {
     const { ctUserId, since } = waiting;
     const user = await deps.ct.getUser(ctUserId);
-    if (user.outcome !== "ok") return; // Connecteam is down: the next tick tries again.
+    if (user.outcome === "retryable") return; // Connecteam is down: the next tick tries again.
+    if (user.outcome === "error") continue;
     if (user.data) {
       const person = { ctUserId, firstName: user.data.firstName, lastName: user.data.lastName };
       const key = await noticeKey("part_filled", ctUserId, [String(since)]);

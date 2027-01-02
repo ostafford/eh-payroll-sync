@@ -66,7 +66,7 @@ import {
   type LinkBlockContext,
   type PersonRef,
 } from "./messages.js";
-import { runPreCreateCheck, existingMatchDetail, compareKeys, isTerminated, type ExistingMatch, type MatchKey } from "./precheck.js";
+import { runPreCreateCheck, existingMatchDetail, compareKeys, isTerminated, unlinkedDetail, type ExistingMatch, type MatchKey } from "./precheck.js";
 import { advanceCycle, directManagerUserId, MANAGER_ESCALATION_CYCLE } from "./cycles.js";
 import { payloadHash } from "./canonical.js";
 import {
@@ -110,8 +110,8 @@ import {
   CORRECTION_NOTICE_DEDUPE_MS,
   NO_EMPLOYEE,
 } from "./notices.js";
-import type { ArchivedGateway, Baseline, EmployeeLink, LinkGateway, RollupGateway, RollupKind, SyncGateway, SyncOutcomeLabel } from "./gateway.js";
-import { hasSyncedBefore, inEhThroughSync, isConfirmedPair } from "./linking.js";
+import type { ArchivedGateway, Baseline, EmployeeLink, LinkGateway, PendingLink, RollupGateway, RollupKind, SyncGateway, SyncOutcomeLabel, Unlinked } from "./gateway.js";
+import { hasSyncedBefore, inEhThroughSync, isConfirmedPair, linkPutKey, linkReplacedKey } from "./linking.js";
 import { inBurst } from "./rollup.js";
 import { notePartFilled } from "./waiting.js";
 
@@ -186,14 +186,12 @@ async function attemptSync(job: SyncJob, deps: SyncDeps): Promise<SyncJobOutcome
   // The undecided mark is read before both: one the admin clears by deciding
   // while this job runs must hold them, not create them (#264).
   const markedUndecided = await deps.store.isUndecided(ctUserId);
-  const pending = await deps.store.getPendingLink(ctUserId);
+  const onList = await deps.store.getPendingLink(ctUserId);
   const link = await deps.store.getEmployeeLink(ctUserId);
-  const pair = isConfirmedPair(pending, link) ? pending : null;
   // Read after the row, so one read just before they were unlinked isn't acted on (#312).
-  const unlinkedFrom = await deps.store.unlinkedFrom(ctUserId);
-  if (unlinkedFrom !== null && pending === null) {
-    return { status: "skipped", reason: "unlinked: waiting for the admin to link them again or mark them a new hire" };
-  }
+  const unlinked = await deps.store.unlinkedFrom(ctUserId);
+  const pending = decidedSince(onList, unlinked);
+  const pair = isConfirmedPair(pending, link) ? pending : null;
 
   // A confirmed pair links only when its turn comes (#258, ADR-0018),
   // whatever queued the job. Until then the job ends here, before it asks
@@ -229,7 +227,7 @@ async function attemptSync(job: SyncJob, deps: SyncDeps): Promise<SyncJobOutcome
   // An earlier job may have died while writing their address, leaving it blank
   // in EH. Checked before anything about the person can end this job: they may
   // since have undone the edit, or been deleted or left out of the sync.
-  if (link?.linkedAt) {
+  if (link?.linkedAt && !unlinked) {
     const stop = await checkInterruptedAddressWrite(deps, link, now);
     if (stop) return stop;
   }
@@ -267,6 +265,17 @@ async function attemptSync(job: SyncJob, deps: SyncDeps): Promise<SyncJobOutcome
     });
     await deps.store.appendSyncLog({ ctUserId, at: now(), outcome: "excluded", detail });
     return { status: "excluded", reason: detail };
+  }
+
+  // Unlinked (#312): nothing until the admin decides, and a new hire still
+  // waits for approval, as the daily recheck runs Held people as if approved.
+  // After the checks above, so someone archived or left out isn't left waiting.
+  if (unlinked && (pending === null || (!pair && !(await deps.store.hasBeenApproved(ctUserId))))) {
+    if (link?.lastOutcome === "excluded") {
+      await deps.store.saveEmployeeLink({ ctUserId, ehEmployeeId: null, lastSyncedTs: eventTimestamp, lastPayloadHash: null, lastOutcome: "existing_match" });
+      await deps.store.appendSyncLog({ ctUserId, at: now(), outcome: "existing_match", detail: unlinkedDetail(unlinked.ehEmployeeId) });
+    }
+    return { status: "skipped", reason: "unlinked: waiting for the admin's decision, or for a new hire's approval" };
   }
 
   // Per-employee pay rate (issue #42): only when the client opted in via
@@ -382,11 +391,11 @@ async function attemptSync(job: SyncJob, deps: SyncDeps): Promise<SyncJobOutcome
   let prefetched: EhEmployee | null | undefined;
   // Unlinked, then marked a new hire (#312): while the old record still has
   // their Payroll ID, a sync would write over it.
-  if (unlinkedFrom !== null) {
+  if (unlinked) {
     const found = await deps.eh.getByExternalId(matchKey);
     if (found.outcome !== "ok") return ehRetry(found);
     prefetched = found.data;
-    if (found.data && String(found.data.id) === unlinkedFrom) {
+    if (found.data && String(found.data.id) === unlinked.ehEmployeeId) {
       const keys = compareKeys(mapped.payload, found.data);
       return holdExisting(deps, {
         person,
@@ -400,7 +409,7 @@ async function attemptSync(job: SyncJob, deps: SyncDeps): Promise<SyncJobOutcome
           },
         ],
         storedEhEmployeeId: null,
-        notes: [stillHasPayrollIdHint(unlinkedFrom)],
+        notes: [stillHasPayrollIdHint(unlinked.ehEmployeeId)],
         eventTimestamp,
         now: now(),
       });
@@ -522,11 +531,16 @@ async function attemptSync(job: SyncJob, deps: SyncDeps): Promise<SyncJobOutcome
       ehEmployeeId = step.ehEmployeeId;
       keyToStore = matchKey;
       // Before their row is saved: until then it can't hold an EH employee again.
-      if (unlinkedFrom !== null) await deps.store.clearUnlinked(ctUserId);
+      if (unlinked) await deps.store.clearUnlinked(ctUserId);
     }
   }
 
   return settle(deps, { link, user, person, hash, decision, ehEmployeeId, keyToStore, eventTimestamp, now });
+}
+
+/** Their Link list answer, unless it's from before they were unlinked (#312): one left by an unlink cut off partway says nothing now. */
+function decidedSince(pending: PendingLink | null, unlinked: Unlinked | null): PendingLink | null {
+  return pending && unlinked && pending.confirmedAt < unlinked.at ? null : pending;
 }
 
 /** What a sync carries from the start of its job to {@link settle}. */
@@ -1052,8 +1066,8 @@ async function makeLink(
   // When the EH employee already carries this Payroll ID (a retry after the
   // write, or set by hand), they're already synced: nothing to write. A
   // marker set after our own write tells the two apart for the Link notice.
-  const wroteKey = `link_put:${ctUserId}:${ehEmployeeId}`;
-  const replacedKey = `link_replaced:${ctUserId}:${ehEmployeeId}`;
+  const wroteKey = linkPutKey(ctUserId, ehEmployeeId);
+  const replacedKey = linkReplacedKey(ctUserId, ehEmployeeId);
   if (!byPayrollId.data) {
     const target = await deps.eh.getEmployee(ehEmployeeId);
     if (target.outcome !== "ok") return ehRetry(target);
@@ -1668,8 +1682,15 @@ export async function handleDeadLetter(
 ): Promise<void> {
   const now = deps.now ?? Date.now;
   // A confirmed pair still waiting its turn sends no message, whatever failed (#258).
-  const pending = await deps.store.getPendingLink(job.ctUserId);
-  if (await deps.store.isNotIncluded(job.ctUserId)) return;
+  const unlinked = await deps.store.unlinkedFrom(job.ctUserId);
+  const pending = decidedSince(await deps.store.getPendingLink(job.ctUserId), unlinked);
+  // Unlinked, or left out, while it was failing (#312): only an address that may be blank in EH still matters.
+  if (unlinked && pending === null) return;
+  if (await deps.store.isNotIncluded(job.ctUserId)) {
+    const marker = await readAddressMarker(deps.store, job.ctUserId);
+    if (marker > 0) await postAddressLost(deps, job.ctUserId, marker, now());
+    return;
+  }
   if (isConfirmedPair(pending, await deps.store.getEmployeeLink(job.ctUserId)) && !(await deps.store.mayLinkNow(job.ctUserId))) return;
 
   const detail = `every retry failed, so the cause outlasted a short blip (trigger "${job.reason}")`;

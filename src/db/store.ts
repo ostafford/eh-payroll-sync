@@ -18,6 +18,7 @@ import type {
   RollupKind,
   SyncGateway,
   SyncLogEntry,
+  Unlinked,
 } from "../sync/gateway.js";
 import type { OnboardingStateRow } from "../cron/sweep.js";
 import type { OnboardingAssignment } from "../connecteam/types.js";
@@ -111,18 +112,16 @@ export class SyncStore implements SyncGateway, LinkGateway, RollupGateway, Archi
     return rows.map(toEmployeeLink);
   }
 
-  /** Every Held employee, least recently updated first (#155), less the pairs whose turn to link hasn't come (#258) people known to be archived (#263), and anyone left out or unlinked and not decided on since (#312): their job would do nothing. */
+  /** Every Held employee, least recently updated first (#155), less the pairs whose turn to link hasn't come (#258), people known to be archived (#263), and anyone left out (#312). */
   async listHeldLinks(): Promise<number[]> {
     const rows = await this.#db
       .select({ ctUserId: employeeMap.ctUserId })
       .from(employeeMap)
       .where(eq(employeeMap.lastOutcome, "existing_match"))
       .orderBy(asc(employeeMap.updatedAt), asc(employeeMap.ctUserId));
-    const { results: byAdmin } = await this.#raw
-      .prepare(`${NOT_INCLUDED_SQL} UNION SELECT ct_user_id FROM unlinked_from WHERE ct_user_id NOT IN (SELECT ct_user_id FROM pending_link)`)
-      .all<{ ct_user_id: number }>();
-    const leftOut = new Set([...pairsWaitingTheirTurn(await this.readLinkList()), ...(await this.listArchived()), ...byAdmin.map((r) => r.ct_user_id)]);
-    return rows.map((r) => r.ctUserId).filter((id) => !leftOut.has(id));
+    const { results: notIncludedRows } = await this.#raw.prepare(NOT_INCLUDED_SQL).all<{ ct_user_id: number }>();
+    const skipped = new Set([...pairsWaitingTheirTurn(await this.readLinkList()), ...(await this.listArchived()), ...notIncludedRows.map((r) => r.ct_user_id)]);
+    return rows.map((r) => r.ctUserId).filter((id) => !skipped.has(id));
   }
 
   async moveHeldToBack(ctUserId: number): Promise<void> {
@@ -298,9 +297,13 @@ export class SyncStore implements SyncGateway, LinkGateway, RollupGateway, Archi
     return row !== undefined;
   }
 
-  async unlinkedFrom(ctUserId: number): Promise<string | null> {
-    const [row] = await this.#db.select({ from: unlinkedFrom.ehEmployeeId }).from(unlinkedFrom).where(eq(unlinkedFrom.ctUserId, ctUserId)).limit(1);
-    return row?.from ?? null;
+  async unlinkedFrom(ctUserId: number): Promise<Unlinked | null> {
+    const [row] = await this.#db
+      .select({ ehEmployeeId: unlinkedFrom.ehEmployeeId, at: unlinkedFrom.unlinkedAt })
+      .from(unlinkedFrom)
+      .where(eq(unlinkedFrom.ctUserId, ctUserId))
+      .limit(1);
+    return row ?? null;
   }
 
   async clearUnlinked(ctUserId: number): Promise<void> {
