@@ -190,7 +190,7 @@ export async function reviewFields(raw: any[], picks: FieldPicks, io: PickerIo):
       }
       io.print(
         `  ${p.mark.warn} ${text}`,
-        `  That doesn't say "${choice.field.name}" holds the EH External IDs, so it isn't used. Pick another field, or skip to use their Connecteam User ID.`,
+        `  That doesn't say "${choice.field.name}" holds the EH External IDs, so it isn't used. Pick another field, or use their Connecteam User ID.`,
       );
       current = undefined;
     }
@@ -394,6 +394,6 @@ function choiceLabel(spec: FieldSpec, c: Choice, p: Palette): string {
     return `Use profile ${p.ct(`"${spec.profile.label}"`)} (Connecteam profile - may be a preferred name, not the legal one)`;
   }
   if (c.kind === "create") return `Create a new ${p.ct(`"${spec.name}"`)} field in Connecteam`;
-  if (spec.target.kind === "payrollId") return "Skip: use their Connecteam User ID";
+  if (spec.target.kind === "payrollId") return "Use their Connecteam User ID (recommended)";
   return "Skip: the sync won't use this field";
 }

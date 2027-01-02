@@ -107,7 +107,7 @@ export const FIELD_SPEC: FieldSpec[] = [
   // already set EH's External IDs, and then checked against EH's data: the
   // wrong one (often the EH Employee ID) would re-key everyone.
   { name: EXTERNAL_ID_ROW, match: /external\s*id/i, group: "Identity", create: false,
-    about: "The EH External ID each employee already has, set by another system and copied into Connecteam. Skip to use their Connecteam User ID.",
+    about: "The EH External ID each employee already has, set by another system and copied into Connecteam.",
     ct: { type: "str", numberNote: "A number field drops leading zeros, so an External ID like 007421 would no longer match EH.", ...adminSet(PERSONAL) },
     target: { kind: "payrollId" } },
 

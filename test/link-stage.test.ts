@@ -103,6 +103,29 @@ describe("runLinkStage", () => {
     );
   });
 
+  it.each([
+    { from: "userId" as const, says: "Matching on: Connecteam User ID → EH External ID" },
+    {
+      from: { customFieldId: 77, name: "Old payroll number" },
+      says: 'Matching on: "Old payroll number" → EH External ID (User ID if blank)',
+    },
+    { from: { customFieldId: 77 }, says: "Matching on: Connecteam field 77 → EH External ID (User ID if blank)" },
+  ])("names the match in use in the header, on screen and in the printed list: $says (#259)", async ({ from, says }) => {
+    let screenLines: string[] = [];
+    let table: string[] = [];
+    const s = stage([], {
+      load: async () => data({ payrollIdFrom: from }),
+      drive: async (screen) => {
+        screenLines = screen.render({ columns: 160, rows: 30, color: false });
+        table = screen.table({ columns: 160, color: false });
+        return "cancel";
+      },
+    });
+    await s.run();
+    expect(screenLines.slice(0, 3).map((l) => l.trim())).toContain(says);
+    expect(table[0]).toBe(says);
+  });
+
   it("writes nothing when the admin cancels", async () => {
     const s = stage([], { drive: async () => "cancel" });
     await expect(s.run()).resolves.toBe("cancelled");

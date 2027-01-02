@@ -158,7 +158,9 @@ Connecteam when the webhook is registered (step 5). → **`CT_WEBHOOK_SECRET`**
 The sync reads 27 custom fields (`docs/connecteam-field-checklist.md`; the award
 dropdown is §3). The field check shows one table: each field the sync needs,
 the client's Connecteam field for it, and a status (matched by name, missing,
-wrong type, options to map, more than one match…), grouped by area. It then
+wrong type, options to map, more than one match…), grouped by area. The **EH
+External ID** row has its own block at the top: it's how each person is matched
+between the two systems. It keeps its row number (5). The check then
 offers to fix each problem in turn, or change any row by number: pick another
 field, use the profile name (legal-name fields only), create one, skip it
 (optional fields only), or map dropdown options. Finishing saves every match by
@@ -1442,7 +1444,10 @@ normal throughout.
    employee**, never an overwrite.
 2. **Link stage:** `./scripts/setup-wizard.sh --stage link`. It runs the
    pre-go-live check first, then the Link list, with the admin on a
-   screen-share. Employees who already synced aren't listed. Two rows need no
+   screen-share. The header names the match in use, such as "Matching on:
+   Connecteam User ID → EH External ID": check it's the one you expect before
+   linking anyone. It reads the field map on this computer, not the live one,
+   and anyone already synced or linked keeps the Payroll ID stored then. Employees who already synced aren't listed. Two rows need no
    choice:
    - **already matched by Payroll ID**: the EH employee already carries this
      person's Payroll ID. Nothing to link; nothing about them changes.

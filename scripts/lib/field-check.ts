@@ -10,7 +10,7 @@
  */
 import { AWARD_FIELD_NAME, findAwardField } from "./award-field.js";
 import { compatibleType, hintOf, optionsOf, resolveField, type FieldPicks, type OptionMap } from "./field-resolve.js";
-import { FIELD_SPEC, requiredForSync, type FieldSpec, type Group } from "./field-spec.js";
+import { EXTERNAL_ID_ROW, FIELD_SPEC, requiredForSync, type FieldSpec, type Group } from "./field-spec.js";
 import { palette, wrap } from "./terminal-text.js";
 
 /** "optional": only used if the client has it, never created (#118). */
@@ -283,7 +283,8 @@ const CT_W = 28;
 
 /**
  * The combined field check's table: what Employment Hero needs, the client's
- * Connecteam field for it, and a status, grouped by area. Employment Hero names
+ * Connecteam field for it, and a status, grouped by area. The EH External ID
+ * has its own block on top (#259): it decides who is who. Employment Hero names
  * are purple, Connecteam fields cyan, changes yellow (when `color`).
  */
 export function renderFieldCheck(rows: CheckRow[], opts: RenderOptions): string {
@@ -353,20 +354,31 @@ export function renderFieldCheck(rows: CheckRow[], opts: RenderOptions): string 
     `${indent}${p.bold(eh("Employment Hero needs".padEnd(EH_W)))} ${p.bold(ct("Your Connecteam field".padEnd(CT_W)))} ${p.bold("Status")}`,
     `${indent}${dim("─".repeat(EH_W))} ${dim("─".repeat(CT_W))} ${dim("─".repeat(20))}`,
   ];
-  let group = "";
-  let n = 0;
-  for (const r of rows) {
-    if (r.group !== group) {
-      group = r.group;
-      lines.push("", p.bold(group));
-    }
-    const num = opts.numbered && r.group !== "Award" ? `${String(++n).padStart(4)}) ` : " ".repeat(numW);
+  const pushRow = (r: CheckRow): void => {
+    // The picker reads a number as the field's place in `rows`, wherever it's drawn.
+    const num = opts.numbered && r.group !== "Award" ? `${String(rows.indexOf(r) + 1).padStart(4)}) ` : " ".repeat(numW);
     const mark = `${markOf(r)}${" ".repeat(Math.max(1, markW - p.markWidth))}`;
     lines.push(`${num}${mark}${eh(r.name.padEnd(EH_W))} ${yours(r)} ${statusOf(r)}`);
     if (opts.explain !== false && !isOk(r) && !notUsed(r) && r.result.status !== "toCreate") {
       const { why, fix } = explain(r);
       lines.push(...wrap(`        Why: ${why}`, WIDTH, " ", "        "), ...wrap(`        Fix: ${fix}`, WIDTH, " ", "        "));
     }
+  };
+
+  const idRow = rows.find((r) => r.name === EXTERNAL_ID_ROW);
+  if (idRow) {
+    lines.push("", p.bold("WHO IS WHO: how each person is matched between the two systems"));
+    pushRow(idRow);
+    lines.push(`${indent}${dim("─".repeat(EH_W + CT_W + 22))}`);
+  }
+  let group = "";
+  for (const r of rows) {
+    if (r === idRow) continue;
+    if (r.group !== group) {
+      group = r.group;
+      lines.push("", p.bold(group));
+    }
+    pushRow(r);
   }
 
   const s = summarise(rows);
