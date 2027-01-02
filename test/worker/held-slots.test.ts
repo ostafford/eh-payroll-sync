@@ -10,6 +10,7 @@ import { runRecheck } from "../../src/cron/recheck.js";
 import { SyncStore } from "../../src/db/store.js";
 import { EhPayrollClient } from "../../src/eh/client.js";
 import { loadFieldMap } from "../../src/mapping/loader.js";
+import { buildStatusRoster, runStatusDigestNow } from "../../src/status/service.js";
 import { dispatchBatch, runSyncJob, type SyncDeps } from "../../src/sync/consumer.js";
 import type { SyncJob } from "../../src/sync/job.js";
 import { releaseLinkingSql } from "../../scripts/lib/link-changes.js";
@@ -154,6 +155,55 @@ describe("someone archived in Connecteam (#263)", () => {
     w.archived.clear();
     await w.recheck();
     expect((await health()).pendingLinks).toBe(2);
+  });
+
+  it("Held: isn't waiting on the admin in the digest, /status or /health, and is again once unarchived (#298)", async () => {
+    await hold([1, 2]);
+    const w = world([1, 2]);
+    const surfaces = async () => {
+      w.alerts.length = 0;
+      await runStatusDigestNow({ store, ct: w.deps.ct, adminChannelId: "chan-1" });
+      const status = await buildStatusRoster({ store, ct: w.deps.ct });
+      const { held, waitingAdmin, ready } = await health();
+      return { digest: w.alerts.join("\n"), status, ops: { held, waitingAdmin, ready } };
+    };
+    await w.recheck();
+    const before = await surfaces();
+    expect(before.digest).toContain("2 of 2 employees need attention");
+    expect(before.ops).toEqual({ held: 2, waitingAdmin: 2, ready: 0 });
+
+    w.archived.add(1);
+    await w.recheck();
+    const during = await surfaces();
+    expect(during.digest).toContain("1 of 1 employees need attention");
+    expect(during.digest).not.toContain("Connecteam user 1 ");
+    expect(during.status.employees.map((e) => e.ctUserId)).toEqual([2]);
+    expect(during.status.counts).toMatchObject({ waitingAdmin: 1, ready: 0 });
+    expect(during.ops).toEqual({ held: 1, waitingAdmin: 1, ready: 0 });
+
+    w.archived.clear();
+    await w.recheck({ run: false });
+    const after = await surfaces();
+    expect(after.digest).toBe(before.digest);
+    expect(after.status.employees).toEqual(before.status.employees);
+    expect(after.ops).toEqual(before.ops);
+  });
+
+  it("Ready, Broken, in a Correction cycle or with an EH follow-up: keeps their state (#298)", async () => {
+    const saved = { ehEmployeeId: "555", lastSyncedTs: 1, lastPayloadHash: "h" };
+    for (const [ctUserId, lastOutcome] of [[1, "ok"], [2, "correction"], [3, "follow_up"]] as const) {
+      await store.saveEmployeeLink({ ctUserId, ...saved, lastOutcome });
+    }
+    await hold([4]);
+    await store.appendSyncLog({ ctUserId: 4, at: 1, outcome: "dead_letter", detail: "retries exhausted" });
+    const states = async () => (await buildStatusRoster({ store, ct: world([1, 2, 3, 4]).deps.ct })).employees.map((e) => e.state);
+    const before = await states();
+    expect(before).toEqual(["ready", "waiting_on_employee", "waiting_on_admin", "broken"]);
+
+    for (const id of range(1, 4)) await store.markArchived(id, 2);
+    expect(await states()).toEqual(before);
+    // Broken is how they show, but they're Held too, and that count drops them.
+    expect(await health()).toMatchObject({ ready: 1, waitingEmployee: 1, waitingAdmin: 1, broken: 1, held: 0 });
   });
 
   it("unarchived: the next recheck queues a Held person again", async () => {

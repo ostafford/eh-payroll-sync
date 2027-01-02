@@ -12,8 +12,8 @@
 import type { ConnecteamClient } from "../connecteam/client.js";
 import type { StatusGateway } from "../sync/gateway.js";
 import {
-  deriveRosterEntry,
   leftOutLabel,
+  rosterEntries,
   summarizeRoster,
   type RosterCounts,
   type RosterEntry,
@@ -42,15 +42,15 @@ export interface StatusRoster {
 }
 
 /**
- * One entry per person the sync has ever touched. Names are fetched from
+ * One entry per person the sync has ever touched, less archived Held people
+ * (see rosterEntries). Names are fetched from
  * Connecteam best-effort, and only for anyone not `ready` - a `ready` roster of
  * any real size would otherwise mean one Connecteam call per employee on every
  * request for a name nobody asked to see (the state + reasons + ids are enough
  * for a fully-synced person).
  */
 export async function buildStatusRoster(deps: Pick<StatusDeps, "store" | "ct" | "exclude">): Promise<StatusRoster> {
-  const rows = await deps.store.listRosterRows();
-  const entries = rows.map(deriveRosterEntry);
+  const entries = rosterEntries(await deps.store.listRosterRows());
 
   const employees: StatusEmployee[] = [];
   for (const entry of entries) {

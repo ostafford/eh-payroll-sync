@@ -657,7 +657,7 @@ effect). Holding and expiry are from Cloudflare's Queues docs.
 | `ops.webhookRejected` | `user_updated` deliveries rejected (`401`) | anything `> 0` = a `secretKey` mismatch |
 | `ops.ready` / `ops.waitingEmployee` / `ops.waitingAdmin` / `ops.broken` | sync-status roster counts — see below | `waitingAdmin` or `broken` staying above `0` for a while |
 | `ops.leftOut` | employees left out of the sync by choice (`rules.exclude`, e.g. Employee Status `Volunteer`): no EH record, no message | nothing to act on; a jump nobody expected = check the field map's `rules.exclude` |
-| `ops.linked` / `ops.held` / `ops.pendingLinks` | Linked employees, Held employees, and links confirmed in the link stage but not made yet (the Link list; people the sync has found archived in Connecteam aren't counted until they're unarchived) | counts only, never an alert; `held` staying above `0` = resolve them in the setup wizard's link stage |
+| `ops.linked` / `ops.held` / `ops.pendingLinks` | Linked employees, Held employees, and links confirmed in the link stage but not made yet (the Link list). People the sync has found archived in Connecteam aren't in `held` or `pendingLinks` until they're unarchived | counts only, never an alert; `held` staying above `0` = resolve them in the setup wizard's link stage |
 
 Full request / queue / sweep detail is in the Cloudflare **Workers Logs** for the
 Worker — one JSON line per event, every line passed through `src/redact.ts` first.
@@ -713,6 +713,13 @@ Each entry is one of:
 | `waiting_on_employee` | an open Correction cycle — `reasons` names the field(s), `cycleCount` counts attempts |
 | `waiting_on_admin` | synced with safe defaults, but EH still needs a payroll admin to finish something by hand; or a **Held employee** — `reasons` reads "held on approval: may already be in EH as N; resolve it in the setup wizard's link stage" |
 | `broken` | a job for this person dead-lettered — `reasons` says it isn't the employee's data, points to the System alert, and says to retry by editing their profile in Connecteam; or an identity collision — `reasons` carries the collision detail |
+
+A **Held employee** who is then archived in Connecteam isn't listed here, in the
+digest or in `ops.waitingAdmin`, because the link stage hides archived people and
+there's nothing to resolve. It starts once a job finds them archived (the daily
+recheck runs one for each Held employee, at most 20 a day). If they're unarchived,
+the next daily recheck lists them again as they were. Archiving changes nothing
+for anyone else: someone `waiting_on_admin` for an item to finish in EH stays listed.
 
 **Honest limit.** `ready` means EH **accepted** every value sent and reports the
 record payroll-ready — not that the values are **truthful**. EH validates
