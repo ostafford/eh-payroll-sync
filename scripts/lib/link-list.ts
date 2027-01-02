@@ -113,7 +113,7 @@ export interface LinkRow {
   suggestion: string | null;
   /** The EH employees the admin chooses between, or the one a Link-list row points at, re-checked. */
   candidates: LinkCandidate[];
-  /** A Held employee, someone left undecided, or someone with no match or only close names, also offers "New hire". */
+  /** A Held employee, someone left undecided, or someone with no match or a close name, also offers "New hire". */
   newHireChoice?: true;
   /** Nobody in EH matches, and the admin hasn't yet said they're new (#311). */
   unasked?: true;
@@ -351,9 +351,9 @@ function classify(ix: Index, u: LinkCtUser): Omit<LinkRow, "pack"> {
   if (candidates.length === 1 && first.reasons.length === 0 && !earlier.undecided && !earlier.dontLink) {
     return { ctUserId, kind: "matched", suggestion: first.ehEmployeeId, candidates: [] };
   }
-  // With only close names, "new hire" is as likely an answer, and a second choice means Enter alone can't link one.
-  const onlyClose = candidates.every((c) => c.reasons.some((x) => CLOSE.includes(x)));
-  return { ctUserId, kind: "choice", suggestion: null, candidates, ...earlier, ...(onlyClose ? { newHireChoice: true } : {}) };
+  // Beside a close name, "new hire" is as likely an answer, and a second choice means Enter alone can't link one.
+  const hasClose = candidates.some((c) => c.reasons.some((x) => CLOSE.includes(x)));
+  return { ctUserId, kind: "choice", suggestion: null, candidates, ...earlier, ...(hasClose ? { newHireChoice: true } : {}) };
 }
 
 /** The link list's rows for everyone not already synced, plus how many EH employees nobody matched. */

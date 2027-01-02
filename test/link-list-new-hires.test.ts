@@ -40,6 +40,7 @@ describe("close names on the link list", () => {
       ctUsers: [ct(1, "Bill", "Turner", "family@example.com")],
       ehEmployees: [eh("50", "Anna", "Turner", "family@example.com"), eh("51", "William", "Turner", null)],
     });
+    expect(bill!.newHireChoice).toBe(true);
     expect(bill!.candidates).toEqual([
       { ehEmployeeId: "50", reasons: ["nameDiffers"] },
       { ehEmployeeId: "51", reasons: ["closeName"] },

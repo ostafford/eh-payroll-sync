@@ -83,6 +83,34 @@ describe("two people matched to the same EH employee", () => {
   });
 });
 
+describe("x on someone nobody in EH matches", () => {
+  it("doesn't release them to be created: they're still held until marked new", () => {
+    const s = press(screen(), "<down>", "x");
+    expect(s.undecided()).toEqual([2, 3]);
+    expect(s.answers()).toEqual([]);
+  });
+
+  it("takes off a link made by search, and asks again", () => {
+    const s = press(screen(), "<down>", "/", ..."mitchel", "<return>");
+    expect(ehOf(s)[2]).not.toBe("off");
+    press(s, "<escape>", "<tab>", "<down>", "<down>", "x");
+    expect(s.undecided()).toContain(3);
+  });
+});
+
+describe("a link with details picked, then given up", () => {
+  const details: LinkScreenOptions = { details: () => [{ unit: "bank", label: "Bank account", fields: ["Bank account"] }], checks: () => ({ agree: [], differs: [] }) };
+
+  it("is no answer once undone, never a 'don't link' nobody gave", () => {
+    const s = press(screen(rows, details), "<down>", "/", ..."mitchel", "<return>");
+    press(s, "<down>", "<down>", "<down>", "<down>", "<return>", "<escape>");
+    expect(s.answers()).toMatchObject([{ ctUserId: 2, answer: "link", useConnecteam: ["bank"] }]);
+    press(s, "<up>", "u");
+    expect(s.undecided()).toContain(2);
+    expect(s.answers()).toEqual([]);
+  });
+});
+
 describe("answers put back on the next run", () => {
   const all: LinkAnswer[] = [
     { ctUserId: 2, answer: "link", ehEmployeeId: "51", externalIdToReplace: null, useConnecteam: null },

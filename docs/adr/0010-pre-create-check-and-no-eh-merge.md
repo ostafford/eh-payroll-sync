@@ -32,7 +32,8 @@ These are EH's own merge keys, made looser on purpose so a hand-entered record w
 - **Nobody is new until the admin says so (#311; amended 2027-01-02).** Someone the link stage can't find in EH is asked about too, and is held like anyone else left undecided until the admin marks them a new hire or links them. Before this they were created on approval, and an exact email or name is easily missed: a nickname, a new surname.
   - **Close names are suggested, never linked.** When no email match has the same or a close name, the link stage also suggests a nickname, a typo, a surname that's part of the other, names swapped, or a close first name with the same mobile. Each needs an answer, and "New hire" is always beside it, so Enter alone can't link one. The Pre-create check doesn't use them: it would hold genuine new hires for sharing a family's surname.
   - **Only while the list is being made.** The first save that finishes the stage records that in `sync_meta` (`link_list_done_at`). Someone who joins Connecteam after it is a new hire as before, on approval and on later runs of the stage, unless an EH employee might be them. Someone left undecided at that save stays held until answered.
-  - **Two people on one EH record** are shown at once, and the stage won't save until one is changed.
+  - **"Don't link" doesn't release them.** With nobody to not link, it would only mean they're created, so for someone with no match it does nothing: only a link or "New hire" settles it.
+  - **Two people on one EH record** are shown at once, and the stage won't save until one is changed. When the other one is no longer active in Connecteam, so isn't on the screen, their saved link comes off the list instead.
 
 ### Each answer is saved as it's given
 

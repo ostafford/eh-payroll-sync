@@ -363,10 +363,9 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
     return new Map([...byEh].filter(([, who]) => who.length > 1));
   };
   /** The rows linked to the same EH employee as row i. */
-  const clashesWith = (i: number): number[] => {
-    const eh = linkedEh(i);
-    return eh === null ? [] : rows.flatMap((_, j) => (j !== i && linkedEh(j) === eh ? [j] : []));
-  };
+  const clashesWith = (i: number): number[] => (clashes().get(linkedEh(i) ?? "") ?? []).filter((j) => j !== i);
+  /** Nobody in EH matches and the admin is asked: only a link or "new hire" settles it, as "don't link" would leave them to be created (#311). */
+  const mustSayNew = (i: number) => rows[i]!.kind === "newHire" && rows[i]!.newHireChoice === true;
   /** A pair whose details differ and whose choices weren't made with a Baseline yet. */
   const detailsUnchosen = (i: number) => detailsOf(i).length > 0 && rows[i]!.saved?.hasBaseline !== true;
   /**
@@ -520,6 +519,8 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
     rows.flatMap((r, i): LinkAnswer[] => {
       if (!chosen.has(i) && !edited.has(i) && !replaceChoice.has(i)) return [];
       const d = linkDecision(i);
+      // Picks left from a link since undone or moved away: nobody said "don't link".
+      if (!chosen.has(i) && !d.onList) return [];
       const none = { ctUserId: r.ctUserId, ehEmployeeId: null, externalIdToReplace: null, useConnecteam: null };
       if (!d.onList) return [{ ...none, answer: "dont_link" }];
       if (d.ehEmployeeId === null) return [{ ...none, answer: "new_hire" }];
@@ -541,6 +542,7 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
       const i = rowOf.get(a.ctUserId);
       if (i === undefined || rows[i]!.kind === "alreadySynced") continue;
       const { ctUserId } = a;
+      if (a.answer === "dont_link" && mustSayNew(i)) continue;
       if (a.answer !== "link") {
         chosen.set(i, a.answer === "new_hire" ? { ctUserId, onList: true, ehEmployeeId: null } : { ctUserId, onList: false });
         continue;
@@ -959,6 +961,7 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
       } else if (str === "c" && clashing.size) cursor = Math.max(0, visible().indexOf(Math.min(...clashing)));
       else if (str === "c") [confirming, saveScroll] = [true, { top: 0, page: 1 }];
       else if (i === undefined) return null;
+      else if (str === "x" && mustSayNew(i)) undo(i);
       else if (str === "x") {
         chosen.set(i, { ctUserId: rows[i]!.ctUserId, onList: false });
         if (!showAll) cursor = nextUnreviewed();
@@ -1055,7 +1058,7 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
           else if (r.kind === "alreadySynced" && r.suggestion) out.push(`  ${p.dim("Matched by Payroll ID")}`, ehLine(r.suggestion, "    "), ...hintAgrees(r, r.suggestion));
           else {
             const choices = choicesOf(r);
-            if (r.kind === "newHire" && r.newHireChoice && !isLeftOut(i)) {
+            if (mustSayNew(i) && !isLeftOut(i)) {
               out.push(`    ${p.change("Nobody in Employment Hero matches.")} ${p.dim("Held on approval until you say.")}`);
               out.push(`    ${p.bold("Enter")} ${p.dim("they're a new hire")}   ${p.bold("/")} ${p.dim("they're already in EH: find them")}`);
             } else if (choices.length) {
@@ -1096,7 +1099,7 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
           else if (!settled && n === 1) parts.push(k("Enter", rows[i]!.candidates.some(linkable) ? "link" : "new hire"));
           if (!settled && n > 1) parts.push(k(`1–${n}`, "link"));
           parts.push(k("/", "search EH"));
-          if (mine?.onList !== false) parts.push(k("x", "don't link"));
+          if (mine?.onList !== false && !mustSayNew(i)) parts.push(k("x", "don't link"));
           if (mine) parts.push(k("u", "undo"));
         }
         parts.push(k("s", byPack ? "number order" : "sort by pack"), k("Tab", showAll ? "show to review" : "show everyone"), k("c", "confirm"));

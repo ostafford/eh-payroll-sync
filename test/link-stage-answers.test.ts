@@ -98,6 +98,17 @@ describe("a first run", () => {
   });
 });
 
+describe("someone linked to the EH employee of a saved pair that isn't on the screen (archived)", () => {
+  it("takes the archived person's pair off, says so, and holds them should they come back", async () => {
+    const s = stage(["1"], "save", { load: async () => data({ pendingLinks: [{ ctUserId: 99, ehEmployeeId: "52" }] }) });
+    await s.run();
+    expect(s.finalSql()).toContain("DELETE FROM pending_link WHERE ct_user_id IN (99);");
+    expect(s.finalSql()).toContain(undecided(99));
+    expect(s.out()).toMatch(/1 person who isn't active in Connecteam.*came off the Link list/);
+    expect(s.out()).toContain("3 people were left undecided");
+  });
+});
+
 describe("before the first deploy, with nobody put on the Link list", () => {
   const noMatch = () => data({ ehEmployees: [employee(52, "William", "Turner", "w.turner@example.com")] });
   const first = (yes: boolean, asked: string[] = []) =>
@@ -213,6 +224,50 @@ describe("answers saved as they're given", () => {
     });
     await s.run();
     expect(order).toEqual(["answer", "finish"]);
+  });
+
+  it("holds someone whose earlier \"don't link\" is undone, and keeps it that way for the next run", async () => {
+    const s = stage(["<tab>", "u"], "cancel", { load: async () => data({ dontLink: [2], undecided: [3, 4, 5] }) });
+    await s.run();
+    expect(s.savedSql().join("\n")).toContain(undecided(2));
+  });
+
+  it("records \"don't link\" again when it's undone and then given back", async () => {
+    const s = stage(["<tab>", "u", "x"], "save", { load: async () => data({ dontLink: [2], undecided: [3, 4, 5] }) });
+    await s.run();
+    expect(s.finalSql()).toContain(`SELECT value, 'dont_link', ${AT} FROM json_each('[2]')`);
+  });
+
+  it("clears a hold that may have been written though the write said it failed", async () => {
+    const s = stage(["1", "2", "<return>"], "save", { executeInBackground: async () => Promise.reject(new Error("timed out")) });
+    await s.run();
+    expect(s.finalSql()).toMatch(/DELETE FROM unlinked_user WHERE ct_user_id IN \(SELECT value FROM json_each\('\[2,3,4\]'\)\)/);
+  });
+
+  it("keeps the answers still waiting to be saved when the admin says no before the first deploy", async () => {
+    const sent: string[] = [];
+    const s = stage([], "save", {
+      beforeDeploy: { confirm: async () => false },
+      load: async () => data({ ehEmployees: data().ehEmployees.slice(1) }),
+      drive: async (screen, answered) => {
+        screen.press("<tab>", { name: "tab" });
+        screen.press(undefined, { name: "down" });
+        screen.press("x", { name: "x" });
+        void answered();
+        screen.press(undefined, { name: "down" });
+        screen.press("x", { name: "x" });
+        screen.press("c", { name: "c" });
+        return screen.press("y", { name: "y" }) as "save";
+      },
+      executeInBackground: async (sql) => {
+        await new Promise((r) => setTimeout(r, 10));
+        sent.push(sql);
+      },
+    });
+    await expect(s.run()).resolves.toBe("unconfirmed");
+    expect(sent.join("\n")).toContain("VALUES (2, 'dont_link'");
+    expect(sent.join("\n")).toContain("VALUES (3, 'dont_link'");
+    expect(s.out()).toContain("2 answers are saved");
   });
 
   it("writes none in a rehearsal", async () => {

@@ -203,8 +203,11 @@ async function writeOrRehearse(deps: LinkStageDeps, statements: string, would: s
  */
 function answerSaver(deps: LinkStageDeps, screen: LinkScreen, stored: readonly LinkAnswer[], alreadyMarked: ReadonlySet<number>) {
   let saved = screen.answers();
-  const toMark = screen.undecided().filter((id) => !alreadyMarked.has(id));
+  // Held from the first answer, whatever they're answered since: no answer takes effect until the stage is finished.
+  const asked = new Set(screen.undecided());
   const marked = new Set(alreadyMarked);
+  /** Also anyone a failed write may have marked all the same. */
+  const maybeMarked = new Set(alreadyMarked);
   let tried = false;
   let failed = false;
   let stopping = false;
@@ -213,7 +216,10 @@ function answerSaver(deps: LinkStageDeps, screen: LinkScreen, stored: readonly L
   const writeAll = async () => {
     for (let sql = pending(); sql !== null && !stopping; sql = pending()) {
       const now = screen.answers();
-      const mark = saveUnlinkedSql("undecided", toMark.filter((id) => !marked.has(id)), deps.now());
+      for (const id of screen.undecided()) asked.add(id);
+      const toMark = [...asked].filter((id) => !marked.has(id));
+      for (const id of toMark) maybeMarked.add(id);
+      const mark = saveUnlinkedSql("undecided", toMark, deps.now());
       tried = true;
       try {
         await deps.executeInBackground([mark, sql].filter((s) => s !== null).join("\n"));
@@ -242,14 +248,16 @@ function answerSaver(deps: LinkStageDeps, screen: LinkScreen, stored: readonly L
     async stop(): Promise<void> {
       stopping = true;
       await writing;
+      stopping = false;
     },
     /** Waits for the write in hand, then tries whatever is left once more. */
     async flush(): Promise<void> {
       await writing;
       await answered();
     },
-    /** Who the database has as undecided now. */
+    /** Who the database has as undecided now, and who it may have. */
     marked: marked as ReadonlySet<number>,
+    maybeMarked: maybeMarked as ReadonlySet<number>,
     count: () => saved.length,
     failed: () => failed,
     /** Whether `link_answer` may hold anything to clear. */
@@ -295,6 +303,12 @@ export async function runLinkStage(deps: LinkStageDeps): Promise<LinkStageOutcom
   }
   const decisions = screen.decisions();
   const decided = linkChanges(input.pendingLinks, decisions);
+  // A saved pair of someone not on the screen (archived) gives way to the person now linked to that EH employee:
+  // two rows for one EH employee would block a link (#311). They're held if they come back.
+  const shown = new Set(list.rows.map((r) => r.ctUserId));
+  const linkedNow = new Set(decisions.flatMap((d) => (d.onList && d.ehEmployeeId !== null ? [d.ehEmployeeId] : [])));
+  const displaced = input.pendingLinks.filter((p) => !shown.has(p.ctUserId) && p.ehEmployeeId !== null && linkedNow.has(p.ehEmployeeId)).map((p) => p.ctUserId);
+  decided.remove.push(...displaced);
   let undecided = screen.undecided();
   // Asked before anything is written, so a no leaves the list as it was.
   const askIfNobody = deps.beforeDeploy !== undefined && listSizeAfter(input.pendingLinks, decided) === 0;
@@ -305,6 +319,7 @@ export async function runLinkStage(deps: LinkStageDeps): Promise<LinkStageOutcom
   }
   if (askIfNobody && !(await deps.beforeDeploy!.confirm(emptyListQuestion(undecided.length)))) {
     deps.print("Nothing saved to the Link list, and nothing is live yet. Run the link stage again to add anyone already in EH.");
+    await saver.flush();
     sayKept();
     return "unconfirmed";
   }
@@ -330,13 +345,12 @@ export async function runLinkStage(deps: LinkStageDeps): Promise<LinkStageOutcom
   // mark taken off or replaced only after, so a script cut off partway leaves
   // nobody flagged free to be created. Someone not on the screen (archived)
   // keeps what they have.
-  const isMarked = saver.marked;
   const wasDontLink = new Set(data.dontLink);
-  const still = new Set(undecided);
+  const still = new Set([...undecided, ...displaced]);
   const dontLink = new Set(screen.dontLink());
-  const mark = saveUnlinkedSql("undecided", undecided.filter((id) => !isMarked.has(id)), at);
-  const keepDontLink = saveUnlinkedSql("dont_link", [...dontLink].filter((id) => !wasDontLink.has(id)), at);
-  const settled = list.rows.map((r) => r.ctUserId).filter((id) => (isMarked.has(id) || wasDontLink.has(id)) && !still.has(id) && !dontLink.has(id));
+  const mark = saveUnlinkedSql("undecided", [...undecided, ...displaced].filter((id) => !saver.marked.has(id)), at);
+  const keepDontLink = saveUnlinkedSql("dont_link", [...dontLink].filter((id) => !wasDontLink.has(id) || saver.maybeMarked.has(id)), at);
+  const settled = list.rows.map((r) => r.ctUserId).filter((id) => (saver.maybeMarked.has(id) || wasDontLink.has(id)) && !still.has(id) && !dontLink.has(id));
   const unmark = clearUnlinkedSql(settled);
   const marking = mark || keepDontLink || unmark ? ["record who is undecided or not to be linked"] : [];
   // Last, so a script cut off partway has everyone asked about again (#311).
@@ -384,6 +398,11 @@ export async function runLinkStage(deps: LinkStageDeps): Promise<LinkStageOutcom
     return "rehearsed";
   }
   deps.print(`Saved: ${what}.`);
+  if (displaced.length) {
+    deps.print(
+      `${peopleCount(displaced.length)} who ${displaced.length === 1 ? "isn't" : "aren't"} active in Connecteam had an EH employee you linked to someone else, so ${displaced.length === 1 ? "their link" : "those links"} came off the Link list.`,
+    );
+  }
   sayUndecided();
   // Someone taken off and left undecided is held instead.
   if (changes.remove.some((id) => !still.has(id))) {

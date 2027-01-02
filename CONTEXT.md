@@ -78,7 +78,7 @@ The confirmed pairs of a Connecteam user and an existing EH employee, which the 
 _Avoid_: match list, mapping
 
 **Close name**:
-A name that might be the same person's though it isn't the same: a nickname, a typo, a changed surname with the same mobile. The link stage only ever suggests one; nobody is linked from it without the admin's answer (ADR-0010).
+A name that might be the same person's though it isn't the same: a nickname, a typo, a changed surname with the same mobile. The link stage shows it as "similar name", and only ever suggests it; nobody is linked from it without the admin's answer (ADR-0010).
 _Avoid_: fuzzy match, partial match
 
 **Linking trial**:
