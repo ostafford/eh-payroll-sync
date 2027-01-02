@@ -52,6 +52,7 @@ import {
   adminCorrectionFixedMessage,
   existingMatchMessages,
   PAYROLL_ID_TYPO_HINT,
+  stillHasPayrollIdHint,
   copyPayrollIdHint,
   linkNoticeMessage,
   linkBlockedMessage,
@@ -112,6 +113,7 @@ import {
 import type { ArchivedGateway, Baseline, EmployeeLink, LinkGateway, RollupGateway, RollupKind, SyncGateway, SyncOutcomeLabel } from "./gateway.js";
 import { hasSyncedBefore, inEhThroughSync, isConfirmedPair } from "./linking.js";
 import { inBurst } from "./rollup.js";
+import { notePartFilled } from "./waiting.js";
 
 export interface SyncDeps {
   ct: Pick<
@@ -124,12 +126,13 @@ export interface SyncDeps {
    * their turn (#258), and a "New hire, not this person" row skips the
    * Pre-create check.
    * `isUndecided`: left undecided in the link stage, so held, not created (#264).
+   * `unlinkedFrom` / `isNotIncluded`: who the admin unlinked or left out (#312, ADR-0021).
    * `countRecentNotices` / `recordNotice`: a burst of Existing-match, Link or Admin success
    * notices rolls up into one Bulk summary (#193, #199).
    * `markArchived` / `clearArchived`: who Connecteam no longer returns (#263).
    */
   store: SyncGateway &
-    Pick<LinkGateway, "getPendingLink" | "isUndecided" | "mayLinkNow" | "completeLink" | "saveBaseline"> &
+    Pick<LinkGateway, "getPendingLink" | "isUndecided" | "unlinkedFrom" | "clearUnlinked" | "isNotIncluded" | "mayLinkNow" | "completeLink" | "saveBaseline"> &
     Pick<RollupGateway, "countRecentNotices" | "recordNotice"> &
     Pick<ArchivedGateway, "markArchived" | "clearArchived">;
   /** `BASELINE_KEY`: keys a Linked employee's Baseline fingerprints (ADR-0009). */
@@ -186,6 +189,11 @@ async function attemptSync(job: SyncJob, deps: SyncDeps): Promise<SyncJobOutcome
   const pending = await deps.store.getPendingLink(ctUserId);
   const link = await deps.store.getEmployeeLink(ctUserId);
   const pair = isConfirmedPair(pending, link) ? pending : null;
+  // Read after the row, so one read just before they were unlinked isn't acted on (#312).
+  const unlinkedFrom = await deps.store.unlinkedFrom(ctUserId);
+  if (unlinkedFrom !== null && pending === null) {
+    return { status: "skipped", reason: "unlinked: waiting for the admin to link them again or mark them a new hire" };
+  }
 
   // A confirmed pair links only when its turn comes (#258, ADR-0018),
   // whatever queued the job. Until then the job ends here, before it asks
@@ -225,6 +233,10 @@ async function attemptSync(job: SyncJob, deps: SyncDeps): Promise<SyncJobOutcome
     const stop = await checkInterruptedAddressWrite(deps, link, now);
     if (stop) return stop;
   }
+
+  // The admin left this one person out (#312). After the check above: an
+  // address the sync may have blanked is still the admin's to know about.
+  if (await deps.store.isNotIncluded(ctUserId)) return { status: "skipped", reason: "not included: left out by the admin" };
 
   // Resolve the Connecteam user. A missing user is skipped, not a failure -
   // some onboarding assignments point at users that no longer exist.
@@ -368,8 +380,34 @@ async function attemptSync(job: SyncJob, deps: SyncDeps): Promise<SyncJobOutcome
   // with no EH write, but only if another detail agrees with that record.
   // Kept for the lookup below when it found nobody, so EH isn't asked twice.
   let prefetched: EhEmployee | null | undefined;
-  if (mapped.externalIdFromField && !hasSyncedBefore(link)) {
+  // Unlinked, then marked a new hire (#312): while the old record still has
+  // their Payroll ID, a sync would write over it.
+  if (unlinkedFrom !== null) {
     const found = await deps.eh.getByExternalId(matchKey);
+    if (found.outcome !== "ok") return ehRetry(found);
+    prefetched = found.data;
+    if (found.data && String(found.data.id) === unlinkedFrom) {
+      const keys = compareKeys(mapped.payload, found.data);
+      return holdExisting(deps, {
+        person,
+        matches: [
+          {
+            ehEmployeeId: found.data.id,
+            terminated: isTerminated(found.data),
+            matched: keys.agree,
+            differs: keys.differs,
+            ...(keys.agree.length === 0 ? { byPayrollId: true as const } : {}),
+          },
+        ],
+        storedEhEmployeeId: null,
+        notes: [stillHasPayrollIdHint(unlinkedFrom)],
+        eventTimestamp,
+        now: now(),
+      });
+    }
+  }
+  if (mapped.externalIdFromField && !hasSyncedBefore(link)) {
+    const found = prefetched === undefined ? await deps.eh.getByExternalId(matchKey) : ({ outcome: "ok", data: prefetched } as const);
     if (found.outcome !== "ok") return ehRetry(found);
     prefetched = found.data;
     if (found.data) {
@@ -483,6 +521,8 @@ async function attemptSync(job: SyncJob, deps: SyncDeps): Promise<SyncJobOutcome
     if (step.ehEmployeeId !== undefined) {
       ehEmployeeId = step.ehEmployeeId;
       keyToStore = matchKey;
+      // Before their row is saved: until then it can't hold an EH employee again.
+      if (unlinkedFrom !== null) await deps.store.clearUnlinked(ctUserId);
     }
   }
 
@@ -1261,6 +1301,7 @@ async function syncChangedUnits(
   // An incomplete bank account or address waits, its Baseline as it was, so
   // the whole of it goes once it's filled in (#258). A cleared field was dealt with above.
   const waiting = heldUnits(mapped, deps.fieldMap).filter((unit) => changed.delete(unit));
+  await notePartFilled(deps.store, ctUserId, waiting.length > 0, sync.now());
   if (changed.size === 0) {
     if (clearedUnits.length > 0) return skip(CLEARED_DETAIL);
     if (asked.data === "holds_other") return skip(SUPER_NOT_SENT_DETAIL);
@@ -1628,6 +1669,7 @@ export async function handleDeadLetter(
   const now = deps.now ?? Date.now;
   // A confirmed pair still waiting its turn sends no message, whatever failed (#258).
   const pending = await deps.store.getPendingLink(job.ctUserId);
+  if (await deps.store.isNotIncluded(job.ctUserId)) return;
   if (isConfirmedPair(pending, await deps.store.getEmployeeLink(job.ctUserId)) && !(await deps.store.mayLinkNow(job.ctUserId))) return;
 
   const detail = `every retry failed, so the cause outlasted a short blip (trigger "${job.reason}")`;

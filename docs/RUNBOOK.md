@@ -701,7 +701,7 @@ save their profile again.
 | `ops.webhookAccepted` | `user_updated` deliveries accepted (`202`) | still `0` long after go-live = the webhook isn't reaching the Worker |
 | `ops.webhookRejected` | `user_updated` deliveries rejected (`401`) | anything `> 0` = a `secretKey` mismatch |
 | `ops.ready` / `ops.waitingEmployee` / `ops.waitingAdmin` / `ops.broken` | sync-status roster counts — see below | `waitingAdmin` or `broken` staying above `0` for a while |
-| `ops.leftOut` | employees left out of the sync by choice (`rules.exclude`, e.g. Employee Status `Volunteer`): no EH record, no message | nothing to act on; a jump nobody expected = check the field map's `rules.exclude` |
+| `ops.leftOut` | employees left out of the sync by choice (`rules.exclude`, e.g. Employee Status `Volunteer`, or one by one): nothing sent, no message | nothing to act on; a jump nobody expected = check `npm run person` and the field map's `rules.exclude` |
 | `ops.linked` / `ops.held` / `ops.pendingLinks` | Linked employees, Held employees, and links confirmed in the link stage but not made yet (the Link list). People the sync has found archived in Connecteam aren't in `held` or `pendingLinks` until they're unarchived | counts only, never an alert; `held` staying above `0` = resolve them in the setup wizard's link stage |
 
 Full request / queue / sweep detail is in the Cloudflare **Workers Logs** for the
@@ -756,7 +756,7 @@ Each entry is one of:
 |---|---|
 | `ready` | Employment Hero reports the record `Complete` |
 | `waiting_on_employee` | an open Correction cycle — `reasons` names the field(s), `cycleCount` counts attempts |
-| `waiting_on_admin` | synced with safe defaults, but EH still needs a payroll admin to finish something by hand; or a **Held employee** — `reasons` reads "held on approval: may already be in EH as N; resolve it in the setup wizard's link stage", with "left undecided in the link stage" too when that's why |
+| `waiting_on_admin` | synced with safe defaults, but EH still needs a payroll admin to finish something by hand; or a **Held employee** — `reasons` reads "held on approval: may already be in EH as N; resolve it in the setup wizard's link stage", with "left undecided in the link stage" too when that's why, or "unlinked from EH employee N" for someone you [unlinked](#unlinking-someone) |
 | `broken` | a job for this person dead-lettered — `reasons` says it isn't the employee's data, points to the System alert, and says to retry by editing their profile in Connecteam; or an identity collision — `reasons` carries the collision detail |
 
 A **Held employee** who is then archived in Connecteam isn't `waiting_on_admin`:
@@ -804,7 +804,7 @@ minutes for the rest of the digest day (UTC). The Worker logs
 | Message | Recipient | Action |
 |---|---|---|
 | **Correction message** | the employee (DM); + Direct manager on the 3rd failed attempt in a row | the employee fixes the named field(s) in Connecteam; **their next profile edit re-syncs** (see below) |
-| **Manual-follow-up notice** | alerts channel | a payroll admin finishes the item in EH by hand — foreign / working-holiday-maker tax scale, add the SMSF, enter the overseas address, **or set the award / pay-run defaults for a record EH marked `Incomplete`** — re-posted at most once per ~12 h per employee per reason-set. Three kinds, all about a Linked employee, leave the sync as it was: they cleared a field; their super wasn't sent because EH already holds a different fund (compare the two by hand); or they added or changed a self-managed super fund (add it in EH by hand) |
+| **Manual-follow-up notice** | alerts channel | a payroll admin finishes the item in EH by hand — foreign / working-holiday-maker tax scale, add the SMSF, enter the overseas address, **or set the award / pay-run defaults for a record EH marked `Incomplete`** — re-posted at most once per ~12 h per employee per reason-set. Three kinds, all about a Linked employee, leave the sync as it was: they cleared a field; their super wasn't sent because EH already holds a different fund (compare the two by hand); or they added or changed a self-managed super fund (add it in EH by hand). One more goes out once: their bank account or address has been part-filled for a day, so it [hasn't been sent](#a-change-that-hasnt-reached-payroll) |
 | **System alert** | alerts channel | never the employee's data: check Employment Hero / Connecteam status and the API credentials; once fixed, **edit the employee's profile in Connecteam** to sync again (or replay the job, below) — re-posted at most once per hour per employee while the fault persists. One kind is different: "may no longer hold a full residential address" means check that person's address in EH, and enter it by hand if it's blank (see below) |
 | **Sync stopped** | alerts channel | "The sync has stopped, because its field map can't be used": the integrator saves a working one. See [When the field map can't be used](#when-the-field-map-cant-be-used). At most once a day while it lasts |
 | **Existing-match notice** | alerts channel | "⚠️ Held…": the Pre-create check found someone about to be created who may already be in EH (ADR-0010), so **nothing was written**. It lists each possible EH employee and which keys matched or disagreed (email, TFN, name + date of birth; never the values), and "Terminated in EH" for a rehire. It also goes out for someone left undecided in the link stage, even when the check finds nobody, and says so (#264). Re-run the setup wizard's link stage and link them, or mark them "New hire, not this person". The employee gets nothing. Re-posted at most once a week for the same candidates (the weekly digest is the reminder) |
@@ -1745,30 +1745,56 @@ someone on purpose, change it in EH and in D1 `employee_map.external_id` by hand
   exits `2`, or the admin spots it in EH), use the **Emergency stop** straight
   away, then work out why before resuming.
 
-### Undoing a link by hand
+### Unlinking someone
 
-v1 has no unlink. For one person on the Link list path:
+When someone is linked to the wrong EH employee, or was created by mistake:
 
-1. Pause the queue (Emergency stop).
-2. Clear the Payroll ID on that EH employee in EH's UI.
-3. Delete their `employee_map` row:
+```bash
+npm run person -- unlink <Connecteam user ID, or part of a name>
+```
 
-   ```bash
-   npx wrangler d1 execute eh-payroll-sync --remote --config wrangler.deploy.json \
-     --command "DELETE FROM employee_map WHERE ct_user_id = <Connecteam user id>"
-   ```
+1. It names who they're linked to and asks before it changes anything. From a
+   yes on, nothing syncs for them.
+2. If it asks you to, clear the **External ID** on that EH employee in
+   Employment Hero (General settings). It checks when you say it's done. It
+   doesn't ask when the ID came from a Connecteam field: that one is yours, so
+   leave it in EH, and correct the Connecteam field if it's wrong.
+3. Re-run the link stage (`./scripts/setup-wizard.sh --stage link`). Link them
+   to the right EH employee, or mark them "New hire, not this person". If step
+   2 was missed, they can't be linked elsewhere or created, and an alert says so.
 
-4. Re-run the link stage (`./scripts/setup-wizard.sh --stage link`) and link
-   them to the right EH employee, or mark them "New hire, not this person".
-5. Resume the queue.
+**To undo it,** link them to the same EH employee again. The link stage shows
+which details differ by then, and you pick which to keep.
 
-Step 2 matters: without it, their next edit finds the EH record by Payroll ID
-and runs a **full** sync over it. With it cleared, the Pre-create check holds
-them instead.
+Until you decide, they're `waiting_on_admin` in `GET /status` and the weekly
+digest. "Don't link this person" leaves them held too. Details already sent to
+the wrong EH employee stay there: correct those by hand. So do their leave
+balances in Connecteam, until they're linked again. Two things that can't be
+put back: an External ID that the link replaced, and a message already sent.
 
-For someone linked by a Payroll ID from a Connecteam field, don't clear EH's
-Payroll ID: it's the client's own. Fix the ID in Connecteam first, then delete
-their `employee_map` row; their next edit links them again by the new ID.
+### Leaving one person out
+
+```bash
+npm run person -- leave-out <Connecteam user ID, or part of a name>
+npm run person -- include <the same>     # undoes it
+npm run person                           # lists everyone left out, and everyone unlinked
+```
+
+They're never created, updated or messaged, and aren't counted as waiting.
+Someone already in EH stays there as they are, and leave balances carry on.
+Once included again, what they changed in Connecteam meanwhile is sent within a
+few minutes. The list also shows people left out by a Connecteam answer, such as
+their Employee Status: change that in Connecteam to include them.
+
+### A change that hasn't reached payroll
+
+A Linked employee's bank account or address is only sent once it's all filled
+in. If it stays part-filled for a day, the alerts channel gets one message:
+Employment Hero still has the old details. Ask the person to finish it, or
+update it by hand before the pay run.
+
+If the sync links someone while you have the link stage open, what you changed
+for them there isn't saved. The stage names them when you save.
 
 ---
 
@@ -1921,6 +1947,8 @@ member number, leave hours — is ever written to D1 or to a log:
 | `sync_meta` | counters and timestamps ("last sweep ok", when linking was started and released) |
 | `client_settings` | the field map, the field check's choices and the leave types: field names, ids and the client's own answer wording, nothing about a person |
 | `unlinked_user` | userIds the link stage flagged and left unlinked, whether undecided or "don't link", and when |
+| `unlinked_from` | userIds the admin unlinked, the EH employee id each was linked to, and when |
+| `not_included` | userIds the admin left out of the sync, and when |
 | `link_answer` | the link stage's answers until it's finished: userId, EH employee id, any EH External ID to replace, and the **NAMES** of details picked |
 | `link_trial` | userIds in the linking trial, and where the audit log was when it started |
 | `archived_user` | userIds the sync found archived in Connecteam, and when |

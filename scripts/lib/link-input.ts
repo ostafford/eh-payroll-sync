@@ -34,6 +34,8 @@ export interface LinkStageData {
   undecided?: readonly number[];
   /** Ones an earlier save marked "don't link" while flagged (#264). */
   dontLink?: readonly number[];
+  /** Ones the admin left out of the sync one by one (#312). */
+  notIncluded?: readonly number[];
   /** The link stage has been finished once with everyone not found asked about (#311). */
   listDone?: boolean;
   /** Answers an earlier run saved as they were given, but never finished with (#311). */
@@ -90,6 +92,7 @@ export function linkListInput(data: LinkStageData): LinkListInput {
     pendingLinks: data.pendingLinks,
     undecided: new Set(data.undecided),
     dontLink: new Set(data.dontLink),
+    notIncluded: new Set(data.notIncluded),
     listDone: data.listDone === true,
     heldCandidates: new Map(
       data.heldDetails.flatMap(({ ctUserId, detail }) => {

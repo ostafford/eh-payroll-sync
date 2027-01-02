@@ -90,15 +90,23 @@ A Pre-existing employee whose link has been made. From then on, EH is the source
 _Avoid_: migrated employee, legacy employee
 
 **Baseline**:
-What a Pre-existing employee's Connecteam data looked like when EH was last known to be right for it. It's first taken when the admin confirms their pair in the link stage, minus any detail the admin chose to take from Connecteam, and it moves on each sync EH accepts. It's kept as fingerprints, never values, and is used only to tell what has changed since. Every change after it reaches EH once the link is made, including changes made while the link waited its turn or was blocked. An incomplete bank account or address waits until it's filled in, and then goes whole.
+What a Pre-existing employee's Connecteam data looked like when EH was last known to be right for it. It's first taken when the admin confirms their pair in the link stage, minus any detail the admin chose to take from Connecteam, and it moves on each sync EH accepts. It's kept as fingerprints, never values, and is used only to tell what has changed since. Every change after it reaches EH once the link is made, including changes made while the link waited its turn or was blocked. An incomplete bank account or address waits until it's filled in, and then goes whole; the admin is told once it has waited a day.
 _Avoid_: snapshot, last-known profile
+
+**Unlinked**:
+Someone whose link the admin took off because it was wrong. They're a Held employee: nothing syncs for them until the admin links them again or marks them a new hire. Their EH record stays as it is, apart from the Payroll ID the admin clears there (see ADR-0021).
+_Avoid_: undecided (never answered in the link stage), disconnected
+
+**Left out**:
+Not synced, by choice: never created, updated or messaged, and never counted as waiting. Either one person the admin chose, until they're **included** again, or everyone with a given Connecteam answer, such as an Employee Status (see ADR-0021).
+_Avoid_: excluded, ignored, archived
 
 **Pre-create check**:
 Before the sync creates anyone in EH, it looks for an EH employee who is already the same person: by email, by TFN, or by name and date of birth. If it finds one, nothing is created (see ADR-0010).
 _Avoid_: duplicate check, dedupe
 
 **Held employee**:
-An approved Connecteam user the sync won't create yet: the Pre-create check found them in EH, or the admin left them undecided in the link stage. Nothing is written to EH for them until the admin either links them to an EH employee or confirms them as a new hire, in the link list, or fills in the Payroll ID EH already holds for them in Connecteam.
+An approved Connecteam user the sync won't create yet: the Pre-create check found them in EH, or the admin left them undecided in the link stage or unlinked them. Nothing is written to EH for them until the admin either links them to an EH employee or confirms them as a new hire, in the link list, or fills in the Payroll ID EH already holds for them in Connecteam.
 _Avoid_: blocked employee, collision
 
 **Existing-match notice**:

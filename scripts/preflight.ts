@@ -24,6 +24,7 @@ import { fileURLToPath } from "node:url";
 import { ConnecteamClient } from "../src/connecteam/client.js";
 import { EhPayrollClient } from "../src/eh/client.js";
 import { applyFieldMap, leftOutBy, type ConnecteamUser } from "../src/mapping/apply.js";
+import { NOT_INCLUDED_SQL } from "../src/sync/linking.js";
 import { loadFieldMap } from "../src/mapping/loader.js";
 import type { FieldMap } from "../src/mapping/schema.js";
 import {
@@ -151,6 +152,9 @@ async function main(): Promise<void> {
   const records = readSyncRecords(readDevVarsFile(), { check: () => checkDeployConfig(["--allow-missing-secrets"]), query: d1 });
   lap(records === null ? "No sync database to read yet" : "Read the sync's records");
 
+  // Left out one by one (#312): as final as the field map's own rule.
+  const leftOut = new Set(records === null ? [] : (d1(NOT_INCLUDED_SQL) as { ct_user_id: number }[]).map((r) => r.ct_user_id));
+  for (const p of people) p.excluded ||= leftOut.has(p.ctUserId);
   const rows = classifyAll(people, eh, { payrollIdField: fieldMap.identity.externalIdFrom !== "userId", records });
   console.log(renderPreflight(rows, eh.length, { missing, recordsRead: records !== null }));
   if (rows.some(needsAttention)) process.exitCode = 2;

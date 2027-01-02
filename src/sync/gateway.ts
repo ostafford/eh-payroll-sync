@@ -226,6 +226,12 @@ export interface LinkGateway {
   getPendingLink(ctUserId: number): Promise<PendingLink | null>;
   /** Whether the link stage flagged this person and was saved without a decision on them (#264). */
   isUndecided(ctUserId: number): Promise<boolean>;
+  /** The EH employee the admin unlinked this person from (#312), until they're linked again or created; else null. */
+  unlinkedFrom(ctUserId: number): Promise<string | null>;
+  /** They're in EH through the sync again, so they no longer count as unlinked. */
+  clearUnlinked(ctUserId: number): Promise<void>;
+  /** Whether the admin chose to leave this person out of the sync (#312). */
+  isNotIncluded(ctUserId: number): Promise<boolean>;
   /** Whether this person's confirmed pair may link now, by the linking state (#258, `mayLink` in ./linking.ts). */
   mayLinkNow(ctUserId: number): Promise<boolean>;
   listPendingLinks(): Promise<PendingLink[]>;
@@ -235,8 +241,8 @@ export interface LinkGateway {
   /**
    * Record a link just made, in one D1 batch: the
    * `employee_map` row (saved as {@link SyncGateway.saveEmployeeLink} would),
-   * marked linked with its first Baseline, and the `pending_link` row
-   * deleted. One batch, so no re-run finds the person synced but not linked.
+   * marked linked with its first Baseline, and the `pending_link` and
+   * `unlinked_from` rows deleted. One batch, so no re-run finds the person synced but not linked.
    */
   completeLink(patch: EmployeeLinkPatch, linkedAt: number, baseline: Baseline): Promise<void>;
   /** Mark an existing `employee_map` row as a Linked employee, with their first Baseline. */

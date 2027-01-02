@@ -10,6 +10,7 @@ import { dispatchBatch, dispatchDeadLetters, retryDelaySeconds, type DeadLetterD
 import { alertStopped, clearStopped, holdDelaySeconds } from "./sync/stopped.js";
 import { runBulkSummaries } from "./sync/rollup.js";
 import { postTrialFinished } from "./sync/trial-notice.js";
+import { postPartFilled } from "./sync/waiting.js";
 import { runSweep } from "./cron/sweep.js";
 import { runRecheck } from "./cron/recheck.js";
 import { handleWebhook } from "./webhook/inbound.js";
@@ -212,7 +213,8 @@ async function maybeRunRecheck(
 /**
  * Each tick, post a Bulk summary for any burst of Existing-match, Link or Admin success
  * notices that has gone quiet (#193, #199, ADR-0013), and the "trial finished"
- * message once the linking trial is done (#258, ADR-0018). Gated like the recheck: a tick the sweep
+ * message once the linking trial is done (#258, ADR-0018), and who has left
+ * their bank account or address part-filled for a day (#312). Gated like the recheck: a tick the sweep
  * yielded leaves everyone waiting for the next one.
  */
 async function maybePostSummaries(
@@ -225,6 +227,7 @@ async function maybePostSummaries(
   const deps = { store, ct, adminChannelId: env.ADMIN_CONNECTEAM_CHANNEL_ID };
   await runBulkSummaries(deps);
   await postTrialFinished(deps);
+  await postPartFilled(deps);
 }
 
 /**

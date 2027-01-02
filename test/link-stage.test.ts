@@ -95,6 +95,25 @@ const RELEASE_100_101 =
   "UPDATE pending_link SET queued_at = NULL WHERE queued_at IS NOT NULL AND ct_user_id IN (100, 101);";
 
 describe("runLinkStage", () => {
+  it("doesn't save a change to someone the sync linked while the screen was open, and says it never reached payroll (#312)", async () => {
+    const s = stage(["<return>"], { readSynced: async () => [101, 555] });
+    await s.run();
+    expect(s.execute.mock.calls[0]![0]).toContain("(100, '40213'");
+    expect(s.execute.mock.calls[0]![0]).not.toContain("(101, '40377'");
+    expect(s.out.join("\n")).toMatch(/nothing you changed for them here was saved or sent to payroll:\n {2}Mia Chen \(101\)\n/);
+  });
+
+  it("doesn't ask about someone the admin left out of the sync (#312)", async () => {
+    let shown = "";
+    const s = stage([], {
+      load: async () => data({ notIncluded: [101] }),
+      drive: async (screen) => ((shown = screen.table({ columns: 160, color: false }).join("\n")), "cancel"),
+    });
+    await s.run();
+    expect(shown).toContain("Jack Mitchell");
+    expect(shown).not.toContain("Mia Chen");
+  });
+
   it("writes exactly the links the admin confirmed: the email match and the one they chose", async () => {
     const s = stage(["<return>"]);
     await s.run();

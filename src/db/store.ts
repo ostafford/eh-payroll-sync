@@ -5,7 +5,7 @@
  */
 import { drizzle, type DrizzleD1Database } from "drizzle-orm/d1";
 import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, sql } from "drizzle-orm";
-import { archivedUser, employeeMap, linkTrial, noticeRollup, onboardingState, pendingLink, syncLog, syncMeta, unlinkedUser } from "./schema.js";
+import { archivedUser, employeeMap, linkTrial, noticeRollup, notIncluded, onboardingState, pendingLink, syncLog, syncMeta, unlinkedFrom, unlinkedUser } from "./schema.js";
 import type {
   ArchivedGateway,
   Baseline,
@@ -23,6 +23,7 @@ import type { OnboardingStateRow } from "../cron/sweep.js";
 import type { OnboardingAssignment } from "../connecteam/types.js";
 import {
   LINK_LIST_SQL,
+  NOT_INCLUDED_SQL,
   LINKING_RELEASED_AT,
   LINKING_STARTED_AT,
   linkCounts,
@@ -35,12 +36,13 @@ import {
   type LinkList,
   type LinkListCounts,
 } from "../sync/linking.js";
+import { PART_FILLED_PREFIX, type PartFilled, type PartFilledDeps } from "../sync/waiting.js";
 import { ROSTER_QUERY_SQL, parseRosterRows, type RosterRow } from "../status/roster.js";
 
 /** The `sync_log` detail for someone Connecteam no longer returns. */
 const ARCHIVED_DETAIL = "archived or deleted in Connecteam";
 
-export class SyncStore implements SyncGateway, LinkGateway, RollupGateway, ArchivedGateway {
+export class SyncStore implements SyncGateway, LinkGateway, RollupGateway, ArchivedGateway, Pick<PartFilledDeps["store"], "listPartFilled" | "markPartFilledTold"> {
   readonly #db: DrizzleD1Database;
   readonly #raw: D1Database;
 
@@ -93,28 +95,33 @@ export class SyncStore implements SyncGateway, LinkGateway, RollupGateway, Archi
           externalId: keepFirstExternalId,
           updatedAt: now,
         },
+        // A job already running when the admin unlinked them (#312) can't put the EH employee back.
+        setWhere: sql`excluded.eh_employee_id IS NULL OR NOT EXISTS (SELECT 1 FROM unlinked_from WHERE unlinked_from.ct_user_id = excluded.ct_user_id)`,
       });
   }
 
   // --- daily EH-status recheck pass (issue #43) ---
 
-  /** Every `employee_map` row whose last attempt ended in a Manual-follow-up. */
+  /** Every `employee_map` row whose last attempt ended in a Manual-follow-up, less anyone left out (#312). */
   async listFollowUpLinks(): Promise<EmployeeLink[]> {
     const rows = await this.#db
       .select()
       .from(employeeMap)
-      .where(and(eq(employeeMap.lastOutcome, "follow_up"), isNotNull(employeeMap.ehEmployeeId)));
+      .where(and(eq(employeeMap.lastOutcome, "follow_up"), isNotNull(employeeMap.ehEmployeeId), sql`${employeeMap.ctUserId} NOT IN (${sql.raw(NOT_INCLUDED_SQL)})`));
     return rows.map(toEmployeeLink);
   }
 
-  /** Every Held employee, least recently updated first (#155), less the pairs whose turn to link hasn't come (#258) and people known to be archived (#263). */
+  /** Every Held employee, least recently updated first (#155), less the pairs whose turn to link hasn't come (#258) people known to be archived (#263), and anyone left out or unlinked and not decided on since (#312): their job would do nothing. */
   async listHeldLinks(): Promise<number[]> {
     const rows = await this.#db
       .select({ ctUserId: employeeMap.ctUserId })
       .from(employeeMap)
       .where(eq(employeeMap.lastOutcome, "existing_match"))
       .orderBy(asc(employeeMap.updatedAt), asc(employeeMap.ctUserId));
-    const leftOut = new Set([...pairsWaitingTheirTurn(await this.readLinkList()), ...(await this.listArchived())]);
+    const { results: byAdmin } = await this.#raw
+      .prepare(`${NOT_INCLUDED_SQL} UNION SELECT ct_user_id FROM unlinked_from WHERE ct_user_id NOT IN (SELECT ct_user_id FROM pending_link)`)
+      .all<{ ct_user_id: number }>();
+    const leftOut = new Set([...pairsWaitingTheirTurn(await this.readLinkList()), ...(await this.listArchived()), ...byAdmin.map((r) => r.ct_user_id)]);
     return rows.map((r) => r.ctUserId).filter((id) => !leftOut.has(id));
   }
 
@@ -253,9 +260,12 @@ export class SyncStore implements SyncGateway, LinkGateway, RollupGateway, Archi
     return parseLinkList(results);
   }
 
-  /** Who on the Link list the sweep should queue now, and why ({@link linksToQueue}). */
+  /** Who on the Link list the sweep should queue now, and why ({@link linksToQueue}), then anyone included again (#312), to send what they changed meanwhile. */
   async listUnsyncedLinks(): Promise<LinkJob[]> {
-    return linksToQueue(await this.readLinkList());
+    const jobs = linksToQueue(await this.readLinkList());
+    const queued = new Set(jobs.map((j) => j.ctUserId));
+    const back = await this.#db.select({ ctUserId: notIncluded.ctUserId }).from(notIncluded).where(isNotNull(notIncluded.endedAt));
+    return [...jobs, ...back.filter((p) => !queued.has(p.ctUserId)).map((p): LinkJob => ({ ...p, reason: "profile_update" }))];
   }
 
   async mayLinkNow(ctUserId: number): Promise<boolean> {
@@ -269,9 +279,10 @@ export class SyncStore implements SyncGateway, LinkGateway, RollupGateway, Archi
     return mayLink(state, row !== undefined);
   }
 
-  /** Mark these people's pending links as queued; anyone without one is skipped. */
+  /** Mark these people's pending links as queued, and forget they were ever left out if they're included again (#312). */
   async markLinksQueued(ctUserIds: readonly number[]): Promise<void> {
     if (ctUserIds.length === 0) return;
+    await this.#db.delete(notIncluded).where(and(inArray(notIncluded.ctUserId, [...ctUserIds]), isNotNull(notIncluded.endedAt)));
     await this.#db
       .update(pendingLink)
       .set({ queuedAt: Date.now() })
@@ -285,6 +296,43 @@ export class SyncStore implements SyncGateway, LinkGateway, RollupGateway, Archi
       .where(and(eq(unlinkedUser.ctUserId, ctUserId), eq(unlinkedUser.decision, "undecided")))
       .limit(1);
     return row !== undefined;
+  }
+
+  async unlinkedFrom(ctUserId: number): Promise<string | null> {
+    const [row] = await this.#db.select({ from: unlinkedFrom.ehEmployeeId }).from(unlinkedFrom).where(eq(unlinkedFrom.ctUserId, ctUserId)).limit(1);
+    return row?.from ?? null;
+  }
+
+  async clearUnlinked(ctUserId: number): Promise<void> {
+    await this.#db.delete(unlinkedFrom).where(eq(unlinkedFrom.ctUserId, ctUserId));
+  }
+
+  async isNotIncluded(ctUserId: number): Promise<boolean> {
+    const [row] = await this.#db
+      .select({ ctUserId: notIncluded.ctUserId })
+      .from(notIncluded)
+      .where(and(eq(notIncluded.ctUserId, ctUserId), isNull(notIncluded.endedAt)))
+      .limit(1);
+    return row !== undefined;
+  }
+
+  // --- details left part-filled (#312) ---
+
+  async listPartFilled(before: number): Promise<PartFilled[]> {
+    const { results } = await this.#raw
+      .prepare(
+        "SELECT CAST(substr(key, ?1) AS INTEGER) AS ctUserId, num AS since FROM sync_meta " +
+          "WHERE key GLOB ?2 AND num > 0 AND num <= ?3 " +
+          `AND ctUserId NOT IN (SELECT ct_user_id FROM archived_user UNION SELECT ct_user_id FROM unlinked_from UNION ${NOT_INCLUDED_SQL}) ORDER BY num, ctUserId`,
+      )
+      .bind(PART_FILLED_PREFIX.length + 1, `${PART_FILLED_PREFIX}*`, before)
+      .all<PartFilled>();
+    return results;
+  }
+
+  /** Kept as a negative time: still waiting, so an edit that leaves it part-filled doesn't start another wait. */
+  async markPartFilledTold({ ctUserId, since }: PartFilled): Promise<void> {
+    await this.swapMarker(`${PART_FILLED_PREFIX}${ctUserId}`, since, -since);
   }
 
   async getPendingLink(ctUserId: number): Promise<PendingLink | null> {
@@ -337,6 +385,7 @@ export class SyncStore implements SyncGateway, LinkGateway, RollupGateway, Archi
         .values({ ctUserId: patch.ctUserId, ...linked, externalId: patch.externalId ?? null })
         .onConflictDoUpdate({ target: employeeMap.ctUserId, set: { ...linked, externalId: keepFirstExternalId } }),
       this.#db.delete(pendingLink).where(eq(pendingLink.ctUserId, patch.ctUserId)),
+      this.#db.delete(unlinkedFrom).where(eq(unlinkedFrom.ctUserId, patch.ctUserId)),
     ]);
   }
 

@@ -56,6 +56,10 @@ export function fakeGateway(
   pending: Map<number, PendingLink>;
   /** People left undecided in the link stage (#264). */
   undecided: Set<number>;
+  /** Who the admin unlinked, and the EH employee they were unlinked from (#312). */
+  unlinked: Map<number, string>;
+  /** Who the admin chose not to include (#312). */
+  notIncluded: Set<number>;
   /** The linking state and the trial pairs (#258). Released unless a test says otherwise. */
   linking: { state: LinkingState; trial: Set<number> };
   /** `notice_rollup`, keyed `${kind}:${ctUserId}` (#193). */
@@ -86,6 +90,8 @@ export function fakeGateway(
   const meta = new Map<string, number>();
   const pending = new Map<number, PendingLink>();
   const undecided = new Set<number>();
+  const unlinked = new Map<number, string>();
+  const notIncluded = new Set<number>();
   const linking = { state: "released" as LinkingState, trial: new Set<number>() };
   const rollups = new Map<string, { kind: RollupKind; ctUserId: number; at: number; rolledUp: boolean; summaryAt?: number }>();
   const failRollup = { count: 0, record: 0, clear: 0 };
@@ -97,6 +103,8 @@ export function fakeGateway(
     meta,
     pending,
     undecided,
+    unlinked,
+    notIncluded,
     linking,
     rollups,
     failRollup,
@@ -146,6 +154,15 @@ export function fakeGateway(
     async isUndecided(id: number) {
       return undecided.has(id);
     },
+    async unlinkedFrom(id: number) {
+      return unlinked.get(id) ?? null;
+    },
+    async clearUnlinked(id: number) {
+      unlinked.delete(id);
+    },
+    async isNotIncluded(id: number) {
+      return notIncluded.has(id);
+    },
     async getPendingLink(id: number) {
       return pending.get(id) ?? null;
     },
@@ -163,6 +180,7 @@ export function fakeGateway(
         ...keepKey(prev, patch.externalId),
       });
       pending.delete(patch.ctUserId);
+      unlinked.delete(patch.ctUserId);
     },
     async bumpCounter(key: string, delta: number) {
       counters.set(key, (counters.get(key) ?? 0) + delta);

@@ -128,7 +128,9 @@ Each scenario's expected result is what passes. Anything else fails it.
          and sends no message.
    - [ ] `/health`: `ops.pendingLinks` and `ops.held` are `0`, `ops.queueBacklog`
          drains to `0`, `ops.linked` matches the links made.
-10. **Undo a link.** Follow the RUNBOOK's "Undoing a link by hand" on F1b.
+10. **Undo a link.** Follow the RUNBOOK's "Unlinking someone" on F1b.
+    - [ ] An edit to F1b before they're linked again changes nothing in EH and
+          sends no message.
     - [ ] Re-running the link stage relinks F1b, and no full sync runs
           (snapshot first; the diff shows only `externalId`).
 11. **Lost baseline key.** Put a new `BASELINE_KEY` (RUNBOOK "Rotating keys").
@@ -179,7 +181,7 @@ field check refuses a field holding EH Employee IDs, before anything is set.
 
 - [ ] Keep the deployment and the new `BASELINE_KEY` (back up `.dev.vars`).
 - [ ] Delete every fixture in EH (including F4's new record and F2's spare) and in Connecteam.
-- [ ] Delete their `employee_map`, `pending_link`, `unlinked_user`, `link_answer` and `sync_log` rows in D1
+- [ ] Delete their `employee_map`, `pending_link`, `unlinked_user`, `unlinked_from`, `not_included`, `link_answer` and `sync_log` rows in D1
       (`npx wrangler d1 execute eh-payroll-sync --remote --config wrangler.deploy.json --command "DELETE FROM … WHERE ct_user_id IN (…)"`).
 - [ ] Delete `eh-snapshot.json`: it holds the fixtures' full EH records.
 - [ ] Log the run below.

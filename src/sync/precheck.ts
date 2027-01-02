@@ -171,6 +171,7 @@ export async function runPreCreateCheck(
 const DETAIL_PREFIX = "existing_match: ";
 const DETAIL_SEP = " | ";
 const UNDECIDED = "left undecided in the link stage";
+const UNLINKED = "unlinked by the admin";
 
 /**
  * The `sync_log` detail for a Held employee: EH ids and key names only, e.g.
@@ -189,6 +190,16 @@ export function existingMatchDetail(matches: readonly ExistingMatch[], undecided
 /** Whether an {@link existingMatchDetail} says they were left undecided in the link stage. */
 export function heldAsUndecided(detail: string | null): boolean {
   return detail?.startsWith(`${DETAIL_PREFIX}${UNDECIDED}`) ?? false;
+}
+
+/** The `sync_log` detail of someone the admin unlinked (#312), read back like any other hold's. */
+export function unlinkedDetail(ehEmployeeId: string): string {
+  return `${DETAIL_PREFIX}${[UNLINKED, `EH ${ehEmployeeId}`].join(DETAIL_SEP)}`;
+}
+
+/** Whether a hold's detail is an {@link unlinkedDetail}. */
+export function heldAsUnlinked(detail: string | null): boolean {
+  return detail?.startsWith(`${DETAIL_PREFIX}${UNLINKED}`) ?? false;
 }
 
 /**

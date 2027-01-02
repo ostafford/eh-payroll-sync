@@ -31,6 +31,8 @@ export interface LinkStageDeps {
   execute(sql: string): Promise<void>;
   /** The same for the answers, while the admin carries on (#311). */
   executeInBackground(sql: string): Promise<void>;
+  /** Who is in EH through the sync by now (#312): someone can link while the screen is open. Not called in a rehearsal. */
+  readSynced?(): Promise<readonly number[]>;
   /** Where linking is (#258), read afresh each time. Not called in a rehearsal. */
   readLinking(): Promise<LinkList>;
   /** Asks a yes / no question; anything but a yes is a no. */
@@ -301,7 +303,15 @@ export async function runLinkStage(deps: LinkStageDeps): Promise<LinkStageOutcom
     sayKept();
     return "cancelled";
   }
-  const decisions = screen.decisions();
+  const synced = new Set(deps.rehearsal ? [] : await deps.readSynced?.());
+  const linkedMeanwhile = list.rows.map((r) => r.ctUserId).filter((id) => synced.has(id));
+  if (linkedMeanwhile.length) {
+    const names = new Map(input.ctUsers.map((u) => [u.ctUserId, `${u.firstName} ${u.lastName}`.trim()]));
+    deps.print("The sync linked or created these people while this was open, so nothing you changed for them here was saved or sent to payroll:");
+    for (const id of linkedMeanwhile) deps.print(`  ${names.get(id)} (${id})`);
+    deps.print("To change a link that's been made: npm run person -- unlink <ID>. For a detail, change it in EH by hand.");
+  }
+  const decisions = screen.decisions().filter((d) => !synced.has(d.ctUserId));
   const decided = linkChanges(input.pendingLinks, decisions);
   // A saved pair of someone not on the screen (archived) gives way to the person now linked to that EH employee:
   // two rows for one EH employee would block a link (#311). They're held if they come back.

@@ -56,6 +56,20 @@ export const unlinkedUser = sqliteTable("unlinked_user", {
   savedAt: integer("saved_at").notNull(),
 });
 
+/** People the admin unlinked (#312), and the EH employee each was linked to, until they're linked again or created. */
+export const unlinkedFrom = sqliteTable("unlinked_from", {
+  ctUserId: integer("ct_user_id").primaryKey(),
+  ehEmployeeId: text("eh_employee_id").notNull(),
+  unlinkedAt: integer("unlinked_at").notNull(),
+});
+
+/** People the admin left out of the sync (#312). `endedAt`: included again, and waiting for the sweep to queue them. */
+export const notIncluded = sqliteTable("not_included", {
+  ctUserId: integer("ct_user_id").primaryKey(),
+  savedAt: integer("saved_at").notNull(),
+  endedAt: integer("ended_at"),
+});
+
 /** The trial pairs: the up-to-5 that may link before the admin releases the rest (#258, ADR-0018). */
 export const linkTrial = sqliteTable("link_trial", {
   ctUserId: integer("ct_user_id").primaryKey(),

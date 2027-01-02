@@ -52,6 +52,7 @@ export type NoticeKind =
   | "baseline_key_changed"
   | "bulk_summary"
   | "trial_finished"
+  | "part_filled"
   | "field_map_stopped";
 
 /** A follow-up can wait on a payroll admin for a while - at most twice a day. */
