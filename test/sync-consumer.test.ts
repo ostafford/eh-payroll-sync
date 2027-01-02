@@ -319,6 +319,86 @@ describe("runSyncJob - Pre-create check (ADR-0010, #149)", () => {
     expect(eh.upserts).toHaveLength(1);
   });
 
+  describe("someone left undecided in the link stage (#264)", () => {
+    const leftUndecided = (row?: Parameters<typeof fakeGateway>[0]) => {
+      const store = fakeGateway(row);
+      store.undecided.add(17760356);
+      return store;
+    };
+
+    it("is held with no EH write though the check finds nobody, and the notice and status say why", async () => {
+      const store = leftUndecided();
+      const eh = fakeEh({ get: NONE, id: 555, created: true });
+      const ct = fakeCt(cloneUser());
+
+      expect(await runSyncJob(job(), deps({ store, eh, ct }))).toMatchObject({ status: "held" });
+
+      expect(eh.upserts).toHaveLength(0);
+      expect(ct.dms).toHaveLength(0);
+      expect(ct.channels).toHaveLength(1);
+      expect(ct.channels[0]!.text).toContain("⚠️ Held: Sam Rivera (17760356) may already be in Employment Hero");
+      expect(ct.channels[0]!.text).toContain("left undecided in the link stage");
+      expect(ct.channels[0]!.text).not.toContain("Possible match");
+      expect(store.rows.get(17760356)).toMatchObject({ ehEmployeeId: null, lastOutcome: "existing_match" });
+      expect(store.log.map((l) => l.detail)).toEqual(["existing_match: left undecided in the link stage"]);
+    });
+
+    it("is held with the check's matches listed when it finds some", async () => {
+      const store = leftUndecided();
+      const ct = fakeCt(cloneUser());
+      await runSyncJob(job(), deps({ store, ct, eh: fakeEh({ get: NONE, existing: { emailAddress: [inEh(40213)] } }) }));
+      expect(ct.channels[0]!.text).toContain("left undecided in the link stage");
+      expect(ct.channels[0]!.text).toContain("EH 40213: email matches");
+      expect(store.log.map((l) => l.detail)).toEqual(["existing_match: left undecided in the link stage | EH 40213 (email; tfn differs)"]);
+    });
+
+    it("is created once marked a new hire, even if their undecided mark is still there", async () => {
+      const store = leftUndecided();
+      const eh = fakeEh({ get: NONE, id: 555, created: true });
+      await runSyncJob(job(), deps({ store, eh }));
+      store.pending.set(17760356, { ctUserId: 17760356, ehEmployeeId: null, confirmedAt: 2 });
+      expect(await runSyncJob(job({ eventTimestamp: 2000 }), deps({ store, eh }))).toMatchObject({ status: "synced", ehEmployeeId: "555" });
+    });
+
+    it("stays held when the admin decides while the job is already running: the next one acts on it", async () => {
+      const store = leftUndecided();
+      const readPending = store.getPendingLink.bind(store);
+      store.getPendingLink = async (id) => {
+        const pending = await readPending(id);
+        store.undecided.delete(id); // saved just after this job read the Link list
+        return pending;
+      };
+      const eh = fakeEh({ get: NONE, id: 555, created: true });
+      expect(await runSyncJob(job(), deps({ store, eh }))).toMatchObject({ status: "held" });
+      expect(eh.upserts).toHaveLength(0);
+    });
+
+    it("is held when the admin takes their link off and leaves them undecided while the job is already running", async () => {
+      const store = fakeGateway();
+      const readPending = store.getPendingLink.bind(store);
+      store.getPendingLink = async (id) => {
+        store.undecided.add(id); // marked, and their link taken off, just before this job read the Link list
+        return readPending(id);
+      };
+      const eh = fakeEh({ get: NONE, id: 555, created: true });
+      expect(await runSyncJob(job(), deps({ store, eh }))).toMatchObject({ status: "held" });
+      expect(eh.upserts).toHaveLength(0);
+    });
+
+    it("is still held after a follow-up that wrote nothing to EH (a wrong pay-run setting, since fixed)", async () => {
+      const store = leftUndecided({ ctUserId: 17760356, lastOutcome: "follow_up", lastSyncedTs: 1 });
+      const eh = fakeEh({ get: NONE, id: 555, created: true });
+      expect(await runSyncJob(job(), deps({ store, eh }))).toMatchObject({ status: "held" });
+      expect(eh.upserts).toHaveLength(0);
+    });
+
+    it("no longer matters once the sync has put them in EH", async () => {
+      const store = leftUndecided({ ctUserId: 17760356, ehEmployeeId: "555", externalId: "17760356", lastOutcome: "ok", lastSyncedTs: 1 });
+      const eh = fakeEh({ get: NONE, id: 556, created: true });
+      expect((await runSyncJob(job(), deps({ store, eh }))).status).toBe("synced");
+    });
+  });
+
   it("doesn't run on an update: the Payroll ID already finds their record", async () => {
     const eh = fakeEh({ existing: { emailAddress: [inEh(40213)] } });
     expect((await runSyncJob(job(), deps({ eh }))).status).toBe("synced");

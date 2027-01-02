@@ -56,6 +56,7 @@ back. To count them: `grep -c '^- \[' docs/agents/lessons.md`.
 
 ## The list
 
+- [setup] [timing] When a save starts to act on people the admin didn't touch, list every other answer they can give and check each is still known on the next save, and that something will run the person afterwards. Holding people left undecided forgot an earlier "Don't link", which was stored nowhere, and never reached someone whose approval had already come and gone. (#264, 2027-01-02)
 - [tooling] To try the Worker with no way to reach a real account, run `wrangler dev` inside `unshare -rn`, and bring its loopback up first with a small Python `SIOCSIFFLAGS` call: `ip` isn't installed here. Without loopback even local `wrangler d1` commands fail, with only "fetch failed". (#298, 2027-01-02)
 - [timing] Before a sync job clears a mark the sweep reads, such as `pending_link.queued_at`, check what the next minute's sweep does while that job is still running or waiting to retry. Clearing it for an unarchived person let the sweep queue a second job, and a confirmed new hire skips the Pre-create check, so they could have been created in EH twice. (#263, 2027-01-02)
 - [testing] When a screen line shows a client's own text, such as a field name, test it with a long one at 60 and 80 columns and check the words after it. The link screen cuts a line at its end, so a long name pushed "EH External ID" off the header, and a test with a short name passed. (#259, 2027-01-02)

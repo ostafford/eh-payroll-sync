@@ -48,6 +48,8 @@ export interface LinkScreenOptions {
    * that agrees. Names only, never a value. Without it, no replace is offered.
    */
   checks?(ctUserId: number, ehEmployeeId: string): { agree: readonly MatchKey[]; differs: readonly MatchKey[] };
+  /** Connecteam users the field map leaves out of the sync: never created, so never counted or named as new hires (#264). */
+  leftOut?: ReadonlySet<number>;
 }
 
 /** A keypress as readline's `keypress` event gives it. */
@@ -189,12 +191,18 @@ function box(p: Palette, size: Pick<LinkScreenSize, "color" | "background">, tit
  */
 const FOCUS = "\u001b[29m";
 
+/** Where a pop-up with no bar to follow is scrolled to, and how far a page goes. Kept in range as it's drawn. */
+interface Scroll {
+  top: number;
+  page: number;
+}
+
 /**
  * A pop-up cut to the terminal's height: its title edge and its last
  * `footer` lines (the keys) stay, and the lines between scroll to keep the
- * bar in view, with "↑ n more" / "↓ n more" where lines are hidden.
+ * bar in view, or to `scroll`, with "↑ n more" / "↓ n more" where lines are hidden.
  */
-function scrolled(pop: readonly string[], rows: number, footer: number, size: LinkScreenSize): string[] {
+function scrolled(pop: readonly string[], rows: number, footer: number, size: LinkScreenSize, scroll?: Scroll): string[] {
   if (pop.length <= rows) return [...pop];
   const p = palette(size.color);
   const v = size.color ? "│" : "|";
@@ -203,7 +211,9 @@ function scrolled(pop: readonly string[], rows: number, footer: number, size: Li
   const middle = pop.slice(1, pop.length - footer);
   const h = Math.max(1, rows - 1 - footer);
   const focus = Math.max(0, middle.findIndex((l) => l.includes(FOCUS)));
-  const start = Math.max(0, Math.min(middle.length - h, focus - Math.floor(h / 2)));
+  const start = Math.max(0, Math.min(middle.length - h, scroll ? scroll.top : focus - Math.floor(h / 2)));
+  // A page is two short of the height: "↑ n more" and "↓ n more" each cover a line.
+  if (scroll) [scroll.top, scroll.page] = [start, Math.max(1, h - 2)];
   const shown = middle.slice(start, start + h);
   if (start > 0) shown[0] = more(`↑ ${start + 1} more`);
   const below = middle.length - (start + h);
@@ -212,9 +222,9 @@ function scrolled(pop: readonly string[], rows: number, footer: number, size: Li
 }
 
 /** A pop-up laid over the screen, centred, with everything behind it dimmed. */
-function overlay(screen: readonly string[], tall: readonly string[], size: LinkScreenSize, footer = 3): string[] {
+function overlay(screen: readonly string[], tall: readonly string[], size: LinkScreenSize, footer = 3, scroll?: Scroll): string[] {
   const p = palette(size.color);
-  const pop = scrolled(tall, size.rows, footer, size).map((l) => l.split(FOCUS).join(""));
+  const pop = scrolled(tall, size.rows, footer, size, scroll).map((l) => l.split(FOCUS).join(""));
   const out = screen.map((l) => p.dim(stripAnsi(l)));
   while (out.length < size.rows) out.push("");
   const top = Math.max(0, Math.floor((size.rows - pop.length) / 2));
@@ -238,7 +248,10 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
   const { rows } = list;
   const matchLine = (p: Palette, w: number): string[] => (options.payrollIdFrom === undefined ? [] : [matchingOn(options.payrollIdFrom, p, w)]);
   /** What the admin chose, by row index; a row not here keeps its proposal. */
-  const chosen = new Map<number, LinkDecision>();
+  const chosen = new Map<number, LinkDecision>(
+    // "Don't link" from an earlier save still stands (#264), until `u`. Not once the check has Held them: that's new.
+    rows.flatMap((r, i) => (r.dontLink && (r.kind === "choice" || r.kind === "taken") ? [[i, { ctUserId: r.ctUserId, onList: false }] as const] : [])),
+  );
   /** Rows whose link the admin moved to another row, with what `u` on that row puts back. */
   const movedTo = new Map<number, { to: number; ehEmployeeId: string; was: LinkDecision | undefined; wasInReview: boolean }>();
   /** An EH employee linked to another row, waiting on a second Enter to move here. */
@@ -248,6 +261,8 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
   let top = 0;
   let showAll = false;
   let confirming = false;
+  /** How far down the "Save these links?" pop-up is: its list of names can be long (#264). */
+  let saveScroll: Scroll = { top: 0, page: 1 };
   let searching = false;
   let query = "";
   let hits: string[] = [];
@@ -339,6 +354,7 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
    */
   const needsReview = (i: number): boolean => {
     const r = rows[i]!;
+    if (r.undecided) return true;
     if (r.kind === "choice" || r.kind === "held" || r.kind === "taken") return true;
     // Of the link step's refusals, the one nothing else here covers: a link
     // to someone else's or a gone record comes off the list, and an External
@@ -352,6 +368,26 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
   /** Seen this run: a link chosen, or the Edit pop-up opened. */
   const isReviewed = (i: number) => chosen.has(i) || opened.has(i);
   const reviewed = () => [...review].filter(isReviewed).length;
+  /**
+   * Flagged, and nothing decided: no link, no new hire and no "don't link"
+   * (#264). The sync holds them on approval instead of creating them.
+   */
+  const isUndecided = (i: number) => review.has(i) && !chosen.has(i) && !decision(i).onList && !heldAfterDontLink(i);
+  /** Marked "don't link" on an earlier save, then Held by the check, and not touched since. */
+  const heldAfterDontLink = (i: number) => rows[i]!.kind === "held" && rows[i]!.dontLink === true && !chosen.has(i);
+  /** "Don't link" on someone who may be in EH: approval creates them unless the check finds them. Kept for the next run (#264). */
+  const isDontLink = (i: number) =>
+    heldAfterDontLink(i) || (chosen.get(i)?.onList === false && rows[i]!.kind !== "newHire" && rows[i]!.kind !== "alreadySynced");
+  /** The field map leaves them out of the sync, so they're never created. */
+  const isLeftOut = (i: number) => options.leftOut?.has(rows[i]!.ctUserId) === true;
+  /** Marked a new hire, or nobody in EH matches and nothing was decided. */
+  const isNewHire = (i: number) => {
+    const d = decision(i);
+    if (isLeftOut(i)) return false;
+    return d.onList ? d.ehEmployeeId === null : rows[i]!.kind === "newHire" && !chosen.has(i) && !isUndecided(i);
+  };
+  /** A new hire, or someone with no EH match marked "don't link": approval creates either. */
+  const willBeCreated = (i: number) => isNewHire(i) || (!isLeftOut(i) && rows[i]!.kind === "newHire" && chosen.get(i)?.onList === false);
 
   /** A row whose pair can be edited: it's linked to an EH employee it can be linked to. */
   const canEdit = (i: number) => linkedEh(i) !== null && !savedButUnlinkable(rows[i]!);
@@ -550,6 +586,7 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
       }
       if (r.kind === "taken") return [p.mark.bad, p.dim("(none)"), p.bad("Can't link: already linked to someone else")];
       if (r.kind === "alreadySynced") return linked(r.suggestion!, p.dim("already matched by Payroll ID"));
+      if (r.kind === "newHire" && r.undecided) return [p.mark.warn, p.dim("(no match)"), p.change("left undecided: no match in EH")];
       if (r.kind === "newHire") return [p.mark.none, p.dim("(no match)"), p.dim("new hire")];
       const problem = r.candidates.flatMap((c) => c.reasons);
       // A pair linked by its match or an earlier run: its Status is what it still needs, if anything.
@@ -570,11 +607,13 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
         const why = [...new Set(problem.filter((x) => UNLINKABLE.includes(x)))].map((x) => REASON[x]);
         return [p.mark.warn, ehCol, p.change(`saved link will be removed: ${why.join(", ")}`)];
       }
+      if (r.kind === "held" && r.undecided) return [p.mark.warn, ehCol, p.change("held on approval: left undecided")];
       if (r.kind === "held") {
         const what = several ? `${r.candidates.length} EH employees` : r.candidates[0] ? `EH ${r.candidates[0].ehEmployeeId}` : "EH";
         return [p.mark.warn, ehCol, p.change(`held on approval: matches ${what}`)];
       }
-      return [p.mark.warn, ehCol, p.change(several ? "pick one" : [...new Set(problem)].map((x) => REASON[x]).join(", "))];
+      const why = several ? "pick one" : [...new Set(problem)].map((x) => REASON[x]).join(", ") || "matched by email";
+      return [p.mark.warn, ehCol, p.change(r.undecided ? `left undecided: ${why}` : why)];
     };
     const packCell = (pk: PackStatus) =>
       pad(pk === "readyForReview" ? p.change(PACK_LABEL[pk]) : pk === "approvedNotSynced" ? p.bad(PACK_LABEL[pk]) : p.dim(PACK_LABEL[pk]), PACK_W);
@@ -713,7 +752,8 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
   /**
    * The "Save these links?" pop-up (#222 item 8): what the save does, in
    * counts. Links that will be blocked are counted, and don't stop the save: that's a
-   * choice the Edit pop-up shows.
+   * choice the Edit pop-up shows. Everyone who will be created is named, with
+   * their row number, so the admin can go back and link one (#264).
    */
   const savePopup = (p: Palette, size: LinkScreenSize): string[] => {
     const all = rows.map((_, i) => i);
@@ -721,10 +761,7 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
     const linked = all.filter((i) => linkedEh(i) !== null);
     const toLink = linked.length;
     const wont = all.filter((i) => chosen.get(i)?.onList === false).length;
-    const newHires = all.filter((i) => {
-      const d = ds[i]!;
-      return d.onList ? d.ehEmployeeId === null : rows[i]!.kind === "newHire" && !chosen.has(i);
-    }).length;
+    const newHires = all.filter(isNewHire).length;
     /** Still the pair an earlier run saved, with nothing picked this run. */
     const asSaved = (i: number) => rows[i]!.saved !== undefined && linkedEh(i) === rows[i]!.suggestion && !edited.has(i);
     const reconfirmed = linked.filter((i) => asSaved(i) && !rows[i]!.saved!.hasBaseline).length;
@@ -737,35 +774,58 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
     const sent = new Map<string, number>();
     for (const i of choosing) for (const d of sentFromConnecteam(i)) sent.set(d.label, (sent.get(d.label) ?? 0) + 1);
     const kept = choosing.reduce((n, i) => n + detailsOf(i).length - sentFromConnecteam(i).length, 0);
-    // Not reviewed: a saved link that's still possible stays as it was; anyone else is left unlinked.
+    // Not reviewed: a saved link that's still possible stays as it was; anyone else is undecided, so held (#264).
     const unreviewed = [...review].filter((i) => !isReviewed(i));
     const keptAsSaved = unreviewed.filter((i) => ds[i]!.onList).length;
-    const left = unreviewed.length - keptAsSaved;
+    const left = all.filter(isUndecided).length;
+
+    // Wrapped to the terminal, never cut: these names are what the admin checks.
+    const textW = Math.max(20, size.columns - 6);
+    const numW = String(rows.length).length;
+    const nameOf = (i: number) => {
+      const u = people.ct.get(rows[i]!.ctUserId);
+      return (u && fullName(u.firstName, u.lastName)) || `Connecteam ${rows[i]!.ctUserId}`;
+    };
+    /** A heading and everyone under it, or nothing for nobody. */
+    const named = (heading: string, who: readonly number[]) =>
+      who.length
+        ? [
+            "",
+            ...wrap(`${heading} (${who.length}):`, textW, " ", "").map(p.bold),
+            ...who.flatMap((i) => wrap(`${String(i + 1).padStart(numW + 2)}  ${nameOf(i)}`, textW, " ", " ".repeat(numW + 4)).map(p.ct)),
+          ]
+        : [];
+    const createdLines = [
+      ...named("Will be created as new in Employment Hero when approved", all.filter(willBeCreated)),
+      ...named("Marked don't link, so also created unless the check on approval finds them in EH", all.filter((i) => isDontLink(i) && !isLeftOut(i))),
+    ];
+    if (createdLines.length) {
+      createdLines.push("", ...wrap("Already in EH? Go back, press Tab to find them, then / to link them.", textW, " ", "").map(p.dim));
+    }
 
     const label = (s: string) => p.dim(pad(s, 30));
     const count = (n: number, colour: (s: string) => string) => (n ? colour(String(n)) : "0");
-    return box(
-      p,
-      size,
-      "Save these links?",
-      [
-        `${label("To link")}${p.ok(String(toLink))}`,
-        `${label("New hires")}${newHires}`,
-        ...(wont ? [`${label("Won't link")}${p.change(String(wont))}`] : []),
-        `${label("Re-confirmed")}${reconfirmed}${reconfirmed ? p.dim("  (saved before Baselines: one is taken now)") : ""}`,
-        "",
-        `${label("EH External ID replaced")}${count(replaced, p.change)}`,
-        `${label("Link will be blocked")}${count(held, p.bad)}${held ? p.dim("  (EH External ID doesn't match, or their Payroll ID is on another EH employee)") : ""}`,
-        "",
-        `${label("Sent from Connecteam at link")}${sent.size ? p.change([...sent].map(([d, n]) => (n > 1 ? `${d} ×${n}` : d)).join(", ")) : "nothing"}`,
-        `${label("Kept as EH's")}${kept} detail${kept === 1 ? "" : "s"}`,
-        "",
-        ...(keptAsSaved ? [`${label("Not reviewed, kept as saved")}${p.change(String(keptAsSaved))}`] : []),
-        ...(left ? [`${label("Not reviewed, left unlinked")}${p.change(String(left))}  ${p.dim("(checked again on approval)")}`] : []),
-        ...(unreviewed.length ? [] : [p.ok("Everything reviewed")]),
-      ],
-      [`${p.bold("y")} ${p.dim("save")}     ${p.bold("Esc / Backspace / n")} ${p.dim("back")}`],
-    );
+    const body = [
+      `${label("To link")}${p.ok(String(toLink))}`,
+      `${label("New hires")}${newHires}`,
+      ...(wont ? [`${label("Won't link")}${p.change(String(wont))}`] : []),
+      `${label("Re-confirmed")}${reconfirmed}${reconfirmed ? p.dim("  (saved before Baselines: one is taken now)") : ""}`,
+      "",
+      `${label("EH External ID replaced")}${count(replaced, p.change)}`,
+      `${label("Link will be blocked")}${count(held, p.bad)}${held ? p.dim("  (EH External ID doesn't match, or their Payroll ID is on another EH employee)") : ""}`,
+      "",
+      `${label("Sent from Connecteam at link")}${sent.size ? p.change([...sent].map(([d, n]) => (n > 1 ? `${d} ×${n}` : d)).join(", ")) : "nothing"}`,
+      `${label("Kept as EH's")}${kept} detail${kept === 1 ? "" : "s"}`,
+      "",
+      ...(keptAsSaved ? [`${label("Not reviewed, kept as saved")}${p.change(String(keptAsSaved))}`] : []),
+      ...(left ? [`${label("Not reviewed, left unlinked")}${p.change(String(left))}  ${p.dim("(held on approval, not created)")}`] : []),
+      ...(unreviewed.length || left ? [] : [p.ok("Everything reviewed")]),
+      ...createdLines,
+    ];
+    const [save, back] = [`${p.bold("y")} ${p.dim("save")}`, `${p.bold("Esc / Backspace / n")} ${p.dim("back")}`];
+    // The box adds its two edges, the rule and the keys.
+    const scrolls = body.length + 4 > size.rows;
+    return box(p, size, "Save these links?", body, [scrolls ? `${save}   ${p.bold("↑↓ PgUp PgDn")} ${p.dim("scroll")}   ${back}` : `${save}     ${back}`]);
   };
 
   return {
@@ -781,6 +841,10 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
       if (confirming) {
         if (str === "y") return "save";
         if (str === "n" || key.name === "escape" || key.name === "backspace") confirming = false;
+        else if (key.name === "up") saveScroll.top--;
+        else if (key.name === "down") saveScroll.top++;
+        else if (key.name === "pageup") saveScroll.top -= saveScroll.page;
+        else if (key.name === "pagedown") saveScroll.top += saveScroll.page;
         return null;
       }
       const v = visible();
@@ -794,7 +858,7 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
         if (str === "s") byPack = !byPack;
         else showAll = !showAll;
         cursor = Math.max(0, i === undefined ? 0 : visible().indexOf(i));
-      } else if (str === "c") confirming = true;
+      } else if (str === "c") [confirming, saveScroll] = [true, { top: 0, page: 1 }];
       else if (i === undefined) return null;
       else if (str === "x") {
         chosen.set(i, { ctUserId: rows[i]!.ctUserId, onList: false });
@@ -939,10 +1003,7 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
       const ds = rows.map((_, i) => decision(i));
       const toLink = ds.filter((d) => d.onList && d.ehEmployeeId !== null).length;
       const wont = rows.filter((_, i) => chosen.get(i)?.onList === false).length;
-      const newHires = rows.filter((r, i) => {
-        const d = ds[i]!;
-        return d.onList ? d.ehEmployeeId === null : r.kind === "newHire" && !chosen.has(i);
-      }).length;
+      const newHires = rows.filter((_, i) => isNewHire(i)).length;
       const W = size.columns;
       const done = reviewed();
       const barW = 20;
@@ -973,9 +1034,13 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
       const rule = fit(p.dim("─".repeat(Math.max(1, W - 1 - more.length)) + more), W);
       const screenLines = [...head, ...body, rule, ...panelLines.slice(0, panelH), ...legendLines].slice(0, size.rows);
       if (editing) return overlay(screenLines, editPopup(editing, p, size), size);
-      return confirming ? overlay(screenLines, savePopup(p, size), size) : screenLines;
+      return confirming ? overlay(screenLines, savePopup(p, size), size, 3, saveScroll) : screenLines;
     },
     decisions: (): LinkDecision[] => rows.map((_, i) => decision(i)),
+    /** The Connecteam user ids of everyone flagged and left undecided (#264). */
+    undecided: (): number[] => rows.flatMap((r, i) => (isUndecided(i) ? [r.ctUserId] : [])),
+    /** The ids of everyone with a possible match marked "don't link", on this run or an earlier one (#264). */
+    dontLink: (): number[] => rows.flatMap((r, i) => (isDontLink(i) ? [r.ctUserId] : [])),
   };
 }
 

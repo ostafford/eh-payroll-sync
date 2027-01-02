@@ -405,12 +405,14 @@ export function copyPayrollIdHint(fieldName: string): string {
  * when it fits, otherwise numbered parts, each within the cap: the heading
  * opens the first, "To fix" closes the last. Past {@link MAX_PARTS} parts the
  * rest are counted, which takes dozens of candidates. `notes` go before "To
- * fix", e.g. {@link PAYROLL_ID_TYPO_HINT}.
+ * fix", e.g. {@link PAYROLL_ID_TYPO_HINT}. Someone left `undecided` in the
+ * link stage (#264) may have no match to list.
  */
-export function existingMatchMessages(ref: PersonRef, matches: readonly ExistingMatch[], notes: readonly string[] = []): string[] {
+export function existingMatchMessages(ref: PersonRef, matches: readonly ExistingMatch[], notes: readonly string[] = [], undecided = false): string[] {
   const head = [
     `⚠️ Held: ${personLabel(ref)} may already be in Employment Hero, so nothing was written for them.`,
-    matches.length === 1 ? "Possible match:" : "Possible matches:",
+    ...(undecided ? ["They were left undecided in the link stage."] : []),
+    ...(matches.length ? [matches.length === 1 ? "Possible match:" : "Possible matches:"] : []),
   ];
   return numberedParts(head, matches.map(existingMatchLine), [...notes, ...EXISTING_MATCH_FOOT], "•", MAX_PARTS);
 }

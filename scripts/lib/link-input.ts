@@ -29,6 +29,10 @@ export interface LinkStageData {
   pendingLinks: readonly LinkPendingRow[];
   /** Each person's latest `existing_match` detail from `sync_log`. */
   heldDetails: readonly { ctUserId: number; detail: string | null }[];
+  /** Connecteam user ids an earlier save left undecided (#264). Absent in saved data from before. */
+  undecided?: readonly number[];
+  /** Ones an earlier save marked "don't link" while flagged (#264). */
+  dontLink?: readonly number[];
   payrollIdFrom: PayrollIdSource;
   /** The field map's EH Employee ID hint (#226), when it sets one: a Connecteam field read only to suggest links. */
   ehEmployeeIdHint?: { customFieldId: number };
@@ -76,6 +80,8 @@ export function linkListInput(data: LinkStageData): LinkListInput {
     assignments: data.assignments,
     employeeMap: data.employeeMap.map(({ ctUserId, ehEmployeeId, lastOutcome }) => ({ ctUserId, ehEmployeeId, lastOutcome })),
     pendingLinks: data.pendingLinks,
+    undecided: new Set(data.undecided),
+    dontLink: new Set(data.dontLink),
     heldCandidates: new Map(
       data.heldDetails.flatMap(({ ctUserId, detail }) => {
         const ids = heldCandidateIds(detail);

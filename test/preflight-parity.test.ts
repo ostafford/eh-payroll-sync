@@ -77,6 +77,8 @@ interface Scenario {
   employeeMap?: MapRow[];
   /** The Link list: an EH id, or null for "New hire, not this person". */
   pendingLinks?: Array<{ ctUserId: number; ehEmployeeId: string | null; externalIdToReplace?: string }>;
+  /** Left undecided in the link stage (#264). */
+  undecided?: number[];
   /** Before the first deploy: the preflight reads no database, and the sync starts from an empty one. */
   noDatabase?: true;
   /** One per pack person. */
@@ -160,6 +162,23 @@ const SCENARIOS: Scenario[] = [
     eh: [samePerson(40213, { externalId: String(ME) })],
     employeeMap: [synced()],
     expected: ["correction"],
+  },
+  {
+    name: "a follow-up that wrote nothing to EH (a wrong pay-run setting, since fixed), nobody agrees",
+    map: "userId",
+    pack: [{}],
+    eh: [stranger(40377)],
+    employeeMap: [synced({ ehEmployeeId: null, externalId: null, lastOutcome: "follow_up" })],
+    expected: ["created"],
+  },
+  {
+    name: "a follow-up that wrote nothing to EH, left undecided in the link stage (#264)",
+    map: "userId",
+    pack: [{}],
+    eh: [stranger(40377)],
+    employeeMap: [synced({ ehEmployeeId: null, externalId: null, lastOutcome: "follow_up" })],
+    undecided: [ME],
+    expected: ["held"],
   },
   {
     name: "synced before, last outcome a correction (#186)",
@@ -297,6 +316,39 @@ const SCENARIOS: Scenario[] = [
     expected: ["created"],
   },
   {
+    name: "left undecided in the link stage, though nobody agrees (#264)",
+    map: "userId",
+    pack: [{}],
+    eh: [stranger(40377)],
+    undecided: [ME],
+    expected: ["held"],
+  },
+  {
+    name: "left undecided in the link stage, details incomplete (#264)",
+    map: "userId",
+    pack: [{ incomplete: true }],
+    eh: [stranger(40377)],
+    undecided: [ME],
+    expected: ["correction"],
+  },
+  {
+    name: "left undecided in the link stage, a copied Payroll ID then finding them (#264)",
+    map: "field",
+    pack: [{ copiedId: COPIED }],
+    eh: [samePerson(40213, { externalId: COPIED })],
+    undecided: [ME],
+    expected: ["linked"],
+  },
+  {
+    name: "left undecided in the link stage, then marked a new hire (#264)",
+    map: "userId",
+    pack: [{}],
+    eh: [samePerson(40213)],
+    undecided: [ME],
+    pendingLinks: [{ ctUserId: ME, ehEmployeeId: null }],
+    expected: ["created"],
+  },
+  {
     name: "on the Link list, the target holding their Payroll ID in another case",
     map: "field",
     pack: [{ copiedId: COPIED }],
@@ -408,6 +460,7 @@ async function storeFor(s: Scenario) {
     store.rows.set(m.ctUserId, row);
   }
   for (const l of s.pendingLinks ?? []) store.pending.set(l.ctUserId, { ...l, confirmedAt: 1 });
+  for (const id of s.undecided ?? []) store.undecided.add(id);
   return store;
 }
 
@@ -550,6 +603,7 @@ async function preflightRecords(s: Scenario): Promise<PreflightRecords | null> {
       ehEmployeeId: l.ehEmployeeId,
       ...(l.externalIdToReplace ? { externalIdToReplace: l.externalIdToReplace } : {}),
     })),
+    undecided: [...store.undecided],
   };
 }
 
@@ -581,7 +635,7 @@ function preflightResult(r: PreflightRow): Result {
       return "collision alert";
     case "not-found":
     case "no-id":
-      return waitOr(r.hits.length > 0 ? "held" : "created");
+      return waitOr(r.hits.length > 0 || r.undecided ? "held" : "created");
   }
 }
 

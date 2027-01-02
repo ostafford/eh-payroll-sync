@@ -212,6 +212,52 @@ describe("buildLinkList", () => {
     ]);
   });
 
+  describe("someone left undecided on an earlier save (#264)", () => {
+    const again = (over: Partial<LinkListInput>) => buildLinkList(input({ ctUsers: [ct()], undecided: new Set([100]), ...over })).rows[0];
+
+    it("still needs a decision, with new hire as a choice", () => {
+      expect(again({ ehEmployees: [eh({ id: "40213", surname: "Michell" })] })).toMatchObject({
+        kind: "choice",
+        undecided: true,
+        newHireChoice: true,
+        candidates: [{ ehEmployeeId: "40213", reasons: ["nameDiffers"] }],
+      });
+    });
+
+    it("isn't linked by itself when EH now matches them exactly: that link may be someone else's by now", () => {
+      expect(again({ ehEmployees: [eh({ id: "40213" })] })).toMatchObject({
+        kind: "choice",
+        suggestion: null,
+        undecided: true,
+        candidates: [{ ehEmployeeId: "40213", reasons: [] }],
+      });
+    });
+
+    it("still needs a decision when nobody in EH matches any more", () => {
+      expect(again({})).toMatchObject({ kind: "newHire", undecided: true, newHireChoice: true, candidates: [] });
+    });
+
+    it("once Held, shows who the link stage had suggested as well as who the check found, once each", () => {
+      const ehEmployees = [eh({ id: "40213", surname: "Michell" }), eh({ id: "40377", firstName: "Jackson", email: "jm@example.com" })];
+      const employeeMap = [{ ctUserId: 100, ehEmployeeId: null, lastOutcome: "existing_match" }];
+      const ids = (found: string[]) => again({ ehEmployees, employeeMap, heldCandidates: new Map([[100, found]]) })!.candidates.map((c) => c.ehEmployeeId);
+      expect(ids([])).toEqual(["40213"]);
+      expect(ids(["40377", "40213"])).toEqual(["40377", "40213"]);
+    });
+
+    it("has been decided once they're on the Link list, or EH carries their Payroll ID", () => {
+      expect(again({ pendingLinks: [{ ctUserId: 100, ehEmployeeId: null }] })).not.toHaveProperty("undecided");
+      const own = again({ ehEmployees: [eh({ externalId: "100" })] });
+      expect(own).toMatchObject({ kind: "alreadySynced" });
+      expect(own).not.toHaveProperty("undecided");
+    });
+  });
+
+  it("doesn't propose a match again for someone marked \"don't link\" on an earlier save (#264)", () => {
+    const { rows } = buildLinkList(input({ ctUsers: [ct()], ehEmployees: [eh({ id: "40213" })], dontLink: new Set([100]) }));
+    expect(rows).toEqual([expect.objectContaining({ kind: "choice", suggestion: null, dontLink: true })]);
+  });
+
   it("keeps a Held employee's candidate that is no longer in EH, marked gone", () => {
     const { rows } = buildLinkList(
       input({

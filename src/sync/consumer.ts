@@ -110,7 +110,7 @@ import {
   NO_EMPLOYEE,
 } from "./notices.js";
 import type { ArchivedGateway, Baseline, EmployeeLink, LinkGateway, RollupGateway, RollupKind, SyncGateway, SyncOutcomeLabel } from "./gateway.js";
-import { hasSyncedBefore, isConfirmedPair } from "./linking.js";
+import { hasSyncedBefore, inEhThroughSync, isConfirmedPair } from "./linking.js";
 import { inBurst } from "./rollup.js";
 
 export interface SyncDeps {
@@ -123,12 +123,13 @@ export interface SyncDeps {
    * `getPendingLink`: a confirmed pair is linked once `mayLinkNow` says it's
    * their turn (#258), and a "New hire, not this person" row skips the
    * Pre-create check.
+   * `isUndecided`: left undecided in the link stage, so held, not created (#264).
    * `countRecentNotices` / `recordNotice`: a burst of Existing-match, Link or Admin success
    * notices rolls up into one Bulk summary (#193, #199).
    * `markArchived` / `clearArchived`: who Connecteam no longer returns (#263).
    */
   store: SyncGateway &
-    Pick<LinkGateway, "getPendingLink" | "mayLinkNow" | "completeLink" | "saveBaseline"> &
+    Pick<LinkGateway, "getPendingLink" | "isUndecided" | "mayLinkNow" | "completeLink" | "saveBaseline"> &
     Pick<RollupGateway, "countRecentNotices" | "recordNotice"> &
     Pick<ArchivedGateway, "markArchived" | "clearArchived">;
   /** `BASELINE_KEY`: keys a Linked employee's Baseline fingerprints (ADR-0009). */
@@ -152,7 +153,7 @@ export type SyncJobStatus =
   | "retry"
   | "collision"
   | "excluded"
-  /** A Held employee: the Pre-create check found them already in EH (ADR-0010). */
+  /** A Held employee: the Pre-create check found them already in EH, or the link stage left them undecided (ADR-0010). */
   | "held";
 
 export interface SyncJobOutcome {
@@ -179,6 +180,9 @@ async function attemptSync(job: SyncJob, deps: SyncDeps): Promise<SyncJobOutcome
 
   // The pending link is read before the row: a job running alongside may link
   // them between the two reads, and must then be found linked, not neither.
+  // The undecided mark is read before both: one the admin clears by deciding
+  // while this job runs must hold them, not create them (#264).
+  const markedUndecided = await deps.store.isUndecided(ctUserId);
   const pending = await deps.store.getPendingLink(ctUserId);
   const link = await deps.store.getEmployeeLink(ctUserId);
   const pair = isConfirmedPair(pending, link) ? pending : null;
@@ -439,14 +443,20 @@ async function attemptSync(job: SyncJob, deps: SyncDeps): Promise<SyncJobOutcome
     // About to create: no EH record carries this Payroll ID. Run the
     // Pre-create check first (ADR-0010) unless the admin already confirmed
     // them as "New hire, not this person" (a pending link with no EH id).
+    // Someone flagged in the link stage and left undecided is held whatever the
+    // check finds (#264), until they're decided on or in EH through the sync.
     const confirmedNewHire = current === null && pending?.ehEmployeeId === null;
+    // Read again, for one marked since this job started.
+    const undecided =
+      current === null && pending === null && !inEhThroughSync(link) && (markedUndecided || (await deps.store.isUndecided(ctUserId)));
     if (current === null && !confirmedNewHire) {
       const check = await runPreCreateCheck(deps.eh, mapped.payload);
       if (check.outcome !== "ok") return ehRetry(check);
-      if (check.data.length > 0) {
+      if (check.data.length > 0 || undecided) {
         return holdExisting(deps, {
           person,
           matches: check.data,
+          undecided,
           // Normally none. One we stored whose record EH no longer finds by
           // Payroll ID (relabelled or deleted there) is kept, not wiped.
           storedEhEmployeeId: link?.ehEmployeeId ?? null,
@@ -876,6 +886,8 @@ async function holdExisting(
   held: {
     person: PersonRef;
     matches: readonly ExistingMatch[];
+    /** Left undecided in the link stage (#264), so held even with no matches. */
+    undecided?: boolean;
     storedEhEmployeeId: string | null;
     /** Extra lines for the notice, before "To fix". */
     notes?: readonly string[];
@@ -885,7 +897,7 @@ async function holdExisting(
 ): Promise<SyncJobOutcome> {
   const { person, matches } = held;
   const { ctUserId } = person;
-  const detail = existingMatchDetail(matches);
+  const detail = existingMatchDetail(matches, held.undecided);
   // Keyed by what the notice says (candidates, keys and any Payroll ID hint),
   // not the payload hash: a later profile edit that changes none of that
   // doesn't repost it within the window, nor does the daily recheck's re-run
@@ -898,7 +910,7 @@ async function holdExisting(
   const shown = [detail, ...(held.notes ?? [])];
   let rollUp = await inBurst(deps.store, "existing_match", held.now);
   const claimed: string[] = [];
-  for (const [i, text] of existingMatchMessages(person, matches, held.notes).entries()) {
+  for (const [i, text] of existingMatchMessages(person, matches, held.notes, held.undecided).entries()) {
     const key = await noticeKey("existing_match", ctUserId, i === 0 ? shown : [...shown, `part ${i + 1}`]);
     if (!(await shouldPostNotice(deps.store, key, HELD_NOTICE_DEDUPE_MS, held.now))) {
       rollUp = false;

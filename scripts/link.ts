@@ -48,6 +48,9 @@
  * After a save it offers the next step of linking (#258, ADR-0018): start the
  * trial, or release the rest. A no changes nothing, and nobody links until a yes.
  *
+ * Anyone flagged and saved without a decision is recorded by id, and the sync
+ * holds them on approval instead of creating them (#264).
+ *
  * Each load step's time is printed to stderr, so a slow run measures itself.
  *
  * It first rebuilds wrangler.deploy.json and checks it against the
@@ -68,6 +71,7 @@ import { loadFieldMap } from "../src/mapping/loader.js";
 import { baselineKeyId } from "../src/sync/baseline.js";
 import { LINK_LIST_SQL, parseLinkList } from "../src/sync/linking.js";
 import { readSuperFunds, type EhSuperFundsRead } from "./lib/link-details.js";
+import type { UnlinkedDecision } from "./lib/link-changes.js";
 import type { LinkStageData, LinkStageMapRow } from "./lib/link-input.js";
 import { linkListInput } from "./lib/link-input.js";
 import { buildLinkList, type LinkPendingRow } from "./lib/link-list.js";
@@ -107,10 +111,28 @@ const MAP_SQL = "SELECT ct_user_id AS ctUserId, eh_employee_id AS ehEmployeeId, 
 const PENDING_SQL =
   "SELECT ct_user_id AS ctUserId, eh_employee_id AS ehEmployeeId, confirmed_at AS confirmedAt, external_id_to_replace AS externalIdToReplace, " +
   "json_extract(baseline, '$.keyId') AS baselineKeyId FROM pending_link";
+/** Who an earlier save flagged and left unlinked (#264). */
+const UNLINKED_SQL = "SELECT ct_user_id AS ctUserId, decision FROM unlinked_user";
 /** Each person's latest existing_match row: the Pre-create check's candidates (not their latest row of any kind). */
 const HELD_SQL =
   "SELECT ct_user_id AS ctUserId, detail FROM sync_log WHERE id IN " +
   "(SELECT MAX(id) FROM sync_log WHERE outcome = 'existing_match' GROUP BY ct_user_id)";
+
+/** Runs a read that needs this version's tables, saying what to do when the database is from before it. */
+function onUpdatedDatabase<T>(read: () => T): T {
+  try {
+    return read();
+  } catch (err) {
+    if (!/no such table: (link_trial|archived_user|unlinked_user)/.test(String(err))) throw err;
+    throw new Error("The database is from before this version. Update the deployment first (./scripts/update.sh), then run the link stage again.");
+  }
+}
+
+function unlinkedUsers(): Pick<LinkStageData, "undecided" | "dontLink"> {
+  const rows = onUpdatedDatabase(() => d1(UNLINKED_SQL) as { ctUserId: number; decision: UnlinkedDecision }[]);
+  const of = (decision: UnlinkedDecision) => rows.filter((r) => r.decision === decision).map((r) => r.ctUserId);
+  return { undecided: of("undecided"), dontLink: of("dont_link") };
+}
 
 /** The `pending_link` rows; one whose Baseline was made under another BASELINE_KEY counts as having none, so this run takes it again. */
 async function pendingLinks(): Promise<LinkPendingRow[]> {
@@ -195,6 +217,7 @@ async function loadLive(): Promise<LinkStageData> {
   const records = await timed(times, "records", async () => ({
     employeeMap: (d1(MAP_SQL) as LinkStageMapRow[]).map((m) => ({ ...m, ehEmployeeId: m.ehEmployeeId === null ? null : String(m.ehEmployeeId) })),
     pendingLinks: await pendingLinks(),
+    ...unlinkedUsers(),
     heldDetails: d1(HELD_SQL) as LinkStageData["heldDetails"],
   }));
   // Each step's time, so a slow run on a big client measures itself (#224).
@@ -250,14 +273,7 @@ async function main(): Promise<void> {
       return driveLinkScreen(screen, { stdin: process.stdin, stdout: process.stdout, color: !process.env.NO_COLOR, ...(background ? { background } : {}) });
     },
     execute: async (sql) => d1Script(sql),
-    readLinking: async () => {
-      try {
-        return parseLinkList(d1(LINK_LIST_SQL));
-      } catch (err) {
-        if (!/no such table: (link_trial|archived_user)/.test(String(err))) throw err;
-        throw new Error("The database is from before this version. Update the deployment first (./scripts/update.sh), then run the link stage again.");
-      }
-    },
+    readLinking: async () => onUpdatedDatabase(() => parseLinkList(d1(LINK_LIST_SQL))),
     confirm,
     print: (line) => console.log(line),
     now: () => Date.now(),

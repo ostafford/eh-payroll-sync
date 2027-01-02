@@ -74,7 +74,7 @@ A person who already has an EH employee record, created outside the sync (e.g. e
 _Avoid_: legacy employee, manual employee
 
 **Link list**:
-The confirmed pairs of a Connecteam user and an existing EH employee, which the admin approves during setup, for Pre-existing employees not already matched by Payroll ID. A **confirmed pair** waits on the list until its turn comes (see Linking trial), whether or not that person's onboarding pack is approved. The list also holds people marked "New hire, not this person", who aren't pairs and wait for approval like any new hire. Anyone left off the list, and not matched by Payroll ID, is treated as a new hire.
+The confirmed pairs of a Connecteam user and an existing EH employee, which the admin approves during setup, for Pre-existing employees not already matched by Payroll ID. A **confirmed pair** waits on the list until its turn comes (see Linking trial), whether or not that person's onboarding pack is approved. The list also holds people marked "New hire, not this person", who aren't pairs and wait for approval like any new hire. Anyone else not matched by Payroll ID is treated as a new hire, except someone the link stage flagged as maybe already in EH and the admin left **undecided**: they aren't on the list either, and are held on approval (see Held employee).
 _Avoid_: match list, mapping
 
 **Linking trial**:
@@ -94,7 +94,7 @@ Before the sync creates anyone in EH, it looks for an EH employee who is already
 _Avoid_: duplicate check, dedupe
 
 **Held employee**:
-An approved Connecteam user the Pre-create check stopped. Nothing is written to EH for them until the admin either links them to an EH employee or confirms them as a new hire, in the link list, or fills in the Payroll ID EH already holds for them in Connecteam.
+An approved Connecteam user the sync won't create yet: the Pre-create check found them in EH, or the admin left them undecided in the link stage. Nothing is written to EH for them until the admin either links them to an EH employee or confirms them as a new hire, in the link list, or fills in the Payroll ID EH already holds for them in Connecteam.
 _Avoid_: blocked employee, collision
 
 **Existing-match notice**:

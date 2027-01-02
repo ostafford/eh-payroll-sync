@@ -19,7 +19,7 @@ export type SyncOutcomeLabel =
   | "collision"
   /** Left out of the sync by choice (`rules.exclude`): no EH write, no message. */
   | "excluded"
-  /** A Held employee: the Pre-create check found them already in EH, so nothing was written (ADR-0010). */
+  /** A Held employee: the Pre-create check found them already in EH, or the link stage left them undecided (#264), so nothing was written (ADR-0010). */
   | "existing_match";
 
 /**
@@ -224,6 +224,8 @@ export interface RecheckGateway
  */
 export interface LinkGateway {
   getPendingLink(ctUserId: number): Promise<PendingLink | null>;
+  /** Whether the link stage flagged this person and was saved without a decision on them (#264). */
+  isUndecided(ctUserId: number): Promise<boolean>;
   /** Whether this person's confirmed pair may link now, by the linking state (#258, `mayLink` in ./linking.ts). */
   mayLinkNow(ctUserId: number): Promise<boolean>;
   listPendingLinks(): Promise<PendingLink[]>;

@@ -13,7 +13,7 @@ import { baselineAtConfirm, heldUnits } from "../../src/sync/baseline.js";
 import type { LinkList } from "../../src/sync/linking.js";
 import type { EhEmployeePayload } from "../../src/eh/types.js";
 import { compareKeys, type MatchKey } from "../../src/sync/precheck.js";
-import { clearLinkBlockedSql, linkChanges, pendingLinkSql, requeueLinksSql, sweepAgainSql, type LinkChanges, type LinkDecision, type LinkUpsert } from "./link-changes.js";
+import { clearLinkBlockedSql, clearUnlinkedSql, linkChanges, pendingLinkSql, requeueLinksSql, saveUnlinkedSql, sweepAgainSql, type LinkChanges, type LinkDecision, type LinkUpsert } from "./link-changes.js";
 import { differingDetails, withSuperFunds, type DifferingDetail } from "./link-details.js";
 import { linkListInput, type LinkStageData } from "./link-input.js";
 import { buildLinkList, type LinkListInput, type LinkPendingRow } from "./link-list.js";
@@ -50,8 +50,11 @@ export interface LinkStageDeps {
 
 export type LinkStageOutcome = "saved" | "unchanged" | "rehearsed" | "cancelled" | "unconfirmed";
 
-const EMPTY_LIST_QUESTION =
-  "The Link list is empty: everyone whose onboarding pack is approved will be created as a new employee in Employment Hero. Is nobody already in EH?";
+const peopleCount = (n: number) => `${n} ${n === 1 ? "person" : "people"}`;
+
+const emptyListQuestion = (undecided: number) =>
+  "The Link list is empty: everyone whose onboarding pack is approved will be created as a new employee in Employment Hero" +
+  `${undecided ? `, except ${peopleCount(undecided)} left undecided, who will be held` : ""}. Is nobody ${undecided ? "else " : ""}already in EH?`;
 
 /** How many people the Link list holds once `changes` are saved. */
 function listSizeAfter(existing: readonly LinkPendingRow[], changes: LinkChanges): number {
@@ -67,15 +70,13 @@ function listSizeAfter(existing: readonly LinkPendingRow[], changes: LinkChanges
  * sync skips them, so a trial with them in it would never finish.
  */
 function trialCandidates(
-  data: LinkStageData,
   input: LinkListInput,
   decisions: readonly LinkDecision[],
   lookup: ReturnType<typeof detailsLookup> | undefined,
-  fieldMap: FieldMap | undefined,
+  leftOut: ReadonlySet<number>,
 ): TrialCandidate[] {
   const people = new Map(input.ctUsers.map((u) => [u.ctUserId, u]));
   const ownerOf = new Map(input.employeeMap.flatMap((m) => (m.ehEmployeeId ? [[m.ehEmployeeId, m.ctUserId] as const] : [])));
-  const leftOut = new Set(fieldMap ? data.ctUsers.filter((u) => leftOutBy(u, fieldMap)).map((u) => u.userId) : []);
   return decisions.flatMap((d) => {
     const u = people.get(d.ctUserId);
     if (!d.onList || d.ehEmployeeId === null || !u || leftOut.has(d.ctUserId)) return [];
@@ -197,8 +198,12 @@ export async function runLinkStage(deps: LinkStageDeps): Promise<LinkStageOutcom
   const data = await deps.load();
   const input = linkListInput(data);
   const lookup = deps.baseline ? detailsLookup(data, deps.baseline.fieldMap) : undefined;
-  const screen = createLinkScreen(buildLinkList(input), linkScreenPeople(input), {
+  const fieldMap = deps.baseline?.fieldMap;
+  const leftOut = new Set(fieldMap ? data.ctUsers.filter((u) => leftOutBy(u, fieldMap)).map((u) => u.userId) : []);
+  const list = buildLinkList(input);
+  const screen = createLinkScreen(list, linkScreenPeople(input), {
     payrollIdFrom: data.payrollIdFrom,
+    leftOut,
     ...(lookup ? { details: lookup.details, checks: lookup.checks } : {}),
   });
   if ((await deps.drive(screen)) === "cancel") {
@@ -207,8 +212,9 @@ export async function runLinkStage(deps: LinkStageDeps): Promise<LinkStageOutcom
   }
   const decisions = screen.decisions();
   const decided = linkChanges(input.pendingLinks, decisions);
+  const undecided = screen.undecided();
   // Asked before anything is written, so a no leaves the list as it was.
-  if (deps.beforeDeploy && listSizeAfter(input.pendingLinks, decided) === 0 && !(await deps.beforeDeploy.confirm(EMPTY_LIST_QUESTION))) {
+  if (deps.beforeDeploy && listSizeAfter(input.pendingLinks, decided) === 0 && !(await deps.beforeDeploy.confirm(emptyListQuestion(undecided.length)))) {
     deps.print("Nothing saved, and nothing is live yet. Run the link stage again to add anyone already in EH.");
     return "unconfirmed";
   }
@@ -217,7 +223,7 @@ export async function runLinkStage(deps: LinkStageDeps): Promise<LinkStageOutcom
   /** Runs once the list is saved, so a failure here says so rather than looking like nothing was saved. */
   const offer = async () => {
     try {
-      await offerLinking({ ...deps, beforeDeploy: deps.beforeDeploy !== undefined }, trialCandidates(data, input, decisions, lookup, deps.baseline?.fieldMap));
+      await offerLinking({ ...deps, beforeDeploy: deps.beforeDeploy !== undefined }, trialCandidates(input, decisions, lookup, leftOut));
     } catch (err) {
       deps.print(err instanceof Error ? err.message : String(err));
       deps.print("The Link list is as you saved it, but the step after it failed: linking may not have been started or released. Run the link stage again to see.");
@@ -230,9 +236,34 @@ export async function runLinkStage(deps: LinkStageDeps): Promise<LinkStageOutcom
   const pairUserIds = decisions.flatMap((d) => (d.onList && d.ehEmployeeId !== null ? [d.ctUserId] : []));
   const release = pairUserIds.length ? `${clearLinkBlockedSql(pairUserIds, at)}\n${requeueLinksSql(pairUserIds)}` : null;
   const released = `let Can't-link alerts for ${pairUserIds.length} pair${pairUserIds.length === 1 ? "" : "s"} post again and the sweep retry them`;
+  // Who the sync must hold (#264). Marked before the Link list changes, and a
+  // mark taken off or replaced only after, so a script cut off partway leaves
+  // nobody flagged free to be created. Someone not on the screen (archived)
+  // keeps what they have.
+  const wasUndecided = new Set(data.undecided);
+  const wasDontLink = new Set(data.dontLink);
+  const still = new Set(undecided);
+  const dontLink = new Set(screen.dontLink());
+  const mark = saveUnlinkedSql("undecided", undecided.filter((id) => !wasUndecided.has(id)), at);
+  const keepDontLink = saveUnlinkedSql("dont_link", [...dontLink].filter((id) => !wasDontLink.has(id)), at);
+  const settled = list.rows.map((r) => r.ctUserId).filter((id) => (wasUndecided.has(id) || wasDontLink.has(id)) && !still.has(id) && !dontLink.has(id));
+  const unmark = clearUnlinkedSql(settled);
+  const marking = mark || keepDontLink || unmark ? ["record who is undecided or not to be linked"] : [];
+  const script = (...statements: (string | null)[]) => [mark, ...statements, unmark, keepDontLink].filter((s) => s !== null).join("\n");
+  const sayUndecided = () => {
+    if (!undecided.length) return;
+    const one = undecided.length === 1;
+    deps.print(
+      `${peopleCount(undecided.length)} ${one ? "was" : "were"} left undecided: on approval ${one ? "they're" : "each is"} held, not created in EH. ` +
+        "Run the link stage again to link them or mark them a new hire.",
+    );
+  };
   if (!sql) {
     deps.print("No changes to the Link list.");
-    const rehearsed = release !== null && (await writeOrRehearse(deps, release, released)) === "rehearsed";
+    const statements = script(release);
+    const would = [...marking, ...(release ? [released] : [])].join(", and ");
+    const rehearsed = statements !== "" && (await writeOrRehearse(deps, statements, would)) === "rehearsed";
+    sayUndecided();
     if (rehearsed || deps.rehearsal) return rehearsed ? "rehearsed" : "unchanged";
     await offer();
     return "unchanged";
@@ -245,11 +276,24 @@ export async function runLinkStage(deps: LinkStageDeps): Promise<LinkStageOutcom
   ];
   const what = parts.join(", ");
   const wasPair = new Set(input.pendingLinks.flatMap((p) => (p.ehEmployeeId !== null ? [p.ctUserId] : [])));
-  const again = sweepAgainSql(changes.upsert.flatMap((u) => (u.ehEmployeeId === null && wasPair.has(u.ctUserId) ? [u.ctUserId] : [])));
-  const would = release ? `save ${what}, and ${released}` : `save ${what}`;
-  if ((await writeOrRehearse(deps, [sql, again, release].filter((s) => s !== null).join("\n"), would)) === "rehearsed") return "rehearsed";
+  // An undecided person tried before and not Held, now a new hire, has nothing
+  // else to run them. The daily recheck runs a Held one, and the sweep one never
+  // tried: a second job beside either could create them twice.
+  const triedNotHeld = new Set(data.employeeMap.flatMap((m) => (m.lastOutcome !== "existing_match" ? [m.ctUserId] : [])));
+  const nowNewHire = changes.upsert.flatMap((u) => (u.ehEmployeeId === null ? [u.ctUserId] : []));
+  const again = sweepAgainSql([
+    ...nowNewHire.filter((id) => wasPair.has(id) || (wasUndecided.has(id) && triedNotHeld.has(id))),
+    ...changes.remove.filter((id) => wasPair.has(id) && still.has(id)),
+  ]);
+  const would = [`save ${what}`, ...marking, ...(release ? [released] : [])].join(", and ");
+  if ((await writeOrRehearse(deps, script(sql, again, release), would)) === "rehearsed") {
+    sayUndecided();
+    return "rehearsed";
+  }
   deps.print(`Saved: ${what}.`);
-  if (changes.remove.length) {
+  sayUndecided();
+  // Someone taken off and left undecided is held instead.
+  if (changes.remove.some((id) => !still.has(id))) {
     deps.print("Anyone taken off the list whose pack is already approved syncs as a new hire at their next profile edit. If they're already in EH, link them to the right record before then.");
   }
   await offer();

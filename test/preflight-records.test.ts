@@ -7,6 +7,8 @@ const io = (over: Partial<RecordsIo> = {}): RecordsIo => ({
   query: vi.fn((sql: string) =>
     sql.includes("employee_map")
       ? [{ ctUserId: 1, ehEmployeeId: 40, lastOutcome: "ok", linkedAt: null, externalId: null }]
+      : sql.includes("unlinked_user")
+      ? [{ ctUserId: 3 }]
       : [{ ctUserId: 2, ehEmployeeId: null }],
   ),
   ...over,
@@ -28,10 +30,11 @@ describe("readSyncRecords", () => {
     expect(i.query).not.toHaveBeenCalled();
   });
 
-  it("reads employee_map and the Link list, with EH ids as strings", () => {
+  it("reads employee_map, the Link list and who was left undecided (#264), with EH ids as strings", () => {
     expect(readSyncRecords({ D1_DATABASE_ID: "db-1" }, io())).toEqual({
       employeeMap: [{ ctUserId: 1, ehEmployeeId: "40", lastOutcome: "ok", linkedAt: null, externalId: null }],
       pendingLinks: [{ ctUserId: 2, ehEmployeeId: null }],
+      undecided: [3],
     });
   });
 });

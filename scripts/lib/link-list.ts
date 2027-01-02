@@ -62,6 +62,10 @@ export interface LinkListInput {
   pendingLinks: readonly LinkPendingRow[];
   /** A Held employee's candidate EH ids, from their `existing_match` detail. */
   heldCandidates: ReadonlyMap<number, readonly string[]>;
+  /** People an earlier save left undecided (#264). */
+  undecided?: ReadonlySet<number>;
+  /** People an earlier save marked "don't link" while flagged (#264). */
+  dontLink?: ReadonlySet<number>;
 }
 
 export type LinkRowKind = "matched" | "choice" | "newHire" | "alreadySynced" | "taken" | "held" | "onLinkList";
@@ -98,8 +102,12 @@ export interface LinkRow {
   suggestion: string | null;
   /** The EH employees the admin chooses between, or the one a Link-list row points at, re-checked. */
   candidates: LinkCandidate[];
-  /** A Held employee also offers "New hire, not this person". */
+  /** A Held employee, or someone left undecided, also offers "New hire, not this person". */
   newHireChoice?: true;
+  /** An earlier save left them undecided (#264): they need a decision, whatever matches them now. */
+  undecided?: true;
+  /** An earlier save marked them "don't link" (#264): decided, unless the check has Held them since. */
+  dontLink?: true;
   pack: PackStatus;
   /**
    * A saved link the link step would refuse, by preflight's own
@@ -265,6 +273,11 @@ function matchCandidates(ix: Index, u: LinkCtUser, sharedIdRecord: LinkEhEmploye
 /** The row for one Connecteam user not yet synced, in precedence order. */
 function classify(ix: Index, u: LinkCtUser): Omit<LinkRow, "pack"> {
   const { ctUserId } = u;
+  /** What an earlier save left them as: an undecided person's row asks for a decision again. */
+  const earlier: Pick<LinkRow, "undecided" | "newHireChoice" | "dontLink"> = {
+    ...(ix.input.undecided?.has(ctUserId) ? { undecided: true, newHireChoice: true } : {}),
+    ...(ix.input.dontLink?.has(ctUserId) ? { dontLink: true } : {}),
+  };
   if (ix.onLinkList.has(ctUserId)) {
     const id = ix.onLinkList.get(ctUserId) ?? null;
     const p = ix.pending.get(ctUserId)!;
@@ -279,9 +292,11 @@ function classify(ix: Index, u: LinkCtUser): Omit<LinkRow, "pack"> {
   }
   if (ix.held.has(ctUserId)) {
     const found = ix.input.heldCandidates.get(ctUserId) ?? [];
-    const hinted = hintedCandidate(ix, u, found);
-    const candidates = [...found.map((id) => recheck(ix, id, ctUserId)), ...hinted];
-    return { ctUserId, kind: "held", suggestion: null, candidates, newHireChoice: true };
+    // Held for being left undecided, the check may have found nobody: who this
+    // stage suggested then is what the admin has to decide on.
+    const suggested = earlier.undecided ? matchCandidates(ix, u, undefined).filter((c) => !found.includes(c.ehEmployeeId)) : hintedCandidate(ix, u, found);
+    const candidates = [...found.map((id) => recheck(ix, id, ctUserId)), ...suggested];
+    return { ctUserId, kind: "held", suggestion: null, candidates, ...earlier, newHireChoice: true };
   }
 
   const payrollId = u.payrollId.trim();
@@ -291,14 +306,15 @@ function classify(ix: Index, u: LinkCtUser): Omit<LinkRow, "pack"> {
 
   const candidates = matchCandidates(ix, u, idShared ? own : undefined);
   const [first] = candidates;
-  if (!first) return { ctUserId, kind: "newHire", suggestion: null, candidates };
+  if (!first) return { ctUserId, kind: "newHire", suggestion: null, candidates, ...earlier };
   if (candidates.every((c) => c.reasons.includes("linkedElsewhere"))) {
-    return { ctUserId, kind: "taken", suggestion: null, candidates };
+    return { ctUserId, kind: "taken", suggestion: null, candidates, ...earlier };
   }
-  if (candidates.length === 1 && first.reasons.length === 0) {
+  // Never for someone left undecided or marked "don't link": their match may have been moved to someone else's row.
+  if (candidates.length === 1 && first.reasons.length === 0 && !earlier.undecided && !earlier.dontLink) {
     return { ctUserId, kind: "matched", suggestion: first.ehEmployeeId, candidates: [] };
   }
-  return { ctUserId, kind: "choice", suggestion: null, candidates };
+  return { ctUserId, kind: "choice", suggestion: null, candidates, ...earlier };
 }
 
 /** The link list's rows for everyone not already synced, plus how many EH employees nobody matched. */

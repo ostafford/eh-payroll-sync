@@ -60,6 +60,18 @@ describe("deriveRosterEntry", () => {
     });
   });
 
+  it("says when a Held employee was left undecided in the link stage, with or without EH ids (#264)", () => {
+    const held = (latestDetail: string) =>
+      deriveRosterEntry(row({ ehEmployeeId: null, lastOutcome: "existing_match", latestOutcome: "existing_match", latestDetail })).reasons;
+    const to = "resolve it in the setup wizard's link stage";
+    expect(held("existing_match: left undecided in the link stage")).toEqual([
+      `held on approval: left undecided in the link stage, may already be in EH; ${to}`,
+    ]);
+    expect(held("existing_match: left undecided in the link stage | EH 40213 (email)")).toEqual([
+      `held on approval: left undecided in the link stage, may already be in EH as 40213; ${to}`,
+    ]);
+  });
+
   it("is waiting_on_employee for an open correction cycle, with field names and cycle count", () => {
     const r = row({
       lastOutcome: "correction",

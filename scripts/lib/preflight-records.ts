@@ -21,6 +21,8 @@ const MAP_SQL =
 const PENDING_SQL =
   "SELECT ct_user_id AS ctUserId, eh_employee_id AS ehEmployeeId, external_id_to_replace AS externalIdToReplace FROM pending_link";
 
+const UNDECIDED_SQL = "SELECT ct_user_id AS ctUserId FROM unlinked_user WHERE decision = 'undecided'";
+
 /** The records, or null when `.dev.vars` names no database yet. */
 export function readSyncRecords(devVars: Record<string, string>, io: RecordsIo): PreflightRecords | null {
   if (!databaseIdOf(devVars)) return null;
@@ -28,8 +30,10 @@ export function readSyncRecords(devVars: Record<string, string>, io: RecordsIo):
   const id = (v: unknown) => (v === null || v === undefined ? null : String(v));
   const employeeMap = io.query(MAP_SQL) as Array<PreflightRecords["employeeMap"][number]>;
   const pendingLinks = io.query(PENDING_SQL) as Array<PreflightRecords["pendingLinks"][number]>;
+  const undecided = io.query(UNDECIDED_SQL) as Array<{ ctUserId: number }>;
   return {
     employeeMap: employeeMap.map((m) => ({ ...m, ehEmployeeId: id(m.ehEmployeeId), externalId: id(m.externalId) })),
     pendingLinks: pendingLinks.map((l) => ({ ...l, ehEmployeeId: id(l.ehEmployeeId) })),
+    undecided: undecided.map((u) => u.ctUserId),
   };
 }
