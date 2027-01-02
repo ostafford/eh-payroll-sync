@@ -1573,7 +1573,7 @@ someone on purpose, change it in EH and in D1 `employee_map.external_id` by hand
 
 - **`/health`:** `ops.pendingLinks` drops by up to 5 in the trial. After the
   release it falls to the number of new hires on the list still waiting for
-  approval, plus any blocked links. `ops.linked` rises by the number linked, `ops.held` stays `0` and `ops.queueBacklog` drains.
+  approval, plus any blocked links. `ops.linked` rises by the number linked, `ops.held` stays `0` (unless someone left undecided is approved, #264) and `ops.queueBacklog` drains.
 - **`GET /status`:** nobody `broken`, and nobody `waiting_on_admin` with
   "held on approval".
 - **Stop rule:** if any EH record changes beyond its Payroll ID (the diff

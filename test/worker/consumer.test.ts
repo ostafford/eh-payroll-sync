@@ -13,6 +13,7 @@ import { deriveRosterEntry } from "../../src/status/roster.js";
 import { runSyncJob, dispatchBatch, retryDelaySeconds, type SyncDeps } from "../../src/sync/consumer.js";
 import { runBulkSummaries, BULK_SUMMARY_QUIET_MS } from "../../src/sync/rollup.js";
 import type { SyncJob } from "../../src/sync/job.js";
+import { clearUndecidedSql, leaveUndecidedSql, pendingLinkSql } from "../../scripts/lib/link-changes.js";
 import { syntheticUser } from "../fixtures/connecteam-user.js";
 
 const fieldMap = loadFieldMap("_example");
@@ -116,6 +117,8 @@ beforeEach(async () => {
     env.DB.prepare("DELETE FROM sync_log"),
     env.DB.prepare("DELETE FROM sync_meta"),
     env.DB.prepare("DELETE FROM notice_rollup"),
+    env.DB.prepare("DELETE FROM undecided_link"),
+    env.DB.prepare("DELETE FROM pending_link"),
   ]);
 });
 
@@ -161,6 +164,25 @@ describe("queue consumer (in workerd, real D1)", () => {
       state: "waiting_on_admin",
       reasons: ["held on approval: may already be in EH as 40213; resolve it in the setup wizard's link stage"],
     });
+  });
+
+  it("holds someone left undecided in the link stage though the check finds nobody, then creates them once marked a new hire (#264)", async () => {
+    const me = syntheticUser.userId;
+    await env.DB.prepare(leaveUndecidedSql([me], 1)!).run();
+    const w = world();
+    expect((await runSyncJob(job(), w.deps)).status).toBe("held");
+    expect(w.record).toBeNull();
+    const store = new SyncStore(env.DB);
+    expect((await store.listRosterRows()).map(deriveRosterEntry)).toMatchObject([
+      { state: "waiting_on_admin", reasons: [expect.stringContaining("left undecided in the link stage")] },
+    ]);
+    // What the daily recheck queues again.
+    expect(await store.listHeldLinks()).toEqual([me]);
+
+    await env.DB.prepare(pendingLinkSql({ upsert: [{ ctUserId: me, ehEmployeeId: null }], remove: [], replaceChoiceOnly: [] }, 2)!).run();
+    await env.DB.prepare(clearUndecidedSql([me])!).run();
+    expect((await runSyncJob(job({ eventTimestamp: 2000 }), w.deps)).status).toBe("synced");
+    expect(w.record).toMatchObject({ externalId: String(me) });
   });
 
   it("posts the first 3 holds of a burst, then one Bulk summary for the rest, through real D1 (#193)", async () => {

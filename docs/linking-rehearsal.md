@@ -79,9 +79,6 @@ Each scenario's expected result is what passes. Anything else fails it.
          F8 shows "Can't link: already linked to someone else".
    - [ ] "Save these links?" names F5 as created new. Leave F2 undecided: it's
          counted as "held on approval, not created" (#264).
-   - [ ] Approve F2: held, with a notice saying they were left undecided, and
-         nothing created in EH. Re-run the link stage: F2 is still under To
-         review. Link them.
    - [ ] Five minutes after resuming, nobody is linked, F7 included though
          approved: neither the update nor the save links anyone.
 2. **Trial, then release** (ADR-0018). Snapshot the 5 people the link stage
@@ -110,6 +107,9 @@ Each scenario's expected result is what passes. Anything else fails it.
    - [ ] In `--stage link`, F3 is under To review; link them and save.
    - [ ] Within a few minutes of saving they're linked, with no second trial,
          and the diff shows only `externalId` changed.
+   - [ ] Approve F2, left undecided in step 1: held too, with a notice saying
+         so, and nothing created in EH. Re-run the link stage: F2 is still under
+         To review. Link them and save: linked within a few minutes (#264).
 7. **"New hire, not this person".** Snapshot F4's terminated EH record. Approve F4.
    - [ ] F4 is held, and the notice says "Terminated in EH".
    - [ ] In `--stage link`, mark F4 "New hire, not this person" and save.
