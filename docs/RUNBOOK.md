@@ -1535,7 +1535,7 @@ Keep both passphrases in a password manager, each away from its key file. Commit
 
    ```bash
    git checkout main && git pull && npm ci
-   npm run release:prepare    # a minute or so: it installs its own packages
+   npm run release:prepare
    npm run release:sign -- ~/release-in-use.key
    ```
 
