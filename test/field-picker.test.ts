@@ -369,7 +369,9 @@ describe("reviewFields: the combined field check (scripted answers)", () => {
         },
       });
       expect(out).toMatch(/^EH External ID \(optional\): which Connecteam field holds the EH External ID that system set\?/m);
-      expect(out).toContain("Skip: use their Connecteam User ID");
+      // The recommended answer, so it doesn't read like leaving it out (#259).
+      expect(out).toMatch(/^\s+\d+\) Use their Connecteam User ID \(recommended\)$/m);
+      expect(out.slice(out.indexOf("EH External ID (optional): which"))).not.toMatch(/\bskip\b/i);
       expect(checked).toEqual([42920893]);
       expect(out).toContain("[ok] 10 of 12 Connecteam users have a value: 9 match an EH External ID, 0 an EH Employee ID, 1 neither.");
       expect(result["EH External ID"]).toEqual({ id: 42920893 });
@@ -396,14 +398,14 @@ describe("reviewFields: the combined field check (scripted answers)", () => {
       const { result, out, asked } = await run(
         withEmployeeId(),
         {},
-        [rowOf("EH External ID"), "y", choice('Use "Employee ID"'), choice("Skip"), ""],
+        [rowOf("EH External ID"), "y", choice('Use "Employee ID"'), choice("Use their Connecteam User ID"), ""],
         { checkIdField: counts({ externalIds: 4, employeeIds: 4 }) },
       );
       expect(out).toContain("[!] 10 of 10 Connecteam users have a value: 4 match an EH External ID, 4 an EH Employee ID, 2 neither.");
       expect(asked.filter((q) => q.startsWith("Pick ") && q.includes("EH External ID"))).toHaveLength(2);
       expect(result["EH External ID"]).toEqual({ skip: true });
 
-      const empty = await run(withEmployeeId(), {}, [rowOf("EH External ID"), "y", choice('Use "Employee ID"'), choice("Skip"), ""], {
+      const empty = await run(withEmployeeId(), {}, [rowOf("EH External ID"), "y", choice('Use "Employee ID"'), choice("Use their Connecteam User ID"), ""], {
         checkIdField: counts({ filled: 0 }),
       });
       expect(empty.out).toContain("[!] None of the 10 Connecteam users has a value in it yet.");

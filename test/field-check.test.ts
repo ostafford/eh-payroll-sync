@@ -142,6 +142,29 @@ describe("checkFields", () => {
       expect(summarise(gone).warnings).toBe(1);
     });
 
+    it.each([
+      { from: "their Connecteam User ID", picks: {}, shown: /\[ok\] EH External ID\s+\(Connecteam User ID\)\s+default$/ },
+      { from: "a copied field", picks: { "EH External ID": { id: 910034 } }, shown: /\[ok\] EH External ID\s+"Employee ID"\s+confirmed$/ },
+    ])("sits in its own block above every other field, saying it's how people are matched ($from) (#259)", ({ picks, shown }) => {
+      const out = renderFieldCheck(checkFields([...demoRaw(), text], picks), { color: false, numbered: true });
+      const lines = out.split("\n");
+      const title = lines.findIndex((l) => l.includes("how each person is matched between the two systems"));
+      expect(title).toBeGreaterThan(-1);
+      expect(lines[title + 1]).toMatch(shown);
+      expect(title + 1).toBeLessThan(lines.indexOf("Identity"));
+      expect(lines.filter((l) => l.includes("] EH External ID"))).toHaveLength(1);
+      // Its number still picks it, and no other row's number moves.
+      expect(lines[title + 1]).toMatch(/^ +5\) /);
+      expect(lines.find((l) => l.includes("] Legal First Name"))).toMatch(/^ +1\) /);
+      expect(lines.find((l) => l.includes("] Street Address"))).toMatch(/^ +6\) /);
+    });
+
+    it("keeps why and how to fix it inside the block when the picked field was deleted (#259)", () => {
+      const out = renderFieldCheck(checkFields(demoRaw(), { "EH External ID": { id: 910034 } }), { color: false });
+      expect(out.indexOf("no longer exists in Connecteam")).toBeGreaterThan(-1);
+      expect(out.indexOf("no longer exists in Connecteam")).toBeLessThan(out.indexOf("\nIdentity\n"));
+    });
+
     it("accepts a picked text field", () => {
       const rows = checkFields([...demoRaw(), text], { "EH External ID": { id: 910034 } });
       expect(row(rows, "EH External ID")).toMatchObject({ blocking: false, field: { id: 910034 }, result: { status: "found" } });

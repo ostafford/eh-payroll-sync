@@ -235,8 +235,9 @@ async function main(): Promise<void> {
   const load = async (): Promise<LinkStageData> => (file ? (JSON.parse(readFileSync(file, "utf8")) as LinkStageData) : loadLive());
 
   if (!(process.stdin.isTTY && process.stdout.isTTY)) {
-    const input = linkListInput(await load());
-    const screen = createLinkScreen(buildLinkList(input), linkScreenPeople(input));
+    const data = await load();
+    const input = linkListInput(data);
+    const screen = createLinkScreen(buildLinkList(input), linkScreenPeople(input), { payrollIdFrom: data.payrollIdFrom });
     console.log(screen.table({ columns: 160, color: false }).join("\n"));
     console.error("\nThe link stage needs a terminal (it reads single keys): nothing was saved.");
     process.exit(NOTHING_SAVED);

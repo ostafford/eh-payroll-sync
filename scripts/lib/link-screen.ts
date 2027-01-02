@@ -7,6 +7,7 @@ import { ansiParts, palette, stripAnsi, visibleWidth, wrap, type Palette } from 
 import type { LinkDecision } from "./link-changes.js";
 import type { DifferingDetail } from "./link-details.js";
 import { payrollIdKey } from "./preflight.js";
+import type { PayrollIdSource } from "../../src/mapping/schema.js";
 import type { MatchKey } from "../../src/sync/precheck.js";
 import type { ChoiceReason, LinkCandidate, LinkCtUser, LinkEhEmployee, LinkList, LinkListInput, LinkRow, PackStatus } from "./link-list.js";
 
@@ -34,6 +35,8 @@ export interface LinkScreenSize {
 
 /** What the screen can ask beyond the list itself. */
 export interface LinkScreenOptions {
+  /** Where the Payroll ID comes from, named in the header (#259). Without it, the header leaves it out. */
+  payrollIdFrom?: PayrollIdSource;
   /**
    * The details that differ between a Connecteam user's mapped pack and an EH
    * employee's record, by name (#225). Without it, no details are compared.
@@ -222,8 +225,16 @@ function overlay(screen: readonly string[], tall: readonly string[], size: LinkS
   return out.slice(0, size.rows);
 }
 
+/** The header's line naming what matches people between the two systems (#259). */
+function matchingOn(from: PayrollIdSource, p: Palette): string {
+  const userId = from === "userId";
+  const key = userId ? "Connecteam User ID" : from.name ? `"${from.name}"` : `Connecteam field ${from.customFieldId}`;
+  return `${p.bold("Matching on:")} ${p.ct(key)} → ${p.eh("EH External ID")}${userId ? "" : p.dim(" (Connecteam User ID where blank)")}`;
+}
+
 export function createLinkScreen(list: LinkList, people: LinkScreenPeople, options: LinkScreenOptions = {}) {
   const { rows } = list;
+  const matchLine = (p: Palette): string[] => (options.payrollIdFrom === undefined ? [] : [matchingOn(options.payrollIdFrom, p)]);
   /** What the admin chose, by row index; a row not here keeps its proposal. */
   const chosen = new Map<number, LinkDecision>();
   /** Rows whose link the admin moved to another row, with what `u` on that row puts back. */
@@ -797,8 +808,8 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
     /** Everyone, as a plain table: for printing off a terminal. */
     table(size: Omit<LinkScreenSize, "rows">): string[] {
       const all = rows.map((_, i) => i);
-      const { headings, line } = columns({ ...size, rows: 0 }, all);
-      return [...headings, ...all.map((i) => line(i, false))];
+      const { p, headings, line } = columns({ ...size, rows: 0 }, all);
+      return [...matchLine(p), ...headings, ...all.map((i) => line(i, false))];
     },
     /** The whole frame, one string per terminal line. */
     render(size: LinkScreenSize): string[] {
@@ -940,6 +951,7 @@ export function createLinkScreen(list: LinkList, people: LinkScreenPeople, optio
         : `${p.bold(p.ct(`[To review (${review.size})]`))}  ${p.dim(`Everyone (${rows.length})`)}`;
       const head = [
         `${p.bold("Link Pre-existing employees")}   ${tabs}`,
+        ...matchLine(p),
         `${p.bold(`Reviewed ${done} of ${review.size}`)} ${bar}   ${p.ok(`${toLink} to link`)} · ${p.change(`${wont} won't link`)} · ${newHires} new hire${newHires === 1 ? "" : "s"}`,
         p.dim("─".repeat(Math.max(1, W - 1))),
         ...headings,

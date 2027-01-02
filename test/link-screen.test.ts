@@ -308,6 +308,15 @@ describe("link screen", () => {
       }
     });
 
+    it.each([false, true])("still fits a small terminal with the match named in the header, the selected row in sight (colour: %s) (#259)", (color) => {
+      const s = press(createLinkScreen(list, people, { payrollIdFrom: { customFieldId: 77, name: "Old payroll number" } }), "<tab>", "<down>", "<down>", "<down>", "<down>", "<down>");
+      const lines = s.render({ columns: 60, rows: 14, color }).map((l) => l.replace(/\u001b\[[0-9;]*m/g, ""));
+      expect(lines).toHaveLength(14);
+      for (const l of lines) expect(l.length).toBeLessThanOrEqual(60);
+      expect(lines[1]).toContain('Matching on: "Old payroll number" → EH External ID');
+      expect(lines.some((l) => /^\S* +7 /.test(l))).toBe(true);
+    });
+
     it("asks 'Save these links?' on c, counting what's left unreviewed", () => {
       const out = frame(press(screen(), "<return>", "c"));
       expect(out).toContain("Save these links?");

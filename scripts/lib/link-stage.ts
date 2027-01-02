@@ -197,7 +197,10 @@ export async function runLinkStage(deps: LinkStageDeps): Promise<LinkStageOutcom
   const data = await deps.load();
   const input = linkListInput(data);
   const lookup = deps.baseline ? detailsLookup(data, deps.baseline.fieldMap) : undefined;
-  const screen = createLinkScreen(buildLinkList(input), linkScreenPeople(input), lookup ? { details: lookup.details, checks: lookup.checks } : {});
+  const screen = createLinkScreen(buildLinkList(input), linkScreenPeople(input), {
+    payrollIdFrom: data.payrollIdFrom,
+    ...(lookup ? { details: lookup.details, checks: lookup.checks } : {}),
+  });
   if ((await deps.drive(screen)) === "cancel") {
     deps.print("Nothing saved: the Link list is as it was.");
     return "cancelled";
